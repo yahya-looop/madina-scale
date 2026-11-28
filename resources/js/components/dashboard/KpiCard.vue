@@ -2,11 +2,12 @@
 import Icon from './Icon.vue';
 import type { Kpi } from '@/config/dashboard';
 
-defineProps<{ kpi: Kpi }>();
+defineProps<{ kpi: Kpi; comparisonLabel: string }>();
+const emit = defineEmits<{ select: [] }>();
 </script>
 
 <template>
-    <article class="kpi-card">
+    <article class="kpi-card" role="button" tabindex="0" @click="emit('select')" @keydown.enter="emit('select')" @keydown.space.prevent="emit('select')">
         <div class="kpi-head">
             <span class="kpi-icon" :class="`tone-${kpi.tone}`"
                 ><Icon :name="kpi.icon" :size="20" /></span

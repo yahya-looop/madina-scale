@@ -33,6 +33,9 @@ Route::prefix('v1/storefront')->middleware('web')->group(function (): void {
     Route::get('/cms/banners', [CmsContentController::class, 'publicBanners']);
     Route::get('/cms/pages/{slug}', [PublicCmsPageController::class, 'show'])->where('slug', '[A-Za-z0-9-]+');
     Route::get('/support/contact', [PublicStorefrontSupportController::class, 'contact']);
+    Route::post('/support-chat/start', [\App\Http\Controllers\MessagingController::class, 'publicStart'])->middleware('throttle:10,1');
+    Route::get('/support-chat/messages', [\App\Http\Controllers\MessagingController::class, 'publicMessages'])->middleware('throttle:60,1');
+    Route::post('/support-chat/messages', [\App\Http\Controllers\MessagingController::class, 'publicSend'])->middleware('throttle:20,1');
     Route::post('/orders/track', [PublicOrderTrackingController::class, 'track'])->middleware('throttle:5,1');
     Route::post('/b2b/rfqs', [\App\Http\Controllers\B2BController::class, 'submitRfq'])->middleware('throttle:5,1');
 

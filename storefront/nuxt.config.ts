@@ -7,6 +7,10 @@ export default defineNuxtConfig({
     public: {
       // Same-origin URL: Nuxt proxies these requests to Laravel.
       apiBase: process.env.NUXT_PUBLIC_API_BASE || '/api/v1/storefront',
+      reverbAppKey: process.env.NUXT_PUBLIC_REVERB_APP_KEY || '',
+      reverbHost: process.env.NUXT_PUBLIC_REVERB_HOST || 'localhost',
+      reverbPort: process.env.NUXT_PUBLIC_REVERB_PORT || '8080',
+      reverbScheme: process.env.NUXT_PUBLIC_REVERB_SCHEME || 'http',
     },
   },
   app: {
@@ -19,6 +23,7 @@ export default defineNuxtConfig({
   // remains responsible for ERP, APIs, uploaded files and admin routes.
   routeRules: {
     '/api/**': { proxy: 'http://127.0.0.1:8001/api/**' },
+    '/broadcasting/auth': { proxy: 'http://127.0.0.1:8001/broadcasting/auth' },
     '/backend': { proxy: 'http://127.0.0.1:8001/backend' },
     '/backend/**': { proxy: 'http://127.0.0.1:8001/backend/**' },
     '/build/**': { proxy: 'http://127.0.0.1:8001/build/**' },

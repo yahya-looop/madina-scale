@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\MessagingController;
 use App\Http\Controllers\Access\RolesPermissionsController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\BusinessAnalyticsController;
@@ -41,6 +42,10 @@ Route::prefix('backend')->middleware('auth')->group(function () {
 
     Route::post('/logout', [LoginController::class, 'destroy'])
         ->name('logout');
+
+    Route::get('/messaging', [MessagingController::class, 'page'])
+        ->middleware('permission:system.messaging.view')
+        ->name('messaging.index');
 
     /*
     |--------------------------------------------------------------------------

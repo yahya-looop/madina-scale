@@ -1048,7 +1048,8 @@ onMounted(() => {
                             Expired
                         </option>
                         <option v-if="tab === 'quotes'" value="superseded">Superseded</option>
-                    ><select
+                    </select>
+                    <select
                         v-if="tab === 'accounts'"
                         v-model="tierFilter"
                         aria-label="Filter tier"

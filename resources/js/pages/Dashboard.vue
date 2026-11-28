@@ -6,15 +6,9 @@ import Icon from '@/components/dashboard/Icon.vue';
 import KpiCard from '@/components/dashboard/KpiCard.vue';
 import DonutChart from '@/components/dashboard/DonutChart.vue';
 import {
-    dashboardKpis,
-    orderStatus,
-    inventoryStatus,
-    topProducts,
-    recentOrders,
     tasks,
     trafficSources,
     marketingPerformance,
-    chats,
 } from '@/config/dashboard';
 
 interface User {
@@ -39,16 +33,40 @@ interface Props {
     user: User;
     roles: Role[];
     capabilities: Capabilities;
+    dashboard: any;
 }
 
 const props = defineProps<Props>();
+const dashboardData = computed(() => props.dashboard);
+const money = (value: number) => '৳ ' + Number(value || 0).toLocaleString('en-BD', { maximumFractionDigits: 2 });
+const dashboardKpis = computed(() => { const m = dashboardData.value.summary; return [
+ { label: 'Total Revenue', value: money(m.revenue), change: m.revenue_change === null ? 'New' : `${Math.abs(m.revenue_change)}%`, positive: m.revenue_change === null || m.revenue_change >= 0, icon: 'revenue', tone: 'green', spark: [] },
+ { label: 'Total Orders', value: Number(m.orders).toLocaleString('en-BD'), change: m.orders_change === null ? 'New' : `${Math.abs(m.orders_change)}%`, positive: m.orders_change === null || m.orders_change >= 0, icon: 'orders', tone: 'blue', spark: [] },
+ { label: 'Customers', value: Number(m.customers).toLocaleString('en-BD'), change: m.customers_change === null ? 'New' : `${Math.abs(m.customers_change)}%`, positive: m.customers_change === null || m.customers_change >= 0, icon: 'customers', tone: 'purple', spark: [] },
+ { label: 'Average Order Value', value: money(m.average_order_value), change: m.aov_change === null ? 'New' : `${Math.abs(m.aov_change)}%`, positive: m.aov_change === null || m.aov_change >= 0, icon: 'conversion', tone: 'orange', spark: [] },
+]; });
+const orderStatus = computed(() => { const total = dashboardData.value.order_status.reduce((n: number, x: any) => n + x.value, 0); return dashboardData.value.order_status.map((x: any) => ({...x, percent: total ? `${(x.value / total * 100).toFixed(1)}%` : '0.0%'})); });
+const inventoryStatus = computed(() => { const i = dashboardData.value.inventory; const rows = [{label:'In Stock',value:Math.max(0,i.stock_records-i.low_stock-i.out_of_stock),tone:'success'},{label:'Low Stock',value:i.low_stock,tone:'warning'},{label:'Out of Stock',value:i.out_of_stock,tone:'danger'}]; const total=rows.reduce((n,x)=>n+x.value,0); return rows.map(x=>({...x,percent:total?`${(x.value/total*100).toFixed(1)}%`:'0.0%'})); });
+const topProducts = computed(() => dashboardData.value.top_products.map((x: any) => [x.name, Number(x.sold).toLocaleString('en-BD'), money(x.revenue), '—']));
+const recentOrders = computed(() => dashboardData.value.recent_orders.map((x: any) => [x.number, x.customer, money(x.amount), x.status.replaceAll('_',' '), new Date(x.created_at).toLocaleString()]));
 
 const activeAnalyticsTab = ref('Revenue');
-const selectedRange = ref('Last 30 Days');
+const selectedRange = ref((() => {
+    const key = dashboardData.value.range.key;
+    if (key === '7') return 'Last 7 Days';
+    if (key === '30') return 'Last 30 Days';
+    if (key === '90') return 'Last 90 Days';
+    if (key === 'year') return 'This Year';
+    return 'Custom Range';
+})());
 const rangeOpen = ref(false);
 const chatOpen = ref(false);
 const activeChatFilter = ref('All');
 const chatSearch = ref('');
+interface DashboardConversation { id: number; type: 'website' | 'internal'; subject: string | null; customer_name: string | null; last_message: string | null; last_message_at: string | null; messages_count: number; }
+const dashboardConversations = ref<DashboardConversation[]>([]);
+const chatLoading = ref(false);
+const chatLoadError = ref('');
 const completedTasks = ref<string[]>([]);
 
 const analyticsTabs = [
@@ -70,36 +88,165 @@ const quickActions = [
     { label: 'Send Notification', icon: 'bell', tone: 'green' },
 ];
 
-const chartBars = [
-    38, 55, 42, 68, 58, 76, 50, 62, 72, 48, 82, 60, 68, 54, 75, 64, 86, 58, 69,
-    50, 77, 66, 73, 61, 80, 72, 86, 70, 90, 78,
-];
+const chartMetric = computed(() => {
+    if (activeAnalyticsTab.value === 'Orders') return 'orders';
+    if (activeAnalyticsTab.value === 'Customers') return 'customers';
+    if (activeAnalyticsTab.value === 'Revenue') return 'revenue';
+    return null;
+});
+
+const chartMetricLabel = computed(() => {
+    if (activeAnalyticsTab.value === 'Orders') return 'Orders';
+    if (activeAnalyticsTab.value === 'Customers') return 'Customers';
+    if (activeAnalyticsTab.value === 'Revenue') return 'Revenue';
+    return activeAnalyticsTab.value === 'Product Views' ? 'Product views' : 'Conversions';
+});
+
+const chartSeries = computed(() => {
+    const metric = chartMetric.value;
+    if (!metric) return [];
+    const rows = dashboardData.value.daily || [];
+    if (rows.length <= 30) return rows.map((row: any) => ({
+        date: row.date,
+        value: Number(row[metric] || 0),
+        revenue: Number(row.revenue || 0),
+        orders: Number(row.orders || 0),
+        customers: Number(row.customers || 0),
+    }));
+
+    // Keep long-range charts readable while preserving totals.
+    const bucketSize = Math.ceil(rows.length / 30);
+    const buckets: any[] = [];
+    for (let index = 0; index < rows.length; index += bucketSize) {
+        const chunk = rows.slice(index, index + bucketSize);
+        buckets.push({
+            date: chunk[0].date,
+            endDate: chunk[chunk.length - 1].date,
+            value: chunk.reduce((sum: number, row: any) => sum + Number(row[metric] || 0), 0),
+            revenue: chunk.reduce((sum: number, row: any) => sum + Number(row.revenue || 0), 0),
+            orders: chunk.reduce((sum: number, row: any) => sum + Number(row.orders || 0), 0),
+            customers: chunk.reduce((sum: number, row: any) => sum + Number(row.customers || 0), 0),
+        });
+    }
+    return buckets;
+});
+
+const selectedChartIndex = ref<number | null>(null);
+const chartMax = computed(() => Math.max(1, ...chartSeries.value.map((point: any) => point.value)));
+const chartBars = computed(() => chartSeries.value.map((point: any) => point.value === 0 ? 0 : Math.max(2, (point.value / chartMax.value) * 100)));
+const chartLinePoints = computed(() => {
+    const points = chartSeries.value;
+    if (points.length < 2) return '';
+    return points.map((point: any, index: number) => {
+        const x = points.length === 1 ? 300 : (index / (points.length - 1)) * 600;
+        const y = 160 - (point.value / chartMax.value) * 140;
+        return `${x},${y}`;
+    }).join(' ');
+});
+const selectedChartPoint = computed(() => {
+    if (!chartSeries.value.length) return null;
+    const index = selectedChartIndex.value === null ? chartSeries.value.length - 1 : Math.min(selectedChartIndex.value, chartSeries.value.length - 1);
+    return chartSeries.value[index];
+});
+const activeMetricChange = computed(() => {
+    const summary = dashboardData.value.summary;
+    if (activeAnalyticsTab.value === 'Revenue') return summary.revenue_change;
+    if (activeAnalyticsTab.value === 'Orders') return summary.orders_change;
+    if (activeAnalyticsTab.value === 'Customers') return summary.customers_change;
+    return null;
+});
+const comparisonPeriodLabel = computed(() => {
+    const labels: Record<string, string> = {
+        '7': 'vs previous 7 days',
+        '30': 'vs previous 30 days',
+        '90': 'vs previous 90 days',
+        year: 'vs previous year-to-date period',
+    };
+    return labels[dashboardData.value.range.key] || 'vs previous period';
+});
+const selectedChartDateLabel = computed(() => {
+    const point = selectedChartPoint.value;
+    if (!point) return '';
+    if (point.endDate && point.endDate !== point.date) return `${point.date} – ${point.endDate}`;
+    return point.date;
+});
+const activeMetricPrevious = computed(() => {
+    const summary = dashboardData.value.summary;
+    if (activeAnalyticsTab.value === 'Revenue') return money(summary.previous_revenue);
+    if (activeAnalyticsTab.value === 'Orders') return Number(summary.previous_orders || 0).toLocaleString('en-BD');
+    if (activeAnalyticsTab.value === 'Customers') return Number(summary.previous_customers || 0).toLocaleString('en-BD');
+    return '—';
+});
+const activeMetricComparison = computed(() => {
+    if (activeMetricChange.value === null) return 'No previous-period baseline';
+    if (activeMetricChange.value === 0) return 'No change vs previous period';
+    return `${activeMetricChange.value > 0 ? '+' : ''}${activeMetricChange.value}% vs previous period`;
+});
+function selectAnalyticsTab(label: string): void {
+    activeAnalyticsTab.value = label;
+    selectedChartIndex.value = null;
+}
+const chartAxisLabels = computed(() => {
+    const points = chartSeries.value;
+    if (!points.length) return [];
+    return [points[0], points[Math.floor((points.length - 1) / 2)], points[points.length - 1]]
+        .filter((point: any, index: number, list: any[]) => list.findIndex((item: any) => item.date === point.date) === index)
+        .map((point: any) => new Date(`${point.date}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
+});
+const activeMetricTotal = computed(() => {
+    if (activeAnalyticsTab.value === 'Revenue') return money(dashboardData.value.summary.revenue);
+    if (activeAnalyticsTab.value === 'Orders') return Number(dashboardData.value.summary.orders).toLocaleString('en-BD');
+    if (activeAnalyticsTab.value === 'Customers') return Number(dashboardData.value.summary.customers).toLocaleString('en-BD');
+    return '—';
+});
+const chartUnavailable = computed(() => !chartMetric.value || chartSeries.value.length === 0);
+const chartValue = (value: number) => chartMetric.value === 'revenue' ? money(value) : Math.round(Number(value)).toLocaleString('en-BD');
 
 const chatItems = computed(() => {
     const query = chatSearch.value.trim().toLowerCase();
-
-    return chats.filter((chat) => {
-        const type = chat[3] === 'team' ? 'Team' : 'Customers';
-        const filterMatch =
-            activeChatFilter.value === 'All' ||
+    return dashboardConversations.value.filter((chat) => {
+        const type = chat.type === 'internal' ? 'Team' : 'Customers';
+        const filterMatch = activeChatFilter.value === 'All' ||
             (activeChatFilter.value === 'Customers' && type === 'Customers') ||
-            (activeChatFilter.value === 'Team' && type === 'Team') ||
-            (activeChatFilter.value === 'Unread' &&
-                [
-                    'Rahim Ahmed',
-                    'Nusrat Jahan',
-                    'Sales Team',
-                    'Visitor #1283',
-                ].includes(chat[0]));
-
-        const searchMatch =
-            !query ||
-            chat[0].toLowerCase().includes(query) ||
-            chat[1].toLowerCase().includes(query);
-
+            (activeChatFilter.value === 'Team' && type === 'Team');
+        const title = chat.customer_name || chat.subject || (chat.type === 'internal' ? 'Team conversation' : `Visitor #${chat.id}`);
+        const searchMatch = !query || title.toLowerCase().includes(query) || (chat.last_message || '').toLowerCase().includes(query);
         return filterMatch && searchMatch;
-    });
+    }).map((chat) => ({
+        id: chat.id,
+        title: chat.customer_name || chat.subject || (chat.type === 'internal' ? 'Team conversation' : `Visitor #${chat.id}`),
+        preview: chat.last_message || 'No messages yet',
+        time: chat.last_message_at ? new Date(chat.last_message_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'New',
+        type: chat.type,
+    }));
 });
+
+const customerChatCount = computed(() => dashboardConversations.value.filter((chat) => chat.type === 'website').length);
+const teamChatCount = computed(() => dashboardConversations.value.filter((chat) => chat.type === 'internal').length);
+
+async function loadDashboardConversations(): Promise<void> {
+    chatLoading.value = true;
+    chatLoadError.value = '';
+    try {
+        const response = await fetch('/api/v1/backend/messaging/conversations', {
+            credentials: 'same-origin',
+            headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        });
+        if (!response.ok) throw new Error(response.status === 403 ? 'You do not have permission to view conversations.' : 'Could not load conversations.');
+        const payload = await response.json();
+        dashboardConversations.value = Array.isArray(payload.data) ? payload.data : [];
+    } catch (error) {
+        chatLoadError.value = error instanceof Error ? error.message : 'Could not load conversations.';
+    } finally {
+        chatLoading.value = false;
+    }
+}
+
+function openChatCenter(conversationId?: number): void {
+    chatOpen.value = false;
+    router.visit(conversationId ? `/backend/messaging?conversation=${conversationId}` : '/backend/messaging');
+}
+
 
 const completedTaskCount = computed(() => completedTasks.value.length);
 
@@ -115,8 +262,9 @@ function toggleTask(task: string): void {
 }
 
 function selectRange(range: string): void {
-    selectedRange.value = range;
-    rangeOpen.value = false;
+    selectedRange.value = range; rangeOpen.value = false;
+    const value = range === 'Last 7 Days' ? '7' : range === 'Last 90 Days' ? '90' : range === 'This Year' ? 'year' : '30';
+    router.get('/backend/dashboard', { range: value }, { preserveState: false, preserveScroll: true, replace: true });
 }
 
 function logout(): void {
@@ -129,6 +277,7 @@ function closeChat(): void {
 
 function toggleChat(): void {
     chatOpen.value = !chatOpen.value;
+    if (chatOpen.value) void loadDashboardConversations();
 }
 
 function viewStore(): void {
@@ -346,6 +495,8 @@ function viewStore(): void {
                     v-for="kpi in dashboardKpis"
                     :key="kpi.label"
                     :kpi="kpi"
+                    :comparison-label="comparisonPeriodLabel"
+                    @select="selectAnalyticsTab(kpi.label === 'Total Orders' ? 'Orders' : kpi.label === 'Customers' ? 'Customers' : 'Revenue')"
                 />
             </section>
 
@@ -356,7 +507,7 @@ function viewStore(): void {
                         <div>
                             <div class="section-title-row">
                                 <h2>Sales &amp; Order Analytics</h2>
-                                <span class="live-dot">Live</span>
+                                <span class="live-dot">Database</span>
                             </div>
 
                             <div class="tabs" role="tablist">
@@ -372,7 +523,7 @@ function viewStore(): void {
                                     :aria-selected="
                                         activeAnalyticsTab === tab.label
                                     "
-                                    @click="activeAnalyticsTab = tab.label"
+                                    @click="selectAnalyticsTab(tab.label)"
                                 >
                                     <Icon :name="tab.icon" :size="13" />
                                     <span>{{ tab.label }}</span>
@@ -407,80 +558,78 @@ function viewStore(): void {
                     </div>
 
                     <div class="analytics-stats">
-                        <div>
-                            <strong>৳ 12,48,500</strong>
-                            <span>Total Revenue <em>↗ 12.5%</em></span>
+                        <div class="analytics-stat-primary">
+                            <strong>{{ activeMetricTotal }}</strong>
+                            <span>{{ chartMetricLabel }} in selected period</span>
                         </div>
                         <div>
-                            <strong>1,482</strong>
-                            <span>Total Orders <em>↗ 8.2%</em></span>
+                            <strong>{{ money(dashboardData.summary.revenue) }}</strong>
+                            <span>Sales revenue</span>
                         </div>
                         <div>
-                            <strong>3,842</strong>
-                            <span>Product Views <em>↗ 18.7%</em></span>
+                            <strong>{{ dashboardData.summary.orders.toLocaleString('en-BD') }}</strong>
+                            <span>Valid orders</span>
                         </div>
                         <div>
-                            <strong>892</strong>
-                            <span>Total Customers <em>↗ 15.4%</em></span>
+                            <strong>{{ dashboardData.summary.customers.toLocaleString('en-BD') }}</strong>
+                            <span>Unique customers</span>
+                        </div>
+                    </div>
+                    <div class="analytics-comparison" v-if="chartMetric">
+                        <div>
+                            <span class="comparison-label">Period comparison</span>
+                            <strong :class="{ positive: activeMetricChange !== null && activeMetricChange > 0, negative: activeMetricChange !== null && activeMetricChange < 0 }">{{ activeMetricComparison }}</strong>
+                        </div>
+                        <div>
+                            <span class="comparison-label">Previous period</span>
+                            <strong>{{ activeMetricPrevious }}</strong>
+                        </div>
+                        <div v-if="selectedChartPoint">
+                            <span class="comparison-label">Selected period · {{ selectedChartDateLabel }}</span>
+                            <strong>{{ chartValue(selectedChartPoint.value) }} {{ chartMetricLabel.toLowerCase() }}</strong>
                         </div>
                     </div>
 
                     <div class="chart-area">
-                        <div class="y-axis">
-                            <span>৳ 500K</span>
-                            <span>৳ 400K</span>
-                            <span>৳ 300K</span>
-                            <span>৳ 200K</span>
-                            <span>৳ 100K</span>
-                            <span>৳ 0</span>
-                        </div>
-
-                        <div class="chart-canvas">
-                            <div class="grid-lines">
-                                <i v-for="n in 6" :key="n"></i>
+                        <template v-if="!chartUnavailable">
+                            <div class="y-axis">
+                                <span>{{ chartValue(chartMax) }}</span>
+                                <span>{{ chartValue(chartMax * 0.75) }}</span>
+                                <span>{{ chartValue(chartMax * 0.5) }}</span>
+                                <span>{{ chartValue(chartMax * 0.25) }}</span>
+                                <span>{{ chartValue(0) }}</span>
                             </div>
-
-                            <div class="bars">
-                                <span
-                                    v-for="(bar, index) in chartBars"
-                                    :key="index"
-                                    :style="{ height: `${bar}%` }"
-                                ></span>
+                            <div class="chart-canvas">
+                                <div class="grid-lines"><i v-for="n in 5" :key="n"></i></div>
+                                <div class="bars">
+                                    <span
+                                        v-for="(bar, index) in chartBars"
+                                        :key="chartSeries[index].date"
+                                        :style="{ height: `${bar}%` }"
+                                        :title="`${chartSeries[index].date}: ${chartValue(chartSeries[index].value)}`"
+                                        :class="{ 'is-selected': selectedChartIndex === index || (selectedChartIndex === null && index === chartSeries.length - 1) }"
+                                        @mouseenter="selectedChartIndex = index"
+                                        @focus="selectedChartIndex = index"
+                                        @click="selectedChartIndex = index"
+                                        tabindex="0"
+                                        role="button"
+                                        :aria-label="`${chartSeries[index].date}: ${chartValue(chartSeries[index].value)} ${chartMetricLabel}`"
+                                    ></span>
+                                </div>
+                                <svg viewBox="0 0 600 180" preserveAspectRatio="none" class="line-chart" aria-hidden="true">
+                                    <polyline :points="chartLinePoints" fill="none" stroke="currentColor" stroke-width="3" vector-effect="non-scaling-stroke" />
+                                </svg>
+                                <div class="x-axis">
+                                    <span v-for="label in chartAxisLabels" :key="label">{{ label }}</span>
+                                </div>
                             </div>
-
-                            <svg
-                                viewBox="0 0 600 180"
-                                preserveAspectRatio="none"
-                                class="line-chart"
-                                aria-hidden="true"
-                            >
-                                <polyline
-                                    points="0,138 22,150 44,134 66,142 88,118 110,126 132,111 154,120 176,94 198,108 220,91 242,95 264,80 286,82 308,63 330,71 352,59 374,74 396,66 418,88 440,73 462,77 484,63 506,70 528,52 550,64 572,46 600,59"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="3"
-                                    vector-effect="non-scaling-stroke"
-                                />
-                            </svg>
-
-                            <div class="chart-tooltip">
-                                <small>20 Oct 2024</small>
-                                <span><i></i> Revenue <b>৳ 3,48,250</b></span>
-                                <span
-                                    ><i class="tooltip-order"></i> Orders
-                                    <b>412</b></span
-                                >
-                            </div>
-
-                            <div class="x-axis">
-                                <span>Oct 1</span>
-                                <span>Oct 5</span>
-                                <span>Oct 10</span>
-                                <span>Oct 15</span>
-                                <span>Oct 20</span>
-                                <span>Oct 25</span>
-                                <span>Oct 30</span>
-                            </div>
+                        </template>
+                        <div v-else class="analytics-empty-state">
+                            <span class="analytics-empty-icon"><Icon name="chart-bar" :size="22" /></span>
+                            <strong>{{ activeAnalyticsTab }} analytics unavailable</strong>
+                            <p v-if="activeAnalyticsTab === 'Product Views'">Product-view event tracking has not been configured yet.</p>
+                            <p v-else-if="activeAnalyticsTab === 'Conversion'">A reliable visitor/session conversion source is not configured yet.</p>
+                            <p v-else>There is no recorded activity for this metric in the selected date range.</p>
                         </div>
                     </div>
                 </article>
@@ -499,7 +648,7 @@ function viewStore(): void {
 
                     <div class="donut-row">
                         <DonutChart
-                            total="1,482"
+                            :total="dashboardData.summary.orders.toLocaleString('en-BD')"
                             center-label="Total Orders"
                             :segments="
                                 orderStatus.map((item) => ({
@@ -636,8 +785,8 @@ function viewStore(): void {
 
                     <div class="donut-row inventory">
                         <DonutChart
-                            total="1,245"
-                            center-label="Total Products"
+                            :total="dashboardData.inventory.products.toLocaleString('en-BD')"
+                            center-label="Products"
                             :segments="
                                 inventoryStatus.map((item) => ({
                                     value: item.value,
@@ -885,6 +1034,7 @@ function viewStore(): void {
                                 type="button"
                                 aria-label="Open chat center"
                                 title="Open chat center"
+                                @click="openChatCenter"
                             >
                                 <Icon name="expand" :size="16" />
                             </button>
@@ -905,7 +1055,6 @@ function viewStore(): void {
                                 'All',
                                 'Customers',
                                 'Team',
-                                'Unread',
                             ]"
                             :key="filter"
                             type="button"
@@ -913,10 +1062,9 @@ function viewStore(): void {
                             @click="activeChatFilter = filter"
                         >
                             {{ filter }}
-                            <span v-if="filter === 'All'">18</span>
-                            <span v-else-if="filter === 'Customers'">12</span>
-                            <span v-else-if="filter === 'Team'">6</span>
-                            <span v-else>8</span>
+                            <span v-if="filter === 'All'">{{ dashboardConversations.length }}</span>
+                            <span v-else-if="filter === 'Customers'">{{ customerChatCount }}</span>
+                            <span v-else-if="filter === 'Team'">{{ teamChatCount }}</span>
                         </button>
                     </div>
 
@@ -931,36 +1079,40 @@ function viewStore(): void {
                     </label>
 
                     <div class="chat-list">
+                        <div v-if="chatLoading" class="empty-chat">Loading conversations…</div>
+                        <div v-else-if="chatLoadError" class="empty-chat">{{ chatLoadError }}<button type="button" @click="loadDashboardConversations">Retry</button></div>
                         <button
+                            v-else-if="chatItems.length"
                             v-for="chat in chatItems"
-                            :key="`${chat[0]}-${chat[2]}`"
+                            :key="chat.id"
                             type="button"
                             class="chat-item"
+                            @click="openChatCenter(chat.id)"
                         >
                             <span class="chat-avatar">
-                                {{ chat[0].slice(0, 1).toUpperCase() }}
+                                {{ chat.title.slice(0, 1).toUpperCase() }}
                                 <i
-                                    v-if="chat[3] === 'customer'"
+                                    v-if="chat.type === 'website'"
                                     class="presence"
                                 ></i>
                             </span>
 
                             <span class="chat-item-copy">
-                                <strong>{{ chat[0] }}</strong>
-                                <small>{{ chat[1] }}</small>
+                                <strong>{{ chat.title }}</strong>
+                                <small>{{ chat.preview }}</small>
                             </span>
 
-                            <time>{{ chat[2] }}</time>
+                            <time>{{ chat.time }}</time>
                         </button>
 
-                        <div v-if="chatItems.length === 0" class="empty-chat">
+                        <div v-if="!chatLoading && !chatLoadError && chatItems.length === 0" class="empty-chat">
                             <Icon name="chat" :size="22" />
                             <strong>No conversations found</strong>
                             <span>Try another search or filter.</span>
                         </div>
                     </div>
 
-                    <button type="button" class="open-chat-center">
+                    <button type="button" class="open-chat-center" @click="openChatCenter">
                         Open Chat Center
                         <Icon name="chevron-right" :size="15" />
                     </button>
@@ -2587,4 +2739,72 @@ td strong {
         grid-template-columns: 1fr 1fr;
     }
 }
+
+
+.analytics-stat-primary {
+    position: relative;
+}
+.analytics-stat-primary strong {
+    color: #0f766e;
+}
+.analytics-empty-state {
+    min-height: 250px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    padding: 28px;
+    text-align: center;
+    color: #64748b;
+}
+.analytics-empty-state strong {
+    color: #1e293b;
+    font-size: 14px;
+}
+.analytics-empty-state p {
+    max-width: 360px;
+    font-size: 12px;
+    line-height: 1.6;
+}
+.analytics-empty-icon {
+    display: grid;
+    width: 46px;
+    height: 46px;
+    place-items: center;
+    border-radius: 14px;
+    background: #eff6ff;
+    color: #2563eb;
+}
+.chart-canvas .bars span {
+    cursor: crosshair;
+    transition: height .25s ease, opacity .2s ease;
+}
+.chart-canvas .bars span:hover {
+    opacity: .72;
+}
+
+
+
+.analytics-comparison {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    padding: 12px 0 14px;
+    border-bottom: 1px solid var(--border-color, #e2e8f0);
+}
+.analytics-comparison > div { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.comparison-label { color: #94a3b8; font-size: 10px; line-height: 1.4; }
+.analytics-comparison strong { color: #334155; font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
+.analytics-comparison strong.positive { color: #059669; }
+.analytics-comparison strong.negative { color: #e11d48; }
+.chart-canvas .bars span { cursor: crosshair; transition: height .2s ease, opacity .2s ease; }
+.chart-canvas .bars span:hover, .chart-canvas .bars span.is-selected { opacity: .82; outline: 2px solid rgba(15, 118, 110, .22); outline-offset: 2px; }
+.kpi-card { cursor: pointer; }
+.kpi-card:focus-visible { outline: 2px solid #0d9488; outline-offset: 3px; }
+@media (max-width: 640px) {
+    .analytics-comparison { grid-template-columns: 1fr 1fr; }
+    .analytics-comparison > div:last-child { grid-column: 1 / -1; }
+}
+
 </style>

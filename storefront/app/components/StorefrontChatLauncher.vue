@@ -3,43 +3,86 @@ import { computed, onUnmounted, ref } from 'vue'
 import { useStorefrontCustomer } from '~/composables/useStorefrontCustomer'
 
 type ChatMessage = { id:number; sender_type:string; sender_name:string; message:string; created_at:string }
+type StartResponse = { data:{ conversation_id:number; messages:ChatMessage[] } }
+type BroadcastPayload = { conversation_id:number; message:ChatMessage }
 const config = useRuntimeConfig()
 const isOpen = ref(false)
 const loading = ref(false)
 const sending = ref(false)
+const registering = ref(false)
 const error = ref('')
 const conversationId = ref<number|null>(null)
 const messages = ref<ChatMessage[]>([])
 const draft = ref('')
+const visitorName = ref('')
+const visitorPhone = ref('')
+const registered = ref(false)
 const { customer } = useStorefrontCustomer()
 const { t } = useStorefrontLocale()
 let poller: ReturnType<typeof setInterval>|null = null
+let echo: ReturnType<typeof import('~/utils/messagingEcho.client').getStorefrontMessagingEcho> = null
+let subscribedId: number|null = null
+let connectionHandler: (() => void)|null = null
 const lastId = computed(() => messages.value.reduce((max, item) => Math.max(max,item.id),0))
 const endpoint = (path:string) => `${config.public.apiBase}/support-chat/${path}`
+const phoneValid = computed(() => /^\+?[0-9][0-9\s()-]{7,19}$/.test(visitorPhone.value.trim()))
 async function csrf() {
   const result = await $fetch<{token:string}>(`${config.public.apiBase}/csrf-token`, { credentials:'include' })
   return result.token
+}
+function addMessage(message: ChatMessage) {
+  if (!messages.value.some(item => item.id === message.id)) messages.value.push(message)
+}
+function stopPolling() { if (poller) clearInterval(poller); poller = null }
+function startPolling() {
+  stopPolling()
+  poller = setInterval(() => {
+    if (!echo || echo.connector.pusher.connection.state !== 'connected') void poll()
+  }, 3500)
+}
+async function subscribe(token: string) {
+  if (!conversationId.value || !customer.value) { startPolling(); return }
+  const { getStorefrontMessagingEcho } = await import('~/utils/messagingEcho.client')
+  echo = getStorefrontMessagingEcho(token)
+  if (!echo) { startPolling(); return }
+  subscribedId = conversationId.value
+  const channel = echo.private(`messaging.conversation.${subscribedId}`)
+  channel.listen('.message.created', (payload: BroadcastPayload) => {
+    if (payload.conversation_id === conversationId.value) addMessage(payload.message)
+  })
+  const connection = echo.connector.pusher.connection
+  connectionHandler = () => connection.state === 'connected' ? stopPolling() : startPolling()
+  connection.bind('state_change', connectionHandler)
+  connectionHandler()
+}
+function unsubscribe() {
+  if (subscribedId !== null) echo?.leave(`messaging.conversation.${subscribedId}`)
+  if (echo && connectionHandler) echo.connector.pusher.connection.unbind('state_change', connectionHandler)
+  subscribedId = null; connectionHandler = null; stopPolling()
 }
 async function start() {
   loading.value=true; error.value=''
   try {
     const token=await csrf()
-    const response=await $fetch<{data:{conversation_id:number;messages:ChatMessage[]}}>(endpoint('start'), {
+    const response=await $fetch<StartResponse>(endpoint('start'), {
       method:'POST', credentials:'include', headers:{'X-CSRF-TOKEN':token},
+      body: customer.value ? {} : { name:visitorName.value.trim(), phone:visitorPhone.value.trim() },
     })
     conversationId.value=response.data.conversation_id
     messages.value=response.data.messages
-    if(poller) clearInterval(poller)
-    poller=setInterval(()=>void poll(),3500)
-  } catch { error.value=t('Unable to start chat. Please try again.','চ্যাট শুরু করা যাচ্ছে না। আবার চেষ্টা করুন।') }
-  finally { loading.value=false }
+    registered.value=true
+    await subscribe(token)
+  } catch (e:any) {
+    const payload = e?.data?.errors
+    error.value = payload ? (Object.values(payload).flat()[0] as string) : t('Unable to start chat. Please try again.','চ্যাট শুরু করা যাচ্ছে না। আবার চেষ্টা করুন।')
+  } finally { loading.value=false; registering.value=false }
 }
 async function poll() {
   if(!conversationId.value) return
   try {
     const response=await $fetch<{data:ChatMessage[]}>(endpoint(`messages?conversation_id=${conversationId.value}&after=${lastId.value}`),{credentials:'include'})
-    if(response.data.length) messages.value.push(...response.data)
-  } catch { /* retry on the next polling interval */ }
+    response.data.forEach(addMessage)
+  } catch { /* retry next interval */ }
 }
 async function send() {
   if(!conversationId.value||!draft.value.trim()||sending.value) return
@@ -50,15 +93,22 @@ async function send() {
       method:'POST',credentials:'include',headers:{'X-CSRF-TOKEN':token},
       body:{conversation_id:conversationId.value,message:draft.value.trim()},
     })
-    messages.value.push(response.data); draft.value=''
+    addMessage(response.data); draft.value=''
   } catch { error.value=t('Message could not be sent. Please retry.','মেসেজ পাঠানো যায়নি। আবার চেষ্টা করুন।') }
   finally { sending.value=false }
 }
 async function toggle() {
   isOpen.value=!isOpen.value
-  if(isOpen.value&&!conversationId.value&&!loading.value) await start()
+  if (!isOpen.value) return
+  if (customer.value) { if (!conversationId.value && !loading.value) await start(); return }
+  if (registered.value) { if (!conversationId.value && !loading.value) await start(); return }
 }
-onUnmounted(()=>{if(poller) clearInterval(poller)})
+async function submitRegistration() {
+  if (!visitorName.value.trim() || visitorName.value.trim().length < 2 || !phoneValid.value) return
+  registering.value=true
+  await start()
+}
+onUnmounted(()=>unsubscribe())
 </script>
 
 <template>
@@ -66,11 +116,23 @@ onUnmounted(()=>{if(poller) clearInterval(poller)})
     <section v-if="isOpen" class="chat-panel" aria-label="MADINA customer live chat">
       <header class="chat-panel__header">
         <span class="chat-panel__avatar"><UiIcon name="headset" :size="22" /></span>
-        <div class="min-w-0 flex-1"><strong>{{ t('MADINA Support', 'MADINA সাপোর্ট') }}</strong><small>{{ customer?.name || t('We usually reply as soon as possible', 'আমরা যত দ্রুত সম্ভব উত্তর দিই') }}</small></div>
+        <div class="min-w-0 flex-1"><strong>{{ t('MADINA Support', 'MADINA সাপোর্ট') }}</strong><small>{{ t('Customer care · We are here to help','কাস্টমার কেয়ার · আমরা সাহায্য করতে প্রস্তুত') }}</small></div>
         <button type="button" :aria-label="t('Close chat','চ্যাট বন্ধ করুন')" @click="isOpen=false"><UiIcon name="x" :size="18" /></button>
       </header>
       <div class="chat-panel__body">
         <div v-if="loading" class="chat-panel__note">{{ t('Connecting securely…','নিরাপদ সংযোগ তৈরি হচ্ছে…') }}</div>
+        <form v-else-if="!customer && !registered && !conversationId" class="chat-registration" @submit.prevent="submitRegistration">
+          <div class="chat-welcome-icon"><UiIcon name="message-circle" :size="24"/></div>
+          <h3>{{ t('Welcome to MADINA SCALE','MADINA SCALE-এ স্বাগতম') }}</h3>
+          <p>{{ t('Please share your details before starting a conversation.','চ্যাট শুরু করার আগে আপনার তথ্য দিন।') }}</p>
+          <label>{{ t('Full name','সম্পূর্ণ নাম') }}</label>
+          <input v-model="visitorName" autocomplete="name" maxlength="160" required :placeholder="t('Your name','আপনার নাম')"/>
+          <label>{{ t('Mobile number','মোবাইল নম্বর') }}</label>
+          <input v-model="visitorPhone" autocomplete="tel" inputmode="tel" maxlength="32" required :placeholder="t('+880 1XXXXXXXXX','+880 1XXXXXXXXX')"/>
+          <p v-if="error" class="chat-error">{{ error }}</p>
+          <button class="chat-start" type="submit" :disabled="registering||visitorName.trim().length<2||!phoneValid">{{ t('Start conversation','কথোপকথন শুরু করুন') }} <UiIcon name="arrow-right" :size="16"/></button>
+          <small class="chat-privacy">{{ t('Your details are shared with our support team to assist your request.','আপনার তথ্য কেবল সহায়তার জন্য আমাদের সাপোর্ট টিমের সঙ্গে শেয়ার হবে।') }}</small>
+        </form>
         <template v-else>
           <div class="chat-messages" aria-live="polite">
             <div v-for="message in messages" :key="message.id" class="chat-message" :class="message.sender_type==='customer'||message.sender_type==='guest'?'chat-message--mine':''">
@@ -95,16 +157,22 @@ onUnmounted(()=>{if(poller) clearInterval(poller)})
 </template>
 
 <style scoped>
+.chat-panel{width:min(390px,calc(100vw - 28px));border:1px solid #dce9e1;border-radius:20px;background:#fff;box-shadow:0 24px 70px #0b34251f;overflow:hidden}
+.chat-panel__header{display:flex;align-items:center;gap:12px;padding:16px;background:linear-gradient(120deg,#0b5039,#087b49);color:white}
+.chat-panel__header strong,.chat-panel__header small{display:block}.chat-panel__header small{font-size:11px;opacity:.8;margin-top:3px}
+.chat-panel__avatar,.chat-welcome-icon{display:grid;place-items:center;width:42px;height:42px;border-radius:14px;background:#ffffff20}
+.chat-panel__body{padding:16px;background:#f8fbf9;min-height:230px}.chat-panel__note{text-align:center;padding:18px;color:#61746a;font-size:13px}
+.chat-registration{display:flex;flex-direction:column;gap:9px}.chat-welcome-icon{background:#e4f5eb;color:#087b49;margin:0 auto 2px}
+.chat-registration h3{text-align:center;font-weight:750;color:#173c2c;font-size:17px}.chat-registration>p{text-align:center;color:#6b7c73;font-size:12px;margin-bottom:5px}
+.chat-registration label{font-size:11px;font-weight:700;color:#355747}.chat-registration input{width:100%;border:1px solid #d9e5de;border-radius:10px;background:white;padding:11px 12px;font-size:13px;outline:none}.chat-registration input:focus{border-color:#0a8751;box-shadow:0 0 0 3px #0a87511a}
+.chat-start{display:flex;align-items:center;justify-content:center;gap:8px;background:#087b49;color:white;border-radius:11px;padding:12px;font-size:13px;font-weight:700;margin-top:4px}.chat-start:disabled{opacity:.45}
+.chat-privacy{font-size:10px;text-align:center;color:#87968e;line-height:1.5;margin-top:2px}
 .chat-messages{display:flex;flex-direction:column;gap:10px;max-height:300px;overflow:auto;padding:4px 0 12px}
-.chat-message{align-self:flex-start;max-width:88%;padding:10px 12px;border-radius:14px 14px 14px 4px;background:#f1f5f9;color:#172b25}
-.chat-message--mine{align-self:flex-end;background:#e1f3e9;border-radius:14px 14px 4px 14px}
-.chat-message small,.chat-message time{display:block;font-size:10px;opacity:.65}
-.chat-message p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:4px 0}
-.chat-message time{text-align:right}
-.chat-compose{display:flex;gap:8px;align-items:end;border:1px solid #dce7e1;border-radius:12px;padding:7px}
-.chat-compose textarea{width:100%;resize:none;border:0;outline:0;background:transparent;font:inherit;font-size:13px}
-.chat-compose button{flex:none;border-radius:9px;background:#145b43;color:white;padding:9px}
-.chat-compose button:disabled{opacity:.4}
-.chat-security-note{font-size:10px;color:#82928b;margin-top:8px}
-.chat-error{color:#b42318}
+.chat-message{align-self:flex-start;max-width:88%;padding:10px 12px;border-radius:14px 14px 14px 4px;background:#fff;border:1px solid #e5eee8;color:#172b25;box-shadow:0 2px 5px #0b34250a}
+.chat-message--mine{align-self:flex-end;background:#e1f3e9;border-color:#d4ebdc;border-radius:14px 14px 4px 14px}
+.chat-message small,.chat-message time{display:block;font-size:10px;opacity:.65}.chat-message p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:4px 0}.chat-message time{text-align:right}
+.chat-compose{display:flex;gap:8px;align-items:end;border:1px solid #dce7e1;border-radius:12px;padding:7px;background:white}
+.chat-compose textarea{width:100%;resize:none;border:0;outline:0;background:transparent;font:inherit;font-size:13px}.chat-compose button{flex:none;border-radius:9px;background:#145b43;color:white;padding:9px}.chat-compose button:disabled{opacity:.4}
+.chat-security-note{font-size:10px;color:#82928b;margin-top:8px}.chat-error{color:#b42318}
+.chat-panel__footer{border-top:1px solid #edf2ee;padding:10px;text-align:center;color:#84938b;font-size:10px;background:white}
 </style>

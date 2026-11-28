@@ -2205,6 +2205,20 @@ class SystemAuthorizationSeeder extends Seeder
             ],
 
             [
+                'name' => 'Messaging',
+                'slug' => 'messaging',
+                'description' => 'Website customer support and internal team communication.',
+                'icon' => 'messages-square',
+                'sort_order' => 225,
+                'permissions' => [
+                    ['name' => 'View Messages', 'slug' => 'system.messaging.view', 'description' => 'Access messaging inbox and permitted conversations.'],
+                    ['name' => 'Manage Website Support', 'slug' => 'system.messaging.support', 'description' => 'Read and reply to website customer support conversations.'],
+                    ['name' => 'Use Internal Messaging', 'slug' => 'system.messaging.internal', 'description' => 'Create and participate in internal team conversations.'],
+                    ['name' => 'Privileged Message Content Access', 'slug' => 'system.messaging.audit.read', 'description' => 'Read restricted conversation content with a mandatory reason and audit record.'],
+                ],
+            ],
+
+            [
                 'name' => 'System',
 
                 'slug' => 'system',

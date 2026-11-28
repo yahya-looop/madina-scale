@@ -81,6 +81,7 @@ class MenuRegistrySeeder extends Seeder
                 ['label' => 'Locations', 'route' => '/backend/locations', 'icon' => 'map-pin', 'permission' => 'system.locations.view', 'module' => 'settings'],
                 ['label' => 'Activity Logs', 'route' => '/backend/settings/activity-logs', 'icon' => 'activity', 'permission' => 'system.activity_logs.view', 'module' => 'settings'],
             ]],
+            ['label' => 'Messaging', 'icon' => 'messages-square', 'module' => 'messaging', 'route' => '/backend/messaging', 'permission' => 'system.messaging.view'],
             ['label' => 'Developer', 'icon' => 'developer', 'module' => 'system', 'developer_only' => true, 'children' => [
                 ['label' => 'Developer Console', 'route' => '/backend/developer/console', 'icon' => 'layout-dashboard', 'permission' => 'system.system.view', 'module' => 'system'],
                 ['label' => 'API & Providers', 'route' => '/backend/developer/api-providers', 'icon' => 'plug-zap', 'permission' => 'system.api_providers.view', 'module' => 'api-providers'],

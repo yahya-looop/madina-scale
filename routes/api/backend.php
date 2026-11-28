@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\MessagingController;
 use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\ApiProviderController;
 use App\Http\Controllers\AttributeController;
@@ -45,6 +46,14 @@ use App\Http\Controllers\WarrantyServiceController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['web', 'auth'])->group(function () {
+
+    Route::prefix('messaging')->group(function (): void {
+        Route::get('/conversations', [MessagingController::class, 'staffIndex']);
+        Route::post('/internal', [MessagingController::class, 'staffCreateInternal']);
+        Route::get('/conversations/{conversation}/messages', [MessagingController::class, 'staffMessages']);
+        Route::post('/conversations/{conversation}/messages', [MessagingController::class, 'staffSend']);
+    });
+
 
     /*
     |--------------------------------------------------------------------------
