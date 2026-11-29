@@ -8,7 +8,21 @@ type Category = {
   children: Category[]
 }
 
-const props = defineProps<{ categories: Category[] }>()
+type SiteSettings = {
+  general?: { site_name?: string; logo_url?: string | null }
+  announcement?: { enabled?: boolean; text?: string; link_label?: string; link_url?: string }
+  header?: { navigation?: { label: string; url: string; enabled: boolean }[] }
+}
+const props = defineProps<{ categories: Category[]; siteSettings?: SiteSettings | null }>()
+const navigationItems = computed(() => (props.siteSettings?.header?.navigation || [
+  { label: 'Home', url: '/', enabled: true },
+  { label: 'Products', url: '/products', enabled: true },
+  { label: 'Special Offers', url: '/pages/special-offers', enabled: true },
+  { label: 'Flash Sales', url: '/flash-sales', enabled: true },
+  { label: 'Warranty', url: '/pages/warranty', enabled: true },
+  { label: 'Contact', url: '/pages/contact', enabled: true },
+]).filter(item => item.enabled))
+function isExternalLink(url: string) { return /^https?:\/\//i.test(url) }
 const route = useRoute()
 const search = ref(String(route.query.q || ''))
 
@@ -155,6 +169,12 @@ function setLocale(value: 'en' | 'bn') {
 
 <template>
   <header class="site-header" :class="{ 'is-compact': isCompact }">
+    <div v-if="props.siteSettings?.announcement?.enabled && props.siteSettings.announcement.text" class="site-announcement">
+      <div class="container site-announcement__inner">
+        <span>{{ props.siteSettings.announcement.text }}</span>
+        <a v-if="props.siteSettings.announcement.link_label && props.siteSettings.announcement.link_url" :href="props.siteSettings.announcement.link_url">{{ props.siteSettings.announcement.link_label }} <span aria-hidden="true">→</span></a>
+      </div>
+    </div>
     <div class="utility-bar">
       <div class="container utility-bar__inner">
         <NuxtLink to="/login" class="utility-login-link">
@@ -210,9 +230,9 @@ function setLocale(value: 'en' | 'bn') {
         </button>
 
         <NuxtLink to="/" class="brand-lockup" aria-label="MADINA Scale home">
-          <img src="/brand-mark.png" alt="" width="48" height="48">
+          <img :src="props.siteSettings?.general?.logo_url || '/brand-mark.png'" :alt="props.siteSettings?.general?.site_name || 'MADINA Scale'" width="48" height="48">
           <span class="brand-lockup__text">
-            MADINA<span>SCALE</span>
+            {{ props.siteSettings?.general?.site_name || 'MADINA SCALE' }}
           </span>
         </NuxtLink>
 
@@ -355,54 +375,10 @@ function setLocale(value: 'en' | 'bn') {
           <UiIcon name="chevron-down" :size="15" />
         </button>
 
-        <NuxtLink
-          to="/"
-          class="main-nav__link"
-          :class="{ 'is-active': route.path === '/' && route.hash !== '#flash-deals' }"
-        >
-          {{ t('Home', 'হোম') }}
-        </NuxtLink>
-
-        <NuxtLink
-          to="/products"
-          class="main-nav__link"
-          :class="{ 'is-active': route.path === '/products' }"
-        >
-          {{ t('Products', 'পণ্যসমূহ') }}
-        </NuxtLink>
-
-        <NuxtLink
-          to="/pages/special-offers"
-          class="main-nav__link"
-          :class="{ 'is-active': route.path === '/pages/special-offers' }"
-        >
-          {{ t('Special Offers', 'বিশেষ অফার') }}
-        </NuxtLink>
-
-        <NuxtLink
-          to="/flash-sales"
-          class="main-nav__link main-nav__deals"
-          :class="{ 'is-active': route.path === '/flash-sales' }"
-        >
-          <UiIcon name="zap" :size="16" />
-          {{ t('Flash Sales', 'ফ্ল্যাশ সেল') }}
-        </NuxtLink>
-
-        <NuxtLink
-          to="/pages/warranty"
-          class="main-nav__link"
-          :class="{ 'is-active': route.path === '/pages/warranty' }"
-        >
-          {{ t('Warranty', 'ওয়ারেন্টি') }}
-        </NuxtLink>
-
-        <NuxtLink
-          to="/pages/contact"
-          class="main-nav__link"
-          :class="{ 'is-active': route.path === '/pages/contact' }"
-        >
-          {{ t('Contact', 'যোগাযোগ') }}
-        </NuxtLink>
+        <template v-for="item in navigationItems" :key="`${item.url}-${item.label}`">
+          <a v-if="isExternalLink(item.url)" :href="item.url" class="main-nav__link" target="_blank" rel="noopener noreferrer">{{ item.label }}</a>
+          <NuxtLink v-else :to="item.url" class="main-nav__link" :class="{ 'is-active': route.path === item.url }">{{ item.label }}</NuxtLink>
+        </template>
       </div>
 
       <template v-if="categoriesOpen">
@@ -492,16 +468,10 @@ function setLocale(value: 'en' | 'bn') {
     <div v-if="mobileOpen" id="mobile-navigation" class="mobile-navigation">
       <div class="container mobile-navigation__inner">
         <nav class="mobile-navigation__primary" aria-label="Mobile primary navigation">
-          <NuxtLink to="/" @click="closeMenus">{{ t('Home', 'হোম') }}</NuxtLink>
-          <NuxtLink to="/products" @click="closeMenus">{{ t('Products', 'পণ্যসমূহ') }}</NuxtLink>
-          <NuxtLink to="/pages/special-offers" @click="closeMenus">{{ t('Special Offers', 'বিশেষ অফার') }}</NuxtLink>
-          <NuxtLink
-            to="/flash-sales"
-            :class="{ 'is-active': route.path === '/flash-sales' }"
-            @click="closeMenus"
-          >{{ t('Flash Sales', 'ফ্ল্যাশ সেল') }}</NuxtLink>
-          <NuxtLink to="/pages/warranty" @click="closeMenus">{{ t('Warranty', 'ওয়ারেন্টি') }}</NuxtLink>
-          <NuxtLink to="/pages/contact" @click="closeMenus">{{ t('Contact', 'যোগাযোগ') }}</NuxtLink>
+          <template v-for="item in navigationItems" :key="`mobile-${item.url}-${item.label}`">
+            <a v-if="isExternalLink(item.url)" :href="item.url" @click="closeMenus">{{ item.label }}</a>
+            <NuxtLink v-else :to="item.url" @click="closeMenus">{{ item.label }}</NuxtLink>
+          </template>
           <NuxtLink to="/track-order" @click="closeMenus">{{ t('Track Order', 'অর্ডার ট্র্যাক') }}</NuxtLink>
         </nav>
 
@@ -537,4 +507,5 @@ function setLocale(value: 'en' | 'bn') {
       </div>
     </div>
   </header>
-</template>
+</template>.site-announcement{background:#063f27;color:#f3fff7;font-size:12px}.site-announcement__inner{display:flex;justify-content:center;align-items:center;gap:12px;min-height:32px;text-align:center}.site-announcement a{color:#b8f2ca;font-weight:750;text-decoration:none;white-space:nowrap}
+

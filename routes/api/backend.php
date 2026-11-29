@@ -10,6 +10,7 @@ use App\Http\Controllers\BrandController;
 use App\Http\Controllers\BusinessAnalyticsController;
 use App\Http\Controllers\CmsContentController;
 use App\Http\Controllers\CmsPageController;
+use App\Http\Controllers\CmsSiteSettingsController;
 use App\Http\Controllers\ControlledAccountingController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\CustomerLocationSuggestionController;
@@ -391,6 +392,7 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::get('/analytics/overview', [BusinessAnalyticsController::class, 'data'])->middleware('permission:system.analytics.view');
 
     /* CMS */
+    Route::get('/cms/website-inventory', [\App\Http\Controllers\CmsWebsiteInventoryController::class, 'index'])->middleware('permission:system.content.view');
     Route::get('/cms/pages', [CmsPageController::class, 'index'])->middleware('permission:system.content.view');
     Route::get('/cms/pages/{cmsPage}', [CmsPageController::class, 'show'])->middleware('permission:system.content.view');
     Route::post('/cms/pages', [CmsPageController::class, 'store'])->middleware('permission:system.content.create');

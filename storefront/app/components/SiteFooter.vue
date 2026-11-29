@@ -1,7 +1,10 @@
 <script setup lang="ts">
 const currentYear = new Date().getFullYear()
-
-const footerGroups = [
+type SiteSettings = { general?: { site_name?: string; logo_url?: string | null }; footer?: { description?: string; copyright_text?: string; groups?: { title: string; links: { label: string; url: string }[] }[] } }
+const props = defineProps<{ siteSettings?: SiteSettings | null }>()
+const footerGroups = computed(() => props.siteSettings?.footer?.groups?.length ? props.siteSettings.footer.groups.map(group => ({
+  title: group.title, label: `${group.title} links`, links: group.links.map(link => ({ label: link.label, to: link.url })),
+})) : [
   {
     title: 'Shop',
     label: 'Shop links',
@@ -43,7 +46,7 @@ const footerGroups = [
       { label: 'Shipping & Delivery Policy', to: '/pages/shipping-delivery-policy' },
     ],
   },
-]
+])
 </script>
 
 <template>
@@ -52,12 +55,12 @@ const footerGroups = [
       <div class="footer-grid">
         <div class="footer-brand">
           <NuxtLink to="/" class="brand-lockup brand-lockup--footer" aria-label="MADINA Scale home">
-            <img src="/brand-mark.png" alt="" width="48" height="48">
+            <img :src="props.siteSettings?.general?.logo_url || '/brand-mark.png'" :alt="props.siteSettings?.general?.site_name || 'MADINA Scale'" width="48" height="48">
             <span class="brand-lockup__text">MADINA<span>SCALE</span></span>
           </NuxtLink>
 
           <p class="footer-brand__description">
-            Your catalogue for weighing solutions and related equipment.
+            {{ props.siteSettings?.footer?.description || 'Your catalogue for weighing solutions and related equipment.' }}
           </p>
 
           <div class="footer-trust">
@@ -75,7 +78,7 @@ const footerGroups = [
           <h2>{{ group.title }}</h2>
           <NuxtLink
             v-for="link in group.links"
-            :key="link.to"
+            :key="link.to + link.label"
             :to="link.to"
           >
             {{ link.label }}
@@ -94,8 +97,8 @@ const footerGroups = [
       </div>
 
       <div class="footer-bottom">
-        <span>© {{ currentYear }} MADINA Scale. All rights reserved.</span>
-        <span>Weighing solutions for business and everyday use.</span>
+        <span>© {{ currentYear }} {{ props.siteSettings?.general?.site_name || 'MADINA Scale' }}. All rights reserved.</span>
+        <span>{{ props.siteSettings?.footer?.copyright_text || 'Weighing solutions for business and everyday use.' }}</span>
       </div>
     </div>
   </footer>

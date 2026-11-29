@@ -1,15 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { router } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
 import KpiCard from '@/components/dashboard/KpiCard.vue';
 import DonutChart from '@/components/dashboard/DonutChart.vue';
-import {
-    tasks,
-    trafficSources,
-    marketingPerformance,
-} from '@/config/dashboard';
 
 interface User {
     id: number;
@@ -46,6 +41,7 @@ const dashboardKpis = computed(() => { const m = dashboardData.value.summary; re
  { label: 'Average Order Value', value: money(m.average_order_value), change: m.aov_change === null ? 'New' : `${Math.abs(m.aov_change)}%`, positive: m.aov_change === null || m.aov_change >= 0, icon: 'conversion', tone: 'orange', spark: [] },
 ]; });
 const orderStatus = computed(() => { const total = dashboardData.value.order_status.reduce((n: number, x: any) => n + x.value, 0); return dashboardData.value.order_status.map((x: any) => ({...x, percent: total ? `${(x.value / total * 100).toFixed(1)}%` : '0.0%'})); });
+const orderStatusTotal = computed(() => orderStatus.value.reduce((sum: number, item: any) => sum + Number(item.value || 0), 0));
 const inventoryStatus = computed(() => { const i = dashboardData.value.inventory; const rows = [{label:'In Stock',value:Math.max(0,i.stock_records-i.low_stock-i.out_of_stock),tone:'success'},{label:'Low Stock',value:i.low_stock,tone:'warning'},{label:'Out of Stock',value:i.out_of_stock,tone:'danger'}]; const total=rows.reduce((n,x)=>n+x.value,0); return rows.map(x=>({...x,percent:total?`${(x.value/total*100).toFixed(1)}%`:'0.0%'})); });
 const topProducts = computed(() => dashboardData.value.top_products.map((x: any) => [x.name, Number(x.sold).toLocaleString('en-BD'), money(x.revenue), '—']));
 const recentOrders = computed(() => dashboardData.value.recent_orders.map((x: any) => [x.number, x.customer, money(x.amount), x.status.replaceAll('_',' '), new Date(x.created_at).toLocaleString()]));
@@ -73,12 +69,12 @@ const analyticsTabs = [
 const ranges = ['Last 7 Days', 'Last 30 Days', 'Last 90 Days', 'This Year'];
 
 const quickActions = [
-    { label: 'Add Product', icon: 'products', tone: 'green' },
-    { label: 'Create Order', icon: 'orders', tone: 'blue' },
-    { label: 'Add Customer', icon: 'customers', tone: 'purple' },
-    { label: 'Create Quotation', icon: 'reports', tone: 'orange' },
-    { label: 'Manage Inventory', icon: 'inventory', tone: 'blue' },
-    { label: 'Send Notification', icon: 'bell', tone: 'green' },
+    { label: 'Add Product', icon: 'products', tone: 'green', href: '/backend/products/create' },
+    { label: 'View Orders', icon: 'orders', tone: 'blue', href: '/backend/orders' },
+    { label: 'Manage Customers', icon: 'customers', tone: 'purple', href: '/backend/customers' },
+    { label: 'Manage Inventory', icon: 'inventory', tone: 'blue', href: '/backend/inventory' },
+    { label: 'View Analytics', icon: 'analytics', tone: 'orange', href: '/backend/analytics' },
+    { label: 'Open Calendar', icon: 'calendar', tone: 'green', action: 'calendar' },
 ];
 
 const chartMetric = computed(() => {
@@ -195,18 +191,47 @@ const activeMetricTotal = computed(() => {
 const chartUnavailable = computed(() => !chartMetric.value || chartSeries.value.length === 0);
 const chartValue = (value: number) => chartMetric.value === 'revenue' ? money(value) : Math.round(Number(value)).toLocaleString('en-BD');
 
-const completedTaskCount = computed(() => completedTasks.value.length);
-
-function toggleTask(task: string): void {
-    if (completedTasks.value.includes(task)) {
-        completedTasks.value = completedTasks.value.filter(
-            (item) => item !== task,
-        );
-        return;
-    }
-
-    completedTasks.value = [...completedTasks.value, task];
+const todayTasks = computed(() => dashboardData.value.today_tasks || []);
+const completedTaskCount = computed(() => todayTasks.value.filter((task: any) => task.status === 'completed').length);
+const heroTasks = computed(() => todayTasks.value.filter((task: any) => task.status !== 'completed' && task.status !== 'cancelled').slice(0, 2));
+const customerGrowth = computed(() => dashboardData.value.customer_growth || { total: 0, change: null, daily: [] });
+const customerGrowthMax = computed(() => Math.max(1, ...customerGrowth.value.daily.map((row: any) => Number(row.count || 0))));
+const customerGrowthPoints = computed(() => {
+    const rows = customerGrowth.value.daily;
+    if (rows.length < 2) return '';
+    return rows.map((row: any, index: number) => `${(index / (rows.length - 1)) * 400},${105 - (Number(row.count || 0) / customerGrowthMax.value) * 90}`).join(' ');
+});
+const customerGrowthArea = computed(() => customerGrowthPoints.value ? `0,120 ${customerGrowthPoints.value} 400,120` : '');
+let dashboardRefreshTimer: ReturnType<typeof setInterval> | null = null;
+async function csrfToken(): Promise<string> {
+    const response = await fetch('/api/v1/storefront/csrf-token', { credentials: 'same-origin' });
+    if (!response.ok) throw new Error('Session expired. Refresh and try again.');
+    return (await response.json()).token as string;
 }
+async function toggleTask(task: any): Promise<void> {
+    const nextStatus = task.status === 'completed' ? 'pending' : 'completed';
+    try {
+        const token = await csrfToken();
+        const response = await fetch(`/api/v1/backend/workspace/calendar/${task.id}`, {
+            method: 'PATCH', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token, Accept: 'application/json' },
+            body: JSON.stringify({ status: nextStatus }),
+        });
+        if (!response.ok) throw new Error('Task could not be updated.');
+        router.reload({ only: ['dashboard'], preserveState: true, preserveScroll: true });
+    } catch (error) { console.error(error); }
+}
+function runQuickAction(action: any): void {
+    if (action.action === 'calendar') { window.dispatchEvent(new Event('workspace:open-calendar')); return; }
+    if (action.href) window.location.href = action.href;
+}
+function openCalendar(): void { window.dispatchEvent(new Event('workspace:open-calendar')); }
+function openAnalytics(): void { window.location.href = '/backend/analytics'; }
+function openSettings(): void { window.location.href = '/backend/settings/system'; }
+function focusQuickActions(): void { document.querySelector('#dashboard-quick-actions')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+function refreshDashboard(): void { router.reload({ only: ['dashboard'], preserveState: true, preserveScroll: true }); }
+onMounted(() => { dashboardRefreshTimer = setInterval(refreshDashboard, 60000); });
+onBeforeUnmount(() => { if (dashboardRefreshTimer) clearInterval(dashboardRefreshTimer); });
 
 function selectRange(range: string): void {
     selectedRange.value = range; rangeOpen.value = false;
@@ -226,204 +251,34 @@ function viewStore(): void {
 <template>
     <ErpLayout :user-name="user.name" :user-email="user.email">
         <div class="dashboard-page">
-            <!-- Hero / welcome -->
-            <section class="dashboard-hero">
+            <!-- Focus-first welcome hero -->
+            <section class="dashboard-hero dashboard-hero-focus">
                 <div class="hero-copy">
-                    <span class="hero-eyebrow">Good Morning,</span>
-                    <h1>
-                        {{ user.name }}
-                        <span aria-hidden="true">👋</span>
-                    </h1>
-                    <p>Here's what's happening with Madina Scale today.</p>
-
+                    <span class="hero-eyebrow">YOUR WORKSPACE</span>
+                    <h1>{{ user.name }} <span aria-hidden="true">👋</span></h1>
+                    <p>Your business overview and priorities for today.</p>
                     <div class="hero-actions">
-                        <button
-                            type="button"
-                            class="hero-primary"
-                            @click="viewStore"
-                        >
-                            <Icon name="cart" :size="16" />
-                            <span>Store</span>
-                            <Icon name="chevron-right" :size="14" />
+                        <button type="button" class="hero-primary" @click="viewStore">
+                            <Icon name="cart" :size="16" /><span>Storefront</span><Icon name="chevron-right" :size="14" />
                         </button>
-
-                        <button
-                            type="button"
-                            class="hero-action"
-                            aria-label="Dashboard settings"
-                        >
-                            <Icon name="settings" :size="17" />
-                        </button>
-
-                        <button
-                            type="button"
-                            class="hero-action"
-                            aria-label="Analytics"
-                        >
-                            <Icon name="analytics" :size="17" />
-                        </button>
-
-                        <button
-                            type="button"
-                            class="hero-action"
-                            aria-label="Quick access"
-                        >
-                            <Icon name="dots" :size="18" />
-                        </button>
+                        <button type="button" class="hero-action" aria-label="Open settings" title="Settings" @click="openSettings"><Icon name="settings" :size="17" /></button>
+                        <button type="button" class="hero-action" aria-label="Open analytics" title="Analytics" @click="openAnalytics"><Icon name="analytics" :size="17" /></button>
+                        <button type="button" class="hero-action" aria-label="Focus quick actions" title="Quick actions" @click="focusQuickActions"><Icon name="zap" :size="17" /></button>
                     </div>
                 </div>
-
-                <div class="hero-art" aria-hidden="true">
-                    <div class="hero-art-glow"></div>
-
-                    <!-- Inline default image/illustration. Replace later with a dynamic business image. -->
-                    <svg
-                        class="hero-scale-image"
-                        viewBox="0 0 430 190"
-                        role="img"
-                    >
-                        <defs>
-                            <linearGradient
-                                id="scaleBody"
-                                x1="0"
-                                y1="0"
-                                x2="1"
-                                y2="1"
-                            >
-                                <stop offset="0" stop-color="#1e2d3d" />
-                                <stop offset="1" stop-color="#0a111a" />
-                            </linearGradient>
-                            <linearGradient
-                                id="scaleMetal"
-                                x1="0"
-                                y1="0"
-                                x2="1"
-                                y2="1"
-                            >
-                                <stop offset="0" stop-color="#f8fbff" />
-                                <stop offset="1" stop-color="#b8c5d3" />
-                            </linearGradient>
-                            <linearGradient
-                                id="scaleScreen"
-                                x1="0"
-                                y1="0"
-                                x2="1"
-                                y2="1"
-                            >
-                                <stop offset="0" stop-color="#1b2937" />
-                                <stop offset="1" stop-color="#071019" />
-                            </linearGradient>
-                            <filter id="softShadow">
-                                <feDropShadow
-                                    dx="0"
-                                    dy="10"
-                                    stdDeviation="10"
-                                    flood-opacity=".18"
-                                />
-                            </filter>
-                        </defs>
-
-                        <ellipse
-                            cx="218"
-                            cy="168"
-                            rx="158"
-                            ry="15"
-                            fill="#91a7bc"
-                            opacity=".2"
-                        />
-
-                        <g filter="url(#softShadow)">
-                            <path
-                                d="M74 145h267l-28 19H102z"
-                                fill="url(#scaleMetal)"
-                            />
-                            <path d="M91 137h233l17 8H74z" fill="#dce5ed" />
-                            <path d="M116 121h183l25 16H91z" fill="#f4f7fa" />
-                            <path
-                                d="M149 73h112v55H149z"
-                                fill="url(#scaleBody)"
-                            />
-                            <rect
-                                x="162"
-                                y="82"
-                                width="86"
-                                height="29"
-                                rx="5"
-                                fill="url(#scaleScreen)"
-                            />
-                            <rect
-                                x="172"
-                                y="89"
-                                width="65"
-                                height="15"
-                                rx="3"
-                                fill="#9cf2bf"
-                                opacity=".95"
-                            />
-                            <text
-                                x="204"
-                                y="101"
-                                text-anchor="middle"
-                                font-family="Inter, Arial, sans-serif"
-                                font-size="13"
-                                font-weight="800"
-                                fill="#123322"
-                            >
-                                0000
-                            </text>
-                            <circle cx="268" cy="95" r="4" fill="#0bb271" />
-                            <path
-                                d="M165 72 179 35h61l14 37z"
-                                fill="url(#scaleBody)"
-                            />
-                            <rect
-                                x="181"
-                                y="40"
-                                width="57"
-                                height="26"
-                                rx="5"
-                                fill="#0c1621"
-                            />
-                            <rect
-                                x="188"
-                                y="46"
-                                width="43"
-                                height="12"
-                                rx="3"
-                                fill="#b7f6cc"
-                                opacity=".95"
-                            />
-                            <path
-                                d="M120 122h171"
-                                stroke="#8fa0b0"
-                                stroke-width="3"
-                                stroke-linecap="round"
-                            />
-                            <path
-                                d="M130 138v19M292 138v19"
-                                stroke="#7e8e9f"
-                                stroke-width="7"
-                                stroke-linecap="round"
-                            />
-                        </g>
-                    </svg>
-
-                    <div class="hero-store-copy">
-                        <strong>Reliable Scales</strong>
-                        <span>For Every Industry</span>
-                        <button type="button" @click="viewStore">
-                            View Store
-                            <Icon name="chevron-right" :size="13" />
-                        </button>
+                <div class="hero-focus">
+                    <div class="hero-focus-head">
+                        <div><span class="hero-focus-eyebrow">FOCUS FOR TODAY</span><h2>Top priorities</h2></div>
+                        <button type="button" class="hero-focus-link" @click="openCalendar">Open calendar <Icon name="arrow-up-right" :size="13" /></button>
                     </div>
-
-                    <div class="hero-weather">
-                        <span class="weather-icon">☀️</span>
-                        <div>
-                            <strong>28°C</strong>
-                            <small>Sunny</small>
+                    <div v-if="heroTasks.length" class="hero-focus-list">
+                        <div v-for="task in heroTasks" :key="task.id" class="hero-focus-task">
+                            <span class="hero-task-priority" :class="`priority-${task.priority}`"></span>
+                            <div class="hero-task-copy"><strong>{{ task.title }}</strong><small>{{ task.time_label }}<template v-if="task.assignee_name"> · {{ task.assignee_name }}</template></small></div>
+                            <button type="button" class="hero-task-done" :aria-label="`Complete ${task.title}`" @click="toggleTask(task)"><Icon name="check" :size="14" /></button>
                         </div>
                     </div>
+                    <div v-else class="hero-focus-empty"><Icon name="check-circle" :size="21" /><div><strong>You're clear for now</strong><small>No pending priorities scheduled for today.</small></div></div>
                 </div>
             </section>
 
@@ -576,18 +431,18 @@ function viewStore(): void {
                     <div class="panel-head">
                         <div>
                             <h2>Order Status</h2>
-                            <small>Distribution by current status</small>
+                            <small>Order distribution in selected period</small>
                         </div>
-                        <button type="button" class="panel-link">
-                            View
+                        <a href="/backend/orders" class="panel-link">
+                            View orders
                             <Icon name="chevron-right" :size="12" />
-                        </button>
+                        </a>
                     </div>
 
-                    <div class="donut-row">
+                    <div class="donut-row donut-stack order-status-stack">
                         <DonutChart
-                            :total="dashboardData.summary.orders.toLocaleString('en-BD')"
-                            center-label="Total Orders"
+                            :total="orderStatusTotal.toLocaleString('en-BD')"
+                            center-label="All Orders"
                             :segments="
                                 orderStatus.map((item) => ({
                                     value: item.value,
@@ -616,10 +471,10 @@ function viewStore(): void {
                             <h2>Top Selling Products</h2>
                             <small>Best performing products</small>
                         </div>
-                        <button type="button" class="panel-link">
-                            View All
+                        <a href="/backend/products" class="panel-link">
+                            View products
                             <Icon name="chevron-right" :size="12" />
-                        </button>
+                        </a>
                     </div>
 
                     <div class="table-wrap">
@@ -661,10 +516,10 @@ function viewStore(): void {
                             <h2>Recent Orders</h2>
                             <small>Latest order activity</small>
                         </div>
-                        <button type="button" class="panel-link">
-                            View All
+                        <a href="/backend/orders" class="panel-link">
+                            View orders
                             <Icon name="chevron-right" :size="12" />
-                        </button>
+                        </a>
                     </div>
 
                     <div class="table-wrap">
@@ -715,16 +570,16 @@ function viewStore(): void {
                             <h2>Inventory Status</h2>
                             <small>Current stock health</small>
                         </div>
-                        <button type="button" class="panel-link">
-                            Manage
+                        <a href="/backend/inventory" class="panel-link">
+                            Manage stock
                             <Icon name="chevron-right" :size="12" />
-                        </button>
+                        </a>
                     </div>
 
-                    <div class="donut-row inventory">
+                    <div class="donut-row donut-stack inventory">
                         <DonutChart
-                            :total="dashboardData.inventory.products.toLocaleString('en-BD')"
-                            center-label="Products"
+                            :total="dashboardData.inventory.stock_records.toLocaleString('en-BD')"
+                            center-label="Stock Records"
                             :segments="
                                 inventoryStatus.map((item) => ({
                                     value: item.value,
@@ -756,49 +611,18 @@ function viewStore(): void {
                             <h2>Traffic Sources</h2>
                             <small>Last 30 days</small>
                         </div>
-                        <button type="button" class="panel-link">
-                            Details
+                        <a href="/backend/analytics/website" class="panel-link">
+                            Setup tracking
                             <Icon name="chevron-right" :size="12" />
-                        </button>
+                        </a>
                     </div>
 
-                    <div class="donut-row traffic">
-                        <DonutChart
-                            total="12,480"
-                            center-label="Total Visits"
-                            :segments="
-                                trafficSources.map((item, index) => ({
-                                    value: [32, 28, 18, 12, 9][index],
-                                    tone: [
-                                        'blue',
-                                        'sky',
-                                        'warning',
-                                        'danger',
-                                        'purple',
-                                    ][index],
-                                }))
-                            "
-                        />
-
-                        <div class="legend-list">
-                            <div
-                                v-for="(item, index) in trafficSources"
-                                :key="item[0]"
-                            >
-                                <i
-                                    :class="`legend-${
-                                        [
-                                            'blue',
-                                            'sky',
-                                            'warning',
-                                            'danger',
-                                            'purple',
-                                        ][index]
-                                    }`"
-                                ></i>
-                                <span>{{ item[0] }}</span>
-                                <strong>{{ item[1] }}</strong>
-                            </div>
+                    <div class="tracking-state">
+                        <span class="tracking-state-icon"><Icon name="analytics" :size="22" /></span>
+                        <div>
+                            <strong>Traffic tracking is not connected</strong>
+                            <p>Connect storefront analytics to see real visits, source attribution and channel performance. No estimated or sample traffic is shown.</p>
+                            <a href="/backend/analytics/website">Configure website analytics <Icon name="arrow-up-right" :size="12" /></a>
                         </div>
                     </div>
                 </article>
@@ -815,18 +639,12 @@ function viewStore(): void {
                         </button>
                     </div>
 
-                    <div class="marketing-list">
-                        <div
-                            v-for="item in marketingPerformance"
-                            :key="item[0]"
-                        >
-                            <span class="channel-icon">
-                                <Icon name="marketing" :size="14" />
-                            </span>
-                            <strong>{{ item[0] }}</strong>
-                            <span>{{ item[1] }}</span>
-                            <span>{{ item[2] }}</span>
-                            <b>{{ item[3] }}</b>
+                    <div class="tracking-state marketing-state">
+                        <span class="tracking-state-icon"><Icon name="megaphone" :size="22" /></span>
+                        <div>
+                            <strong>No marketing channels connected</strong>
+                            <p>Connect campaign sources and spend data to monitor cost, attributed revenue and return on ad spend.</p>
+                            <a href="/backend/marketing">Manage marketing channels <Icon name="arrow-up-right" :size="12" /></a>
                         </div>
                     </div>
                 </article>
@@ -837,39 +655,23 @@ function viewStore(): void {
                             <h2>Customer Growth</h2>
                             <small>New customers · Last 30 days</small>
                         </div>
-                        <span class="growth-chip">↗ 15.4%</span>
+                        <span v-if="customerGrowth.change !== null" class="growth-chip" :class="{ 'growth-down': customerGrowth.change < 0 }">{{ customerGrowth.change > 0 ? '↗ ' : customerGrowth.change < 0 ? '↘ ' : '' }}{{ Math.abs(customerGrowth.change) }}%</span>
+                        <span v-else class="growth-chip">Live data</span>
                     </div>
 
                     <div class="customer-growth">
-                        <strong>
-                            892
-                            <span>New Customers</span>
-                        </strong>
-
-                        <svg
-                            viewBox="0 0 400 120"
-                            preserveAspectRatio="none"
-                            aria-hidden="true"
-                        >
-                            <path
-                                d="M0 105 35 98 65 86 92 90 120 76 148 80 175 62 205 68 235 48 265 55 290 34 320 45 350 30 400 10V120H0Z"
-                                fill="currentColor"
-                                opacity=".1"
-                            />
-                            <polyline
-                                points="0,105 35,98 65,86 92,90 120,76 148,80 175,62 205,68 235,48 265,55 290,34 320,45 350,30 400,10"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="3"
-                                vector-effect="non-scaling-stroke"
-                            />
+                        <strong>{{ Number(customerGrowth.total || 0).toLocaleString('en-BD') }} <span>New Customers</span></strong>
+                        <span v-if="customerGrowth.change !== null" class="growth-period" :class="{ positive: customerGrowth.change >= 0, negative: customerGrowth.change < 0 }">{{ customerGrowth.change > 0 ? '+' : '' }}{{ customerGrowth.change }}% vs previous period</span>
+                        <span v-else class="growth-period">No previous-period baseline</span>
+                        <svg viewBox="0 0 400 120" preserveAspectRatio="none" aria-label="Daily new customer registrations">
+                            <path v-if="customerGrowthArea" :d="`M${customerGrowthArea}Z`" fill="currentColor" opacity=".1" />
+                            <polyline v-if="customerGrowthPoints" :points="customerGrowthPoints" fill="none" stroke="currentColor" stroke-width="3" vector-effect="non-scaling-stroke" />
+                            <text v-if="!customerGrowthPoints" x="200" y="65" text-anchor="middle" fill="currentColor" opacity=".55" font-size="12">No registrations in this period</text>
                         </svg>
-
                         <div class="x-axis">
-                            <span>Oct 1</span>
-                            <span>Oct 10</span>
-                            <span>Oct 20</span>
-                            <span>Oct 30</span>
+                            <span>{{ customerGrowth.daily?.[0]?.label || 'Start' }}</span>
+                            <span>{{ customerGrowth.daily?.[Math.floor((customerGrowth.daily.length - 1) / 2)]?.label || '—' }}</span>
+                            <span>{{ customerGrowth.daily?.[customerGrowth.daily.length - 1]?.label || 'Today' }}</span>
                         </div>
                     </div>
                 </article>
@@ -877,14 +679,14 @@ function viewStore(): void {
 
             <!-- Desktop right rail -->
             <aside class="dashboard-right-rail">
-                <section class="quick-card">
+                <section id="dashboard-quick-actions" class="quick-card">
                     <div class="panel-head">
                         <div>
                             <h2>Quick Actions</h2>
                             <small>Common tasks</small>
                         </div>
-                        <button type="button" class="panel-link">
-                            Customize
+                        <button type="button" class="panel-link" @click="refreshDashboard">
+                            Refresh
                         </button>
                     </div>
 
@@ -893,6 +695,7 @@ function viewStore(): void {
                             v-for="action in quickActions"
                             :key="action.label"
                             type="button"
+                            @click="runQuickAction(action)"
                         >
                             <span
                                 class="quick-icon"
@@ -911,27 +714,23 @@ function viewStore(): void {
                             <h2>Today's Tasks</h2>
                             <small>{{ completedTaskCount }} completed</small>
                         </div>
-                        <button type="button" class="panel-link">
+                        <button type="button" class="panel-link" @click="openCalendar">
                             View All
                         </button>
                     </div>
 
-                    <label
-                        v-for="task in tasks"
-                        :key="task[0]"
-                        class="task-row"
-                        :class="{
-                            completed: completedTasks.includes(task[0]),
-                        }"
-                    >
-                        <input
-                            type="checkbox"
-                            :checked="completedTasks.includes(task[0])"
-                            @change="toggleTask(task[0])"
-                        />
-                        <span>{{ task[0] }}</span>
-                        <small>{{ task[1] }}</small>
-                    </label>
+                    <div v-if="todayTasks.length" class="task-list">
+                        <label v-for="task in todayTasks" :key="task.id" class="task-row" :class="{ completed: task.status === 'completed' }">
+                            <input type="checkbox" :checked="task.status === 'completed'" @change="toggleTask(task)" />
+                            <span>{{ task.title }}<small v-if="task.customer_name"> · {{ task.customer_name }}</small></span>
+                            <small>{{ task.time_label }}</small>
+                        </label>
+                    </div>
+                    <div v-else class="tasks-empty">
+                        <Icon name="calendar-check" :size="22" />
+                        <strong>No tasks scheduled for today</strong>
+                        <span>Create a task or customer follow-up from Calendar.</span>
+                    </div>
                 </section>
             </aside>
 
@@ -1593,6 +1392,80 @@ function viewStore(): void {
     font-size: 8px;
 }
 
+/* Status cards: chart first, readable breakdown underneath. */
+.donut-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 16px;
+    min-height: 0;
+    padding: 12px 0 4px;
+}
+
+.donut-stack :deep(.donut-wrap) {
+    width: 164px;
+    height: 164px;
+    flex: 0 0 164px;
+    margin: 0 auto;
+}
+
+.donut-stack :deep(.donut-center strong) {
+    font-size: 21px;
+    font-weight: 750;
+}
+
+.donut-stack :deep(.donut-center span) {
+    font-size: 9px;
+}
+
+.donut-stack .legend-list {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+}
+
+.donut-stack .legend-list > div {
+    grid-template-columns: 9px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    column-gap: 7px;
+    row-gap: 5px;
+    align-content: center;
+    min-height: 58px;
+    padding: 10px 11px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-subtle, var(--surface));
+    font-size: 10px;
+}
+
+.donut-stack .legend-list i {
+    grid-column: 1;
+    grid-row: 1;
+    width: 8px;
+    height: 8px;
+    margin-top: 2px;
+}
+
+.donut-stack .legend-list span {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    line-height: 1.3;
+}
+
+.donut-stack .legend-list strong {
+    grid-column: 2;
+    grid-row: 2;
+    font-size: 14px;
+    font-weight: 750;
+}
+
+.donut-stack .legend-list small {
+    display: none;
+}
+
 .table-panel {
     padding-bottom: 8px;
 }
@@ -2180,6 +2053,10 @@ td strong {
         width: 100%;
     }
 
+    .donut-stack .legend-list {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
     .marketing-list > div {
         grid-template-columns: 28px minmax(90px, 1fr) 65px 75px 30px;
     }
@@ -2288,4 +2165,42 @@ td strong {
     .analytics-comparison > div:last-child { grid-column: 1 / -1; }
 }
 
+
+/* Focus-first dashboard enhancements */
+.dashboard-hero-focus { display:grid; grid-template-columns:minmax(280px, .95fr) minmax(360px, 1.05fr); align-items:center; gap:32px; padding:30px 36px; min-height:218px; }
+.hero-focus { min-width:0; padding:18px 20px; border:1px solid rgba(148,163,184,.22); border-radius:18px; background:rgba(255,255,255,.62); box-shadow:0 8px 24px rgba(15,23,42,.045); }
+.hero-focus-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.hero-focus-eyebrow { color:#07834b; font-size:10px; font-weight:800; letter-spacing:.12em; }
+.hero-focus-head h2 { margin:3px 0 0; font-size:17px; font-weight:750; color:#142033; }
+.hero-focus-link { display:inline-flex; align-items:center; gap:5px; color:#07834b; font-size:11px; font-weight:700; background:transparent; border:0; cursor:pointer; white-space:nowrap; }
+.hero-focus-list { display:grid; gap:8px; }
+.hero-focus-task { display:flex; align-items:center; gap:10px; min-width:0; padding:10px 11px; border-radius:12px; background:#fff; border:1px solid #e8eef4; }
+.hero-task-priority { width:7px; height:30px; border-radius:8px; background:#94a3b8; flex:none; }
+.hero-task-priority.priority-urgent { background:#ef4444; }
+.hero-task-priority.priority-high { background:#f59e0b; }
+.hero-task-priority.priority-normal { background:#0d9b61; }
+.hero-task-priority.priority-low { background:#60a5fa; }
+.hero-task-copy { display:grid; gap:3px; min-width:0; flex:1; }
+.hero-task-copy strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:#172337; }
+.hero-task-copy small { color:#8290a3; font-size:10px; }
+.hero-task-done { width:29px; height:29px; display:grid; place-items:center; border:1px solid #dce8e1; border-radius:9px; background:#f3fbf6; color:#07834b; cursor:pointer; }
+.hero-focus-empty { display:flex; align-items:center; gap:12px; padding:14px 8px; color:#0a9660; }
+.hero-focus-empty div { display:grid; gap:3px; }
+.hero-focus-empty strong { color:#172337; font-size:13px; }
+.hero-focus-empty small { color:#8491a3; font-size:11px; }
+.tracking-state { display:flex; align-items:flex-start; gap:14px; min-height:210px; padding:32px 22px; }
+.tracking-state-icon { width:42px; height:42px; display:grid; place-items:center; border-radius:13px; background:#eef5ff; color:#3978df; flex:none; }
+.tracking-state strong { display:block; color:#172337; font-size:14px; margin:2px 0 7px; }
+.tracking-state p { max-width:340px; margin:0 0 12px; color:#7e8da2; font-size:11px; line-height:1.65; }
+.tracking-state a { display:inline-flex; align-items:center; gap:5px; color:#1768d3; font-size:11px; font-weight:700; text-decoration:none; }
+.growth-period { display:block; margin-top:7px; color:#8794a7; font-size:10px; }
+.growth-period.positive { color:#0b9b62; }
+.growth-period.negative { color:#dc5151; }
+.growth-chip.growth-down { background:#fff1f1; color:#dc5151; }
+.tasks-empty { display:grid; justify-items:center; gap:7px; padding:25px 12px; color:#8a98aa; text-align:center; }
+.tasks-empty strong { color:#334155; font-size:12px; }
+.tasks-empty span { font-size:10px; }
+.task-row.completed span { text-decoration:line-through; opacity:.55; }
+@media (max-width: 900px) { .dashboard-hero-focus { grid-template-columns:1fr; gap:18px; } }
+@media (max-width: 560px) { .dashboard-hero-focus { padding:22px 18px; } .hero-focus { padding:14px; } .hero-focus-head { align-items:flex-start; } }
 </style>

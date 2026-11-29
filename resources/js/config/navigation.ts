@@ -238,6 +238,30 @@ export const primaryNavigation: NavigationItem[] = [
         permission: 'system.content.view',
         children: [
             {
+                label: 'Website Overview',
+                href: '/backend/website',
+                icon: 'layout-dashboard',
+                permission: 'system.content.view',
+            },
+            {
+                label: 'Homepage Builder',
+                href: '/backend/website/homepage',
+                icon: 'panels-top-left',
+                permission: 'system.content.view',
+            },
+            {
+                label: 'All Website Pages',
+                href: '/backend/website/pages',
+                icon: 'file-text',
+                permission: 'system.content.view',
+            },
+            {
+                label: 'Website Settings',
+                href: '/backend/website/settings',
+                icon: 'settings-2',
+                permission: 'system.content.view',
+            },
+            {
                 label: 'Content Pages',
                 href: '/backend/content/pages',
                 icon: 'cms',

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { usePage } from '@inertiajs/vue3';
 import Sidebar from '@/components/layout/Sidebar.vue';
 import Topbar from '@/components/layout/Topbar.vue';
@@ -19,6 +19,13 @@ const mobileOpen = ref(false);
 const chatOpen = ref(false);
 const calendarOpen = ref(false);
 const unreadMessages = ref(0);
+
+function openCalendarFromDashboard(): void {
+    calendarOpen.value = true;
+    chatOpen.value = false;
+}
+onMounted(() => window.addEventListener('workspace:open-calendar', openCalendarFromDashboard));
+onBeforeUnmount(() => window.removeEventListener('workspace:open-calendar', openCalendarFromDashboard));
 
 const { mode, setTheme } = useTheme();
 const page = usePage();

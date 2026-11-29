@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Models\User;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Carbon;
 
 class DashboardService
 {
@@ -79,6 +81,60 @@ class DashboardService
             ->first();
 
         $productsCount = (int) DB::table('products')->whereNull('deleted_at')->count();
+
+        // Customer acquisition is calculated from actual customer records, never sample chart data.
+        $growthTo = now()->endOfDay();
+        $growthFrom = now()->subDays(29)->startOfDay();
+        $growthPreviousFrom = $growthFrom->copy()->subDays(30);
+        $growthPreviousTo = $growthFrom->copy()->subSecond();
+        $growthRows = DB::table('customers')
+            ->whereBetween('created_at', [$growthFrom, $growthTo])
+            ->selectRaw('DATE(created_at) as date, COUNT(*) as total')
+            ->groupByRaw('DATE(created_at)')
+            ->orderByRaw('DATE(created_at)')
+            ->get()->keyBy('date');
+        $customerGrowthDaily = collect();
+        $growthDay = $growthFrom->copy()->startOfDay();
+        while ($growthDay->lte($growthTo)) {
+            $dateKey = $growthDay->toDateString();
+            $customerGrowthDaily->push([
+                'date' => $dateKey,
+                'label' => $growthDay->format('j M'),
+                'count' => (int) ($growthRows->get($dateKey)->total ?? 0),
+            ]);
+            $growthDay = $growthDay->addDay();
+        }
+        $newCustomers = (int) DB::table('customers')->whereBetween('created_at', [$growthFrom, $growthTo])->count();
+        $previousNewCustomers = (int) DB::table('customers')->whereBetween('created_at', [$growthPreviousFrom, $growthPreviousTo])->count();
+
+        // Today's assigned/created work items are sourced from the calendar workspace.
+        $todayTasks = collect();
+        if (Schema::hasTable('workspace_calendar_events')) {
+            $todayTasks = DB::table('workspace_calendar_events as e')
+                ->leftJoin('users as assignee', 'assignee.id', '=', 'e.assigned_to')
+                ->leftJoin('customers as customer', 'customer.id', '=', 'e.customer_id')
+                ->whereDate('e.starts_at', now()->toDateString())
+                ->whereNotIn('e.status', ['cancelled'])
+                ->where(function ($query) use ($user): void {
+                    $query->where('e.assigned_to', $user->id)
+                        ->orWhere('e.created_by', $user->id);
+                })
+                ->orderByRaw("CASE e.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END")
+                ->orderBy('e.starts_at')
+                ->limit(8)
+                ->get(['e.id','e.title','e.type','e.starts_at','e.priority','e.status','e.assigned_to','assignee.name as assignee_name','customer.name as customer_name'])
+                ->map(fn ($task) => [
+                    'id' => (int) $task->id,
+                    'title' => $task->title,
+                    'type' => $task->type,
+                    'starts_at' => $task->starts_at,
+                    'time_label' => Carbon::parse($task->starts_at)->format('g:i A'),
+                    'priority' => $task->priority,
+                    'status' => $task->status,
+                    'assignee_name' => $task->assignee_name,
+                    'customer_name' => $task->customer_name,
+                ])->values();
+        }
         $range = ['key'=>$rangeKey,'from'=>$fromDate->toDateString(),'to'=>$toDate->toDateString()];
 
         return [
@@ -99,6 +155,12 @@ class DashboardService
                 ],
                 'order_status'=>$statuses,'daily'=>$daily,'top_products'=>$topProducts,'recent_orders'=>$recent,
                 'inventory'=>['products'=>$productsCount,'stock_records'=>(int)($inventory->stock_records ?? 0),'on_hand'=>(float)($inventory->on_hand ?? 0),'available'=>(float)($inventory->available ?? 0),'low_stock'=>(int)($inventory->low_stock ?? 0),'out_of_stock'=>(int)($inventory->out_of_stock ?? 0)],
+                'customer_growth'=>[
+                    'total'=>$newCustomers,
+                    'change'=>$this->change($newCustomers, $previousNewCustomers),
+                    'daily'=>$customerGrowthDaily,
+                ],
+                'today_tasks'=>$todayTasks,
                 'tracking'=>['traffic'=>'not_configured','product_views'=>'not_configured','conversion'=>'not_configured'],
             ],
         ];

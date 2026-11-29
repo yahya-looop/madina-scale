@@ -34,6 +34,17 @@ Route::prefix('backend')->middleware('guest')->group(function () {
 
 Route::prefix('backend')->middleware('auth')->group(function () {
 
+    // Unified topbar workspace endpoints retained from the latest project.
+    Route::get('/workspace/search', [\App\Http\Controllers\GlobalWorkspaceController::class, 'search']);
+    Route::get('/workspace/notifications', [\App\Http\Controllers\GlobalWorkspaceController::class, 'notifications']);
+    Route::post('/workspace/notifications/{notification}/read', [\App\Http\Controllers\GlobalWorkspaceController::class, 'markNotificationRead']);
+    Route::get('/workspace/calendar', [\App\Http\Controllers\GlobalWorkspaceController::class, 'calendarIndex']);
+    Route::get('/workspace/calendar/users', [\App\Http\Controllers\GlobalWorkspaceController::class, 'calendarUsers']);
+    Route::get('/workspace/calendar/customers', [\App\Http\Controllers\GlobalWorkspaceController::class, 'calendarCustomers']);
+    Route::post('/workspace/calendar', [\App\Http\Controllers\GlobalWorkspaceController::class, 'calendarStore']);
+    Route::patch('/workspace/calendar/{event}', [\App\Http\Controllers\GlobalWorkspaceController::class, 'calendarUpdate']);
+    Route::delete('/workspace/calendar/{event}', [\App\Http\Controllers\GlobalWorkspaceController::class, 'calendarDelete']);
+
     /*
     |--------------------------------------------------------------------------
     | Authentication
@@ -58,6 +69,26 @@ Route::prefix('backend')->middleware('auth')->group(function () {
 
     Route::get('/dashboard', DashboardController::class)
         ->name('dashboard');
+
+    Route::get('/website', function () {
+        abort_unless(request()->user()?->can('system.content.view'), 403);
+        return Inertia::render('Content/WebsiteOverview');
+    })->name('website.overview');
+
+    Route::get('/website/homepage', function () {
+        abort_unless(request()->user()?->can('system.content.view'), 403);
+        return Inertia::render('Content/HomepageBuilder');
+    })->name('website.homepage');
+
+    Route::get('/website/settings', function () {
+        abort_unless(request()->user()?->can('system.content.view'), 403);
+        return Inertia::render('Content/WebsiteSettings');
+    })->name('website.settings');
+
+    Route::get('/website/pages', function () {
+        abort_unless(request()->user()?->can('system.content.view'), 403);
+        return Inertia::render('Content/WebsitePages');
+    })->name('website.pages');
 
     Route::get('/content/pages', function () {
         abort_unless(request()->user()?->can('system.content.view'), 403);

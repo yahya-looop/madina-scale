@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\V1\Storefront\CartController as StorefrontCartApiCo
 use App\Http\Controllers\Auth\CustomerAuthController;
 use App\Http\Controllers\PublicCmsPageController;
 use App\Http\Controllers\CmsContentController;
+use App\Http\Controllers\CmsSiteSettingsController;
 use App\Http\Controllers\OrderOperationsController;
 use App\Http\Controllers\PricingPromotionController;
 use Illuminate\Support\Facades\Route;
@@ -23,6 +24,7 @@ use Illuminate\Support\Facades\Route;
 */
 Route::middleware('web')->get('/public/flash-sales', [PricingPromotionController::class, 'publicFlashSales']);
 Route::middleware('web')->get('/public/cms/banners', [CmsContentController::class, 'publicBanners']);
+Route::middleware('web')->get('/v1/storefront/cms/site-settings', [CmsSiteSettingsController::class, 'publicSettings']);
 
 Route::prefix('v1/storefront')->middleware('web')->group(function (): void {
     Route::get('/csrf-token', fn (\Illuminate\Http\Request $request) => response()->json(['token' => csrf_token()]));

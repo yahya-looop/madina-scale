@@ -56,6 +56,12 @@ type FlashDealEntry = FlashSaleItem & {
 }
 
 const config = useRuntimeConfig()
+const { data: siteSettingsResponse } = await useFetch<{ data: any }>(`${config.public.apiBase}/cms/site-settings`, {
+  key: 'storefront-site-settings',
+  default: () => ({ data: null }),
+})
+const siteSettings = computed(() => siteSettingsResponse.value?.data || null)
+const homepageSettings = computed(() => siteSettings.value?.homepage || {})
 const [bannerResponse, categoryResponse, productResponse, flashSaleResponse] = await Promise.all([
   useFetch<{ data: Banner[] }>(`${config.public.apiBase}/cms/banners`, {
     key: 'storefront-home-banners',
@@ -216,25 +222,24 @@ useSeoMeta({
         <div class="home-hero__panel">
           <div class="home-hero__copy">
             <p class="eyebrow">PROFESSIONAL WEIGHING SOLUTIONS</p>
-            <h1>{{ activeBanner?.title || 'Digital Weighing Scales for Every Business' }}</h1>
+            <h1>{{ homepageSettings.hero_title || activeBanner?.title || 'Digital Weighing Scales for Every Business' }}</h1>
             <p class="home-hero__description">
-              Explore weighing solutions for shops, businesses and professional use from the MADINA catalogue.
+              {{ homepageSettings.hero_description || 'Explore weighing solutions for shops, businesses and professional use from the MADINA catalogue.' }}
             </p>
             <div class="home-hero__actions">
               <a
-                v-if="activeBanner && bannerIsExternal(activeBanner.link_url)"
+                v-if="bannerIsExternal(homepageSettings.primary_cta_url || '')"
                 class="button-solid"
-                :href="activeBanner.link_url || undefined"
+                :href="homepageSettings.primary_cta_url"
                 target="_blank"
                 rel="noopener noreferrer"
-              >Shop Now <span aria-hidden="true">→</span></a>
+              >{{ homepageSettings.primary_cta_label || 'Shop Now' }} <span aria-hidden="true">→</span></a>
               <NuxtLink
-                v-else-if="activeBanner?.link_url"
+                v-else
                 class="button-solid"
-                :to="activeBanner.link_url"
-              >Shop Now <span aria-hidden="true">→</span></NuxtLink>
-              <NuxtLink v-else class="button-solid" to="/products">Shop Now <span aria-hidden="true">→</span></NuxtLink>
-              <NuxtLink class="button-outline" to="/products">Explore catalogue</NuxtLink>
+                :to="homepageSettings.primary_cta_url || activeBanner?.link_url || '/products'"
+              >{{ homepageSettings.primary_cta_label || 'Shop Now' }} <span aria-hidden="true">→</span></NuxtLink>
+              <NuxtLink class="button-outline" :to="homepageSettings.secondary_cta_url || '/products'">{{ homepageSettings.secondary_cta_label || 'Explore catalogue' }}</NuxtLink>
             </div>
           </div>
 
@@ -279,7 +284,7 @@ useSeoMeta({
     </section>
 
     <!-- Trust signals: customer-facing facts supplied by MADINA. -->
-    <section class="service-highlights container" aria-label="Why customers choose MADINA">
+    <section v-if="homepageSettings.show_trust_highlights !== false" class="service-highlights container" aria-label="Why customers choose MADINA">
       <article class="trust-highlight">
         <span class="trust-highlight__icon"><UiIcon name="target" :size="25" /></span>
         <div class="trust-highlight__copy">
