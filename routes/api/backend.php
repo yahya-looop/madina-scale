@@ -49,9 +49,14 @@ Route::middleware(['web', 'auth'])->group(function () {
 
     Route::prefix('messaging')->group(function (): void {
         Route::get('/conversations', [MessagingController::class, 'staffIndex']);
+        Route::get('/users', [MessagingController::class, 'staffUsers']);
         Route::post('/internal', [MessagingController::class, 'staffCreateInternal']);
         Route::get('/conversations/{conversation}/messages', [MessagingController::class, 'staffMessages']);
         Route::post('/conversations/{conversation}/messages', [MessagingController::class, 'staffSend']);
+        Route::post('/conversations/{conversation}/assign-to-me', [MessagingController::class, 'assignToMe']);
+        Route::post('/conversations/{conversation}/read', [MessagingController::class, 'staffRead']);
+        Route::post('/conversations/{conversation}/typing', [MessagingController::class, 'staffTyping']);
+        Route::get('/conversations/{conversation}/status', [MessagingController::class, 'staffStatus']);
     });
 
 

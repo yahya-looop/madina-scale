@@ -6,12 +6,14 @@ import type { ThemeMode } from '@/composables/useTheme';
 const emit = defineEmits<{
     toggleSidebar: [];
     setTheme: [value: ThemeMode];
+    openChat: [];
 }>();
 
 const props = defineProps<{
     userName: string;
     userEmail: string;
     theme: ThemeMode;
+    unreadMessages?: number;
 }>();
 
 const themeOpen = ref(false);
@@ -128,6 +130,12 @@ onBeforeUnmount(() => {
             >
                 <Icon name="bell" :size="20" />
                 <span>5</span>
+            </button>
+
+            <!-- Live messaging -->
+            <button class="icon-btn notification-btn" type="button" aria-label="Open messages" @click="emit('openChat')">
+                <Icon name="message-circle" :size="20" />
+                <span v-if="props.unreadMessages">{{ props.unreadMessages > 99 ? '99+' : props.unreadMessages }}</span>
             </button>
 
             <!-- Calendar -->

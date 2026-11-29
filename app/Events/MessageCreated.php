@@ -39,6 +39,8 @@ class MessageCreated implements ShouldBroadcast, ShouldDispatchAfterCommit
                 'sender_name' => $this->message->sender_name,
                 'message' => $this->message->body,
                 'created_at' => $this->message->created_at?->toISOString(),
+                'delivered_at' => $this->message->delivered_at?->toISOString(),
+                'read_at' => $this->message->read_at?->toISOString(),
             ],
         ];
     }

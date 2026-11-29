@@ -12,7 +12,7 @@ class MessageMessage extends Model
 
     protected function casts(): array
     {
-        return ['edited_at' => 'datetime', 'deleted_at' => 'datetime'];
+        return ['edited_at' => 'datetime', 'deleted_at' => 'datetime', 'delivered_at' => 'datetime', 'read_at' => 'datetime'];
     }
 
     public function getBodyAttribute(): string

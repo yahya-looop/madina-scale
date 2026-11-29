@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class MessageConversation extends Model
 {
@@ -12,6 +13,11 @@ class MessageConversation extends Model
     protected function casts(): array
     {
         return ['last_message_at' => 'datetime', 'visitor_first_seen_at' => 'datetime', 'visitor_last_seen_at' => 'datetime'];
+    }
+
+    public function assignedTo(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'assigned_to');
     }
 
     public function messages(): HasMany
