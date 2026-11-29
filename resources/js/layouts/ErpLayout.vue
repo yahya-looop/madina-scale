@@ -4,6 +4,7 @@ import { usePage } from '@inertiajs/vue3';
 import Sidebar from '@/components/layout/Sidebar.vue';
 import Topbar from '@/components/layout/Topbar.vue';
 import ChatDock from '@/components/layout/ChatDock.vue';
+import CalendarDock from '@/components/layout/CalendarDock.vue';
 import { useTheme } from '@/composables/useTheme';
 
 interface ErpLayoutProps {
@@ -16,6 +17,7 @@ const { userName = '', userEmail = '' } = defineProps<ErpLayoutProps>();
 const collapsed = ref(false);
 const mobileOpen = ref(false);
 const chatOpen = ref(false);
+const calendarOpen = ref(false);
 const unreadMessages = ref(0);
 
 const { mode, setTheme } = useTheme();
@@ -50,9 +52,11 @@ function closeMobileSidebar(): void {
                  :theme="mode" :unread-messages="unreadMessages"
                 @toggle-sidebar="openMobileSidebar"
                 @set-theme="setTheme"
-                @open-chat="chatOpen = !chatOpen"
+                @open-chat="chatOpen = !chatOpen; calendarOpen = false"
+                @open-calendar="calendarOpen = !calendarOpen; chatOpen = false"
             />
             <ChatDock :open="chatOpen" :user-name="userName" @close="chatOpen = false" @unread-count="unreadMessages = $event" />
+            <CalendarDock :open="calendarOpen" @close="calendarOpen = false" />
 
             <main id="main-content" class="erp-content" tabindex="-1">
                 <Transition name="erp-page" mode="out-in">

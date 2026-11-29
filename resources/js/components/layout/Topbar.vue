@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import Icon from '@/components/dashboard/Icon.vue';
 import type { ThemeMode } from '@/composables/useTheme';
 
@@ -7,6 +7,7 @@ const emit = defineEmits<{
     toggleSidebar: [];
     setTheme: [value: ThemeMode];
     openChat: [];
+    openCalendar: [];
 }>();
 
 const props = defineProps<{
@@ -16,8 +17,72 @@ const props = defineProps<{
     unreadMessages?: number;
 }>();
 
+
 const themeOpen = ref(false);
 const profileOpen = ref(false);
+const searchQuery = ref('');
+const searchResults = ref<any[]>([]);
+const searchOpen = ref(false);
+const searchLoading = ref(false);
+const notificationOpen = ref(false);
+const notifications = ref<any[]>([]);
+const notificationCount = ref(0);
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+let notificationTimer: ReturnType<typeof setInterval> | null = null;
+let searchRequest = 0;
+
+async function loadNotifications(): Promise<void> {
+    try {
+        const response = await fetch('/api/v1/backend/workspace/notifications', { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+        if (!response.ok) return;
+        const payload = await response.json();
+        // Message notifications belong exclusively to the message icon.
+        notifications.value = (payload.data || []).filter((item: any) => {
+            const value = `${item.type || ''} ${item.data?.category || ''} ${item.data?.kind || ''}`.toLowerCase();
+            return !value.includes('message') && !value.includes('chat');
+        });
+        notificationCount.value = Number(payload.unread_count ?? notifications.value.filter((item: any) => !item.read_at).length);
+    } catch { /* transient network failure; next poll retries */ }
+}
+async function runSearch(value: string): Promise<void> {
+    const requestId = ++searchRequest;
+    const query = value.trim();
+    if (query.length < 2) { searchResults.value = []; searchLoading.value = false; return; }
+    searchLoading.value = true;
+    try {
+        const response = await fetch(`/api/v1/backend/workspace/search?q=${encodeURIComponent(query)}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+        if (response.ok) { const payload = await response.json(); if (requestId === searchRequest) searchResults.value = payload.data || []; }
+    } catch { searchResults.value = []; }
+    finally { if (requestId === searchRequest) searchLoading.value = false; }
+}
+watch(searchQuery, value => {
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => void runSearch(value), 220);
+});
+function goToResult(item: any): void {
+    searchOpen.value = false; searchQuery.value = ''; searchResults.value = [];
+    window.location.href = item.url;
+}
+async function markNotification(item: any): Promise<void> {
+    if (!item.read_at) {
+        try {
+            const csrfResponse = await fetch('/api/v1/storefront/csrf-token', { credentials: 'same-origin' });
+            const token = csrfResponse.ok ? (await csrfResponse.json()).token : '';
+            await fetch(`/api/v1/backend/workspace/notifications/${item.id}/read`, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-TOKEN': token, Accept: 'application/json' } });
+            item.read_at = new Date().toISOString();
+            notificationCount.value = Math.max(0, notificationCount.value - 1);
+        } catch { /* keep dropdown usable */ }
+    }
+    const url = item.data?.url;
+    if (url) window.location.href = url;
+}
+function openNotifications(): void { notificationOpen.value = !notificationOpen.value; searchOpen.value = false; if (notificationOpen.value) void loadNotifications(); }
+function openSearch(): void { searchOpen.value = true; notificationOpen.value = false; document.querySelector<HTMLInputElement>('.topbar-search input')?.focus(); }
+function onWorkspaceKeydown(event: KeyboardEvent): void {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); openSearch(); }
+    if (event.key === 'Escape') { searchOpen.value = false; notificationOpen.value = false; }
+}
+
 
 const themeLabel = computed(() => {
     switch (props.theme) {
@@ -49,16 +114,22 @@ function selectTheme(value: ThemeMode): void {
 function toggleThemeMenu(): void {
     themeOpen.value = !themeOpen.value;
     profileOpen.value = false;
+    notificationOpen.value = false;
+    searchOpen.value = false;
 }
 
 function toggleProfileMenu(): void {
     profileOpen.value = !profileOpen.value;
     themeOpen.value = false;
+    notificationOpen.value = false;
+    searchOpen.value = false;
 }
 
 function closeMenus(): void {
     themeOpen.value = false;
     profileOpen.value = false;
+    notificationOpen.value = false;
+    searchOpen.value = false;
 }
 
 function handleDocumentClick(event: MouseEvent): void {
@@ -72,7 +143,9 @@ function handleDocumentClick(event: MouseEvent): void {
 
     if (
         !targetElement.closest('.dashboard-theme-wrap') &&
-        !targetElement.closest('.profile-wrap')
+        !targetElement.closest('.profile-wrap') &&
+        !targetElement.closest('.workspace-action-wrap') &&
+        !targetElement.closest('.topbar-search-wrap')
     ) {
         closeMenus();
     }
@@ -87,28 +160,38 @@ function handleKeydown(event: KeyboardEvent): void {
 onMounted(() => {
     document.addEventListener('click', handleDocumentClick);
     document.addEventListener('keydown', handleKeydown);
+    document.addEventListener('keydown', onWorkspaceKeydown);
+    void loadNotifications();
+    notificationTimer = setInterval(() => void loadNotifications(), 5000);
 });
 
 onBeforeUnmount(() => {
     document.removeEventListener('click', handleDocumentClick);
     document.removeEventListener('keydown', handleKeydown);
+    document.removeEventListener('keydown', onWorkspaceKeydown);
+    if (notificationTimer) clearInterval(notificationTimer);
+    if (searchTimer) clearTimeout(searchTimer);
 });
 </script>
 
 <template>
     <header class="topbar">
         <!-- Global Search -->
-        <div class="topbar-search">
-            <Icon name="search" :size="19" />
-
-            <input
-                aria-label="Global search"
-                type="search"
-                autocomplete="off"
-                placeholder="Search anything... (orders, products, customers, invoices, tickets, etc.)"
-            />
-
-            <kbd>Ctrl + K</kbd>
+        <div class="topbar-search-wrap">
+            <div class="topbar-search" :class="{ focused: searchOpen }">
+                <Icon name="search" :size="19" />
+                <input v-model="searchQuery" aria-label="Global search" type="search" autocomplete="off"
+                    placeholder="Search orders, products, customers…" @focus="searchOpen = true; notificationOpen = false" />
+                <kbd>Ctrl + K</kbd>
+                <button v-if="searchQuery" class="search-clear" type="button" @click="searchQuery='';searchResults=[]" aria-label="Clear search">×</button>
+            </div>
+            <div v-if="searchOpen && searchQuery.trim().length >= 2" class="workspace-popover search-popover">
+                <div class="workspace-popover-head"><strong>Search results</strong><small>{{ searchLoading ? 'Searching…' : `${searchResults.length} results` }}</small></div>
+                <button v-for="(item,index) in searchResults" :key="`${item.type}-${item.url}-${index}`" class="search-result" @click="goToResult(item)">
+                    <span class="result-type">{{ item.type }}</span><span class="result-copy"><strong>{{item.title}}</strong><small>{{item.subtitle}}</small></span><Icon name="chevron-right" :size="15"/>
+                </button>
+                <div v-if="!searchLoading && !searchResults.length" class="workspace-empty">No matching records found.</div>
+            </div>
         </div>
 
         <!-- Topbar Actions -->
@@ -123,14 +206,19 @@ onBeforeUnmount(() => {
             </button>
 
             <!-- Notifications -->
-            <button
-                class="icon-btn notification-btn"
-                type="button"
-                aria-label="Notifications"
-            >
-                <Icon name="bell" :size="20" />
-                <span>5</span>
-            </button>
+            <div class="workspace-action-wrap">
+                <button class="icon-btn notification-btn" type="button" aria-label="Notifications" :aria-expanded="notificationOpen" @click="openNotifications">
+                    <Icon name="bell" :size="20" />
+                    <span v-if="notificationCount">{{ notificationCount > 99 ? '99+' : notificationCount }}</span>
+                </button>
+                <div v-if="notificationOpen" class="workspace-popover notification-popover">
+                    <div class="workspace-popover-head"><div><strong>Notifications</strong><small>Orders and ERP updates · Messages excluded</small></div><b v-if="notificationCount">{{notificationCount}} new</b></div>
+                    <button v-for="item in notifications" :key="item.id" class="notification-item" :class="{unread:!item.read_at}" @click="markNotification(item)">
+                        <span class="notification-dot"></span><span class="notification-copy"><strong>{{item.data?.title || item.data?.subject || 'System update'}}</strong><small>{{item.data?.body || item.data?.message || item.type.split('\\').pop()}}</small><time>{{item.created_at ? new Date(item.created_at).toLocaleString() : ''}}</time></span>
+                    </button>
+                    <div v-if="!notifications.length" class="workspace-empty">You're all caught up.</div>
+                </div>
+            </div>
 
             <!-- Live messaging -->
             <button class="icon-btn notification-btn" type="button" aria-label="Open messages" @click="emit('openChat')">
@@ -139,7 +227,7 @@ onBeforeUnmount(() => {
             </button>
 
             <!-- Calendar -->
-            <button class="icon-btn" type="button" aria-label="Calendar">
+            <button class="icon-btn" type="button" aria-label="Open calendar and planner" title="Calendar & Planner" @click="emit('openCalendar')">
                 <Icon name="calendar" :size="19" />
             </button>
 
@@ -811,4 +899,25 @@ onBeforeUnmount(() => {
         right: -4px;
     }
 }
+
+.topbar-search-wrap{position:relative;flex:1;min-width:180px;max-width:720px}
+.topbar-search.focused{border-color:rgba(19,164,108,.55);box-shadow:0 0 0 3px rgba(19,164,108,.09)}
+.search-clear{border:0;background:transparent;color:var(--text-secondary);font-size:20px;cursor:pointer}
+.workspace-action-wrap{position:relative;display:flex}
+.workspace-popover{position:absolute;top:calc(100% + 11px);right:0;z-index:1300;background:var(--surface-elevated,var(--surface,#fff));border:1px solid var(--border,#dce3ec);border-radius:15px;box-shadow:0 22px 55px rgba(15,23,42,.18);color:var(--text-primary,#142033);overflow:hidden}
+.search-popover{left:0;right:auto;width:min(520px,calc(100vw - 32px));max-height:440px;overflow:auto}
+.notification-popover{width:min(390px,calc(100vw - 24px));max-height:520px;overflow:auto}
+.workspace-popover-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 16px;border-bottom:1px solid var(--border,#e2e8f0)}
+.workspace-popover-head strong,.workspace-popover-head small{display:block}
+.workspace-popover-head strong{font-size:13px}.workspace-popover-head small{font-size:10px;color:var(--text-secondary,#718096);margin-top:3px}
+.workspace-popover-head b{font-size:10px;color:#07854e;background:#e8f7ef;padding:5px 8px;border-radius:20px}
+.search-result,.notification-item{display:flex;width:100%;align-items:center;gap:11px;padding:11px 14px;border:0;border-bottom:1px solid var(--border,#edf1f5);background:transparent;color:inherit;text-align:left;cursor:pointer}
+.search-result:hover,.notification-item:hover{background:var(--surface-secondary,#f8fafc)}
+.result-type{min-width:68px;text-transform:uppercase;font-size:9px;font-weight:800;color:#07854e;background:#e8f7ef;padding:5px 7px;border-radius:6px;text-align:center}
+.result-copy,.notification-copy{display:block;flex:1;min-width:0}.result-copy strong,.result-copy small,.notification-copy strong,.notification-copy small,.notification-copy time{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.result-copy strong,.notification-copy strong{font-size:12px}.result-copy small,.notification-copy small{font-size:10px;color:var(--text-secondary,#718096);margin-top:3px}
+.notification-copy time{font-size:9px;color:var(--text-secondary,#94a3b8);margin-top:5px}
+.notification-dot{width:8px;height:8px;border-radius:50%;background:transparent;flex:0 0 8px}.notification-item.unread .notification-dot{background:#0b9a61}.notification-item.unread{background:rgba(11,154,97,.045)}
+.workspace-empty{padding:28px 16px;text-align:center;color:var(--text-secondary,#718096);font-size:11px}
+@media(max-width:760px){.topbar-search-wrap{max-width:none}.search-popover{position:fixed;left:12px;right:12px;top:68px;width:auto}.notification-popover{position:fixed;right:10px;top:68px}}
 </style>

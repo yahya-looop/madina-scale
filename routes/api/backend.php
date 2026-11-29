@@ -47,6 +47,18 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware(['web', 'auth'])->group(function () {
 
+    // Unified topbar workspace: search, non-message alerts and calendar tasks.
+    Route::get('/workspace/search', [\App\Http\Controllers\GlobalWorkspaceController::class, 'search']);
+    Route::get('/workspace/notifications', [\App\Http\Controllers\GlobalWorkspaceController::class, 'notifications']);
+    Route::post('/workspace/notifications/{notification}/read', [\App\Http\Controllers\GlobalWorkspaceController::class, 'markNotificationRead']);
+    Route::get('/workspace/calendar', [\App\Http\Controllers\GlobalWorkspaceController::class, 'calendarIndex']);
+    Route::get('/workspace/calendar/users', [\App\Http\Controllers\GlobalWorkspaceController::class, 'calendarUsers']);
+    Route::get('/workspace/calendar/customers', [\App\Http\Controllers\GlobalWorkspaceController::class, 'calendarCustomers']);
+    Route::post('/workspace/calendar', [\App\Http\Controllers\GlobalWorkspaceController::class, 'calendarStore']);
+    Route::patch('/workspace/calendar/{event}', [\App\Http\Controllers\GlobalWorkspaceController::class, 'calendarUpdate']);
+    Route::delete('/workspace/calendar/{event}', [\App\Http\Controllers\GlobalWorkspaceController::class, 'calendarDelete']);
+
+
     Route::prefix('messaging')->group(function (): void {
         Route::get('/conversations', [MessagingController::class, 'staffIndex']);
         Route::get('/users', [MessagingController::class, 'staffUsers']);
