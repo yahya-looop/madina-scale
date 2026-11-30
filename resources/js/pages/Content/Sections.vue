@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
+import CmsImageField from '@/components/cms/CmsImageField.vue';
 type Section = {
     id: number;
     name: string;
@@ -46,6 +47,18 @@ async function load() {
     } catch (e) {
         error.value = (e as Error).message;
     }
+}
+function getContentImage(): string {
+    try { const value = JSON.parse(f.content); return typeof value.image_url === 'string' ? value.image_url : ''; }
+    catch { return ''; }
+}
+function setContentImage(url: string): void {
+    try {
+        const value = JSON.parse(f.content);
+        if (!value || Array.isArray(value) || typeof value !== 'object') return;
+        value.image_url = url;
+        f.content = JSON.stringify(value, null, 2);
+    } catch { error.value = 'Please enter valid Content JSON before selecting an image.'; }
 }
 function reset() {
     Object.assign(f, {
@@ -176,7 +189,8 @@ onMounted(load);
                             <option value="feature_grid">Feature grid</option>
                             <option value="cta">Call to action</option>
                         </select></label
-                    ><label
+                    ><CmsImageField v-if="f.type === 'hero' || f.type === 'image_text'" :model-value="getContentImage()" label="Section image" hint="Upload or select the image used by this section." @update:model-value="setContentImage" />
+                    <label
                         >Content JSON<textarea
                             v-model="f.content"
                             rows="10"

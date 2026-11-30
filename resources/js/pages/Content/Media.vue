@@ -1,235 +1,50 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
-type Media = {
-    id: number;
-    url: string;
-    original_name: string;
-    mime_type: string;
-    size: number;
-    alt_text: string | null;
-};
-const items = ref<Media[]>([]),
-    error = ref(''),
-    busy = ref(false);
-const csrf = () =>
-    document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')
-        ?.content ?? '';
-async function request(
-    url: string,
-    method = 'GET',
-    body?: BodyInit,
-    headers: Record<string, string> = {},
-) {
-    const r = await fetch(url, {
-        method,
-        credentials: 'same-origin',
-        headers: {
-            Accept: 'application/json',
-            'X-CSRF-TOKEN': csrf(),
-            ...headers,
-        },
-        body,
-    });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw Error(d.message || 'Request failed');
-    return d;
+type Media = { id:number; url:string; original_name:string; mime_type:string; size:number; alt_text:string|null; };
+const items=ref<Media[]>([]), error=ref(''), busy=ref(false), uploading=ref(false), query=ref(''), selected=ref<Media|null>(null), altText=ref(''), saving=ref(false);
+const csrf=()=>document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content??'';
+async function request(url:string,method='GET',body?:BodyInit,headers:Record<string,string>={}) {
+ const r=await fetch(url,{method,credentials:'same-origin',headers:{Accept:'application/json','X-CSRF-TOKEN':csrf(),...headers},body});
+ const d=await r.json().catch(()=>({}));
+ if(!r.ok){const details=Object.values(d.errors??{}).flat().join(' ');throw Error(details||d.message||'Request failed');}
+ return d;
 }
-async function load() {
-    busy.value = true;
-    try {
-        const d = await request('/api/v1/backend/cms/media');
-        items.value = d.data ?? [];
-    } catch (e) {
-        error.value = (e as Error).message;
-    } finally {
-        busy.value = false;
-    }
-}
-async function upload(e: Event) {
-    const files = (e.target as HTMLInputElement).files;
-    if (!files?.length) return;
-    for (const file of Array.from(files)) {
-        const f = new FormData();
-        f.append('file', file);
-        try {
-            await request('/api/v1/backend/cms/media-library', 'POST', f);
-        } catch (x) {
-            error.value = (x as Error).message;
-            break;
-        }
-    }
-    await load();
-}
-async function edit(m: Media) {
-    const alt = window.prompt(
-        'Alternative text for accessibility',
-        m.alt_text ?? '',
-    );
-    if (alt === null) return;
-    try {
-        await request(
-            `/api/v1/backend/cms/media/${m.id}`,
-            'PATCH',
-            JSON.stringify({ alt_text: alt }),
-            { 'Content-Type': 'application/json' },
-        );
-        await load();
-    } catch (e) {
-        error.value = (e as Error).message;
-    }
-}
-async function remove(m: Media) {
-    if (!confirm(`Delete ${m.original_name}?`)) return;
-    try {
-        await request(`/api/v1/backend/cms/media/${m.id}`, 'DELETE');
-        await load();
-    } catch (e) {
-        error.value = (e as Error).message;
-    }
-}
+async function load(){busy.value=true;error.value='';try{const d=await request('/api/v1/backend/cms/media?per_page=100');items.value=d.data??[];}catch(e){error.value=(e as Error).message;}finally{busy.value=false;}}
+async function uploadFiles(files:FileList|null){if(!files?.length)return;uploading.value=true;error.value='';try{for(const file of Array.from(files)){if(!file.type.startsWith('image/'))throw Error(`${file.name}: only image files are allowed.`);if(file.size>10*1024*1024)throw Error(`${file.name}: file exceeds 10 MB.`);const f=new FormData();f.append('file',file);await request('/api/v1/backend/cms/media-library','POST',f);}await load();}catch(e){error.value=(e as Error).message;}finally{uploading.value=false;}}
+function onFiles(e:Event){uploadFiles((e.target as HTMLInputElement).files);(e.target as HTMLInputElement).value='';}
+function edit(m:Media){selected.value=m;altText.value=m.alt_text??'';}
+async function saveAlt(){if(!selected.value)return;saving.value=true;error.value='';try{await request(`/api/v1/backend/cms/media/${selected.value.id}`,'PATCH',JSON.stringify({alt_text:altText.value}),{'Content-Type':'application/json'});selected.value=null;await load();}catch(e){error.value=(e as Error).message;}finally{saving.value=false;}}
+async function remove(m:Media){if(!confirm(`Delete ${m.original_name}? This cannot be undone.`))return;try{await request(`/api/v1/backend/cms/media/${m.id}`,'DELETE');await load();}catch(e){error.value=(e as Error).message;}}
+async function copyUrl(m:Media){try{await navigator.clipboard.writeText(m.url);}catch{error.value='Could not copy automatically. Open the image and copy its URL.';}}
+const filtered=computed(()=>items.value.filter(m=>[m.original_name,m.mime_type,m.alt_text??''].some(v=>v.toLowerCase().includes(query.value.toLowerCase()))));
+function formatSize(n:number){return n>=1024*1024?`${(n/1024/1024).toFixed(2)} MB`:`${(n/1024).toFixed(1)} KB`;}
 onMounted(load);
 </script>
 <template>
-    <ErpLayout
-        ><div class="wrap">
-            <header class="erp-page-header">
-                <div class="erp-page-heading">
-                    <nav class="erp-page-breadcrumb" aria-label="Breadcrumb">
-                        <span>Workspace</span><span aria-hidden="true">›</span
-                        ><span>Website Management</span
-                        ><span aria-hidden="true">›</span
-                        ><strong>Media Library</strong>
-                    </nav>
-                    <div class="erp-page-title-line">
-                        <span class="erp-page-title-icon"
-                            ><Icon name="image" :size="20"
-                        /></span>
-                        <div>
-                            <small>WEBSITE MANAGEMENT</small>
-                            <h1>Media Library</h1>
-                            <p>
-                                Upload and manage images used by CMS pages and
-                                banners.
-                            </p>
-                        </div>
-                    </div>
-                </div>
-                <label class="primary"
-                    >＋ Upload images<input
-                        type="file"
-                        accept="image/*"
-                        multiple
-                        hidden
-                        @change="upload"
-                /></label>
-            </header>
-            <p v-if="error" class="error">{{ error }}</p>
-            <p v-if="busy">Loading media…</p>
-            <section class="grid">
-                <article v-for="m in items" :key="m.id">
-                    <img :src="m.url" :alt="m.alt_text || m.original_name" />
-                    <div>
-                        <strong>{{ m.original_name }}</strong
-                        ><small
-                            >{{ (m.size / 1024).toFixed(1) }} KB ·
-                            {{ m.mime_type }}</small
-                        >
-                        <p>{{ m.alt_text || 'No alternative text' }}</p>
-                        <button @click="edit(m)">Edit alt text</button
-                        ><button class="danger" @click="remove(m)">
-                            Delete
-                        </button>
-                    </div>
-                </article>
-                <p v-if="!busy && !items.length" class="empty">
-                    No media uploaded yet.
-                </p>
-            </section>
-        </div></ErpLayout
-    >
+<ErpLayout>
+ <main class="media-page">
+  <header class="page-head"><div><div class="eyebrow">WEBSITE MANAGEMENT / ASSETS</div><h1>Media Library</h1><p>One place for every image used across your website. Upload once, reuse anywhere.</p></div>
+   <label class="primary upload-button"><Icon name="upload" :size="16"/>{{ uploading?'Uploading…':'Upload images' }}<input type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple hidden :disabled="uploading" @change="onFiles"></label>
+  </header>
+  <div v-if="error" class="alert error"><Icon name="alert-circle" :size="16"/>{{error}}<button @click="load">Retry</button></div>
+  <section class="toolbar"><div class="search"><Icon name="search" :size="17"/><input v-model="query" placeholder="Search files by name, alt text or type…"></div><span>{{filtered.length}} of {{items.length}} files</span></section>
+  <label class="dropzone" :class="{busy:uploading}"><input type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple hidden :disabled="uploading" @change="onFiles"><span class="drop-icon"><Icon name="cloud-upload" :size="24"/></span><strong>{{uploading?'Uploading your images…':'Drop images here or browse files'}}</strong><small>JPG, PNG, WEBP, AVIF or GIF · Maximum 10 MB per image</small></label>
+  <div v-if="busy" class="state"><Icon name="loader-circle" :size="18"/> Loading your media…</div>
+  <section v-else class="asset-grid">
+   <article v-for="m in filtered" :key="m.id" class="asset-card">
+    <div class="asset-image"><img :src="m.url" :alt="m.alt_text||m.original_name" loading="lazy"><span class="type">{{m.mime_type.split('/').pop()?.toUpperCase()}}</span></div>
+    <div class="asset-info"><strong :title="m.original_name">{{m.original_name}}</strong><small>{{formatSize(m.size)}} · {{m.alt_text?'Alt text added':'Alt text missing'}}</small><p>{{m.alt_text||'Add alternative text for accessibility'}}</p>
+     <div class="asset-actions"><button @click="copyUrl(m)"><Icon name="copy" :size="14"/> Copy URL</button><button @click="edit(m)"><Icon name="pencil" :size="14"/> Edit</button><button class="delete" @click="remove(m)" aria-label="Delete image"><Icon name="trash-2" :size="14"/></button></div>
+    </div>
+   </article>
+   <div v-if="!filtered.length" class="empty"><Icon name="images" :size="30"/><strong>{{query?'No matching images':'Your media library is empty'}}</strong><p>{{query?'Try another search term.':'Upload your first image above. You can reuse it in banners, pages and website settings.'}}</p></div>
+  </section>
+  <div v-if="selected" class="overlay" @click.self="selected=null"><form class="dialog" @submit.prevent="saveAlt"><div class="dialog-head"><div><h2>Edit image details</h2><p>Improve accessibility and make this asset easier to identify.</p></div><button type="button" class="close" @click="selected=null">×</button></div><img class="dialog-preview" :src="selected.url" :alt="selected.original_name"><label>Alternative text<input v-model="altText" maxlength="255" placeholder="Describe what appears in this image"></label><div class="dialog-actions"><button type="button" @click="selected=null">Cancel</button><button class="primary" :disabled="saving">{{saving?'Saving…':'Save details'}}</button></div></form></div>
+ </main>
+</ErpLayout>
 </template>
 <style scoped>
-.wrap {
-    padding: 24px;
-    color: var(--text-primary, #172033);
-}
-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 16px;
-    margin-bottom: 22px;
-}
-small {
-    display: block;
-    color: #64748b;
-}
-h1 {
-    font-size: 25px;
-    margin: 4px 0;
-}
-p {
-    color: #64748b;
-}
-.primary,
-button {
-    display: inline-block;
-    padding: 9px 13px;
-    border: 1px solid #cbd5e1;
-    border-radius: 8px;
-    background: #fff;
-    cursor: pointer;
-    text-decoration: none;
-}
-.primary {
-    background: #174c3c;
-    color: #fff;
-}
-.grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-    gap: 16px;
-}
-.grid article {
-    border: 1px solid #e2e8f0;
-    border-radius: 12px;
-    overflow: hidden;
-    background: white;
-}
-.grid img {
-    width: 100%;
-    height: 160px;
-    object-fit: cover;
-    background: #f1f5f9;
-}
-.grid article > div {
-    padding: 12px;
-}
-.grid strong {
-    display: block;
-    overflow-wrap: anywhere;
-}
-.grid small {
-    margin: 5px 0;
-}
-.grid button {
-    margin: 4px 5px 0 0;
-}
-.danger {
-    color: #b91c1c;
-}
-.error {
-    color: #b91c1c;
-}
-.empty {
-    padding: 30px;
-}
-@media (max-width: 600px) {
-    header {
-        align-items: flex-start;
-        flex-direction: column;
-    }
-}
+.media-page{padding:4px 0 32px;color:#172033}.page-head{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:22px}.eyebrow{font-size:10px;font-weight:850;letter-spacing:.13em;color:#07834b}.page-head h1{font-size:27px;letter-spacing:-.04em;margin:5px 0;font-weight:850}.page-head p{font-size:13px;color:#718096;margin:0}.primary,.upload-button{display:inline-flex;align-items:center;gap:8px;padding:10px 14px;border-radius:9px;background:#087b49;color:white;border:0;font-size:12px;font-weight:750;cursor:pointer;text-decoration:none}.toolbar{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:14px;color:#778496;font-size:11px}.search{display:flex;align-items:center;gap:9px;max-width:470px;width:100%;padding:10px 12px;border:1px solid #dfe7ed;border-radius:10px;background:#fff;color:#8793a2}.search input{width:100%;border:0;outline:0;font:inherit;color:#172033}.dropzone{min-height:130px;border:1.5px dashed #b9d7c6;border-radius:14px;background:#f7fcf9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;cursor:pointer;margin-bottom:20px;text-align:center;padding:16px}.dropzone.busy{opacity:.7;cursor:wait}.drop-icon{width:38px;height:38px;border-radius:12px;background:#e4f5eb;color:#07834b;display:grid;place-items:center}.dropzone strong{font-size:13px;color:#263548}.dropzone small{font-size:10px;color:#8793a2}.asset-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:14px}.asset-card{border:1px solid #e2e9ee;border-radius:13px;background:white;overflow:hidden;min-width:0}.asset-image{height:155px;background:#f1f4f6;position:relative}.asset-image img{width:100%;height:100%;object-fit:contain}.type{position:absolute;top:9px;right:9px;background:#172033c9;color:white;padding:4px 6px;border-radius:5px;font-size:9px;font-weight:800}.asset-info{padding:12px}.asset-info strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}.asset-info small{display:block;color:#8793a2;font-size:10px;margin-top:4px}.asset-info p{font-size:10px;color:#788697;min-height:15px;margin:8px 0}.asset-actions{display:flex;gap:6px}.asset-actions button,.dialog-actions button{display:inline-flex;align-items:center;gap:5px;border:1px solid #dfe6eb;border-radius:7px;padding:7px 9px;background:white;color:#465568;font-size:10px;font-weight:700;cursor:pointer}.asset-actions .delete{margin-left:auto;color:#b42318}.empty,.state{grid-column:1/-1;min-height:180px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;color:#8793a2;text-align:center}.empty strong{color:#344256;font-size:13px}.empty p{font-size:11px;margin:0}.alert{display:flex;align-items:center;gap:8px;padding:11px 13px;border-radius:9px;margin-bottom:12px;font-size:12px}.error{background:#fff1f1;color:#b42318}.alert button{margin-left:auto;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer}.overlay{position:fixed;inset:0;background:#10182788;z-index:1000;display:grid;place-items:center;padding:16px}.dialog{width:min(440px,100%);background:white;border-radius:15px;padding:20px;display:grid;gap:14px;box-shadow:0 20px 60px #0002}.dialog-head{display:flex;justify-content:space-between;gap:10px}.dialog h2{font-size:17px;margin:0}.dialog-head p{font-size:11px;color:#8793a2;margin:4px 0}.close{border:0;background:#f2f5f7;border-radius:7px;width:30px;height:30px;font-size:20px;cursor:pointer}.dialog-preview{width:100%;height:145px;object-fit:contain;background:#f1f4f6;border-radius:9px}.dialog label{display:grid;gap:6px;font-size:11px;font-weight:750}.dialog label input{padding:10px;border:1px solid #dfe6eb;border-radius:8px;font:inherit}.dialog-actions{display:flex;justify-content:flex-end;gap:8px}.dialog-actions .primary{background:#087b49;color:white;border:0}.dialog-actions button:disabled{opacity:.6}@media(max-width:650px){.page-head{align-items:flex-start;flex-direction:column}.toolbar{align-items:flex-start;flex-direction:column}.asset-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:420px){.asset-grid{grid-template-columns:1fr}}
 </style>

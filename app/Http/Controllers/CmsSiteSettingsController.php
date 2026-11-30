@@ -40,6 +40,7 @@ class CmsSiteSettingsController extends Controller
                 ],
             ],
             'homepage' => [
+                'hero_image_url' => '',
                 'hero_title' => 'Digital Weighing Scales for Every Business',
                 'hero_description' => 'Explore weighing solutions for shops, businesses and professional use from the MADINA catalogue.',
                 'primary_cta_label' => 'Shop Now',
@@ -120,6 +121,7 @@ class CmsSiteSettingsController extends Controller
             'settings.header.navigation.*.url' => ['required', 'string', 'max:2048'],
             'settings.header.navigation.*.enabled' => ['required', 'boolean'],
             'settings.homepage' => ['sometimes', 'array'],
+            'settings.homepage.hero_image_url' => ['sometimes', 'nullable', 'string', 'max:2048'],
             'settings.homepage.hero_title' => ['sometimes', 'string', 'max:180'],
             'settings.homepage.hero_description' => ['sometimes', 'nullable', 'string', 'max:500'],
             'settings.homepage.primary_cta_label' => ['sometimes', 'nullable', 'string', 'max:60'],

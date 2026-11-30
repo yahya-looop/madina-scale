@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
+import CmsImageField from '@/components/cms/CmsImageField.vue';
 
 type LinkItem = { label: string; url: string; enabled?: boolean };
 type SiteSettings = {
@@ -74,8 +75,8 @@ onMounted(load);
           <div class="form-grid">
             <label>Website name<input v-model="settings.general.site_name" maxlength="120"></label>
             <label>Tagline<input v-model="settings.general.tagline" maxlength="240"></label>
-            <label>Logo image URL<input v-model="settings.general.logo_url" placeholder="/storage/cms/media/logo.webp"></label>
-            <label>Favicon URL<input v-model="settings.general.favicon_url" placeholder="/favicon.ico"></label>
+            <CmsImageField v-model="settings.general.logo_url" label="Website logo" hint="Upload your logo or paste an existing image URL." />
+            <CmsImageField v-model="settings.general.favicon_url" label="Favicon" hint="Upload a square icon or paste an existing image URL." accept="image/*" />
             <label>Support phone<input v-model="settings.general.support_phone" placeholder="+880…"></label>
             <label>Support email<input v-model="settings.general.support_email" type="email" placeholder="support@example.com"></label>
           </div>

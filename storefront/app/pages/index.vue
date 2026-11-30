@@ -245,8 +245,8 @@ useSeoMeta({
 
           <div class="home-hero__art">
             <StorefrontImage
-              :key="activeBanner?.image_url || 'hero-fallback'"
-              :src="activeBanner?.image_url"
+              :key="homepageSettings.hero_image_url || activeBanner?.image_url || 'hero-fallback'"
+              :src="homepageSettings.hero_image_url || activeBanner?.image_url"
               :alt="activeBanner?.alt_text || activeBanner?.title || 'MADINA weighing solutions banner'"
               kind="hero"
               label="Home Hero Banner"

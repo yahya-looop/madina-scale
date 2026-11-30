@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
+import CmsImageField from '@/components/cms/CmsImageField.vue';
 type Banner = {
     id: number;
     title: string;
@@ -19,6 +20,14 @@ const rows = ref<Banner[]>([]),
     open = ref(false),
     saving = ref(false),
     id = ref<number | null>(null);
+const search = ref('');
+const statusFilter = ref('all');
+const filteredRows = computed(() => rows.value.filter((b) => {
+    const term = search.value.trim().toLowerCase();
+    const matchesTerm = !term || [b.title, b.placement, b.alt_text ?? ''].some((v) => v.toLowerCase().includes(term));
+    return matchesTerm && (statusFilter.value === 'all' || b.status === statusFilter.value);
+}));
+const activeCount = computed(() => rows.value.filter((b) => b.status === 'active').length);
 const f = reactive({
     title: '',
     image_url: '',
@@ -144,49 +153,45 @@ onMounted(load);
                 <button class="primary" @click="reset">＋ Add banner</button>
             </header>
             <p v-if="error" class="error">{{ error }}</p>
-            <div class="table">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Banner</th>
-                            <th>Placement</th>
-                            <th>Status</th>
-                            <th>Schedule</th>
-                            <th>Order</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr v-for="b in rows" :key="b.id">
-                            <td>
-                                <img
-                                    :src="b.image_url"
-                                    :alt="b.alt_text || b.title"
-                                /><strong>{{ b.title }}</strong>
-                            </td>
-                            <td>{{ b.placement }}</td>
-                            <td>{{ b.status }}</td>
-                            <td>
-                                {{ b.starts_at || '—' }}<br />{{
-                                    b.ends_at || ''
-                                }}
-                            </td>
-                            <td>{{ b.sort_order }}</td>
-                            <td>
-                                <button @click="edit(b)">Edit</button>
-                                <button class="danger" @click="remove(b)">
-                                    Delete
-                                </button>
-                            </td>
-                        </tr>
-                        <tr v-if="!rows.length">
-                            <td colspan="6" class="empty">
-                                No banners created.
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
+            <section class="banner-toolbar">
+                <div class="banner-stats">
+                    <article><span>Total banners</span><strong>{{ rows.length }}</strong></article>
+                    <article><span>Active</span><strong>{{ activeCount }}</strong></article>
+                    <article><span>Filtered results</span><strong>{{ filteredRows.length }}</strong></article>
+                </div>
+                <div class="banner-filters">
+                    <input v-model="search" type="search" placeholder="Search banners by title or placement…" aria-label="Search banners">
+                    <select v-model="statusFilter" aria-label="Filter banner status">
+                        <option value="all">All statuses</option>
+                        <option value="active">Active</option>
+                        <option value="draft">Draft</option>
+                        <option value="scheduled">Scheduled</option>
+                        <option value="archived">Archived</option>
+                    </select>
+                </div>
+            </section>
+            <section class="banner-grid">
+                <article v-for="b in filteredRows" :key="b.id" class="banner-card">
+                    <div class="banner-visual">
+                        <img :src="b.image_url" :alt="b.alt_text || b.title" loading="lazy">
+                        <span class="status-pill" :class="'status-' + b.status">{{ b.status }}</span>
+                    </div>
+                    <div class="banner-info">
+                        <div class="banner-title-row"><strong :title="b.title">{{ b.title }}</strong><span>#{{ b.sort_order }}</span></div>
+                        <div class="banner-meta"><span>{{ b.placement }}</span><span>{{ b.starts_at ? new Date(b.starts_at).toLocaleDateString() : 'No start date' }}</span></div>
+                        <div class="banner-actions">
+                            <button @click="edit(b)">Edit banner</button>
+                            <button class="danger" @click="remove(b)">Delete</button>
+                        </div>
+                    </div>
+                </article>
+                <div v-if="!filteredRows.length" class="banner-empty">
+                    <Icon name="image" :size="28"/>
+                    <strong>{{ search || statusFilter !== 'all' ? 'No banners match your filters' : 'No banners created yet' }}</strong>
+                    <p>{{ search || statusFilter !== 'all' ? 'Try another search or status.' : 'Create your first promotional banner to feature it on your storefront.' }}</p>
+                    <button v-if="!search && statusFilter === 'all'" class="primary" @click="reset">＋ Create first banner</button>
+                </div>
+            </section>
             <div v-if="open" class="shade" @click.self="open = false">
                 <form class="modal" @submit.prevent="save">
                     <h2>{{ id ? 'Edit' : 'Create' }} banner</h2>
@@ -195,21 +200,18 @@ onMounted(load);
                             v-model="f.title"
                             required
                             maxlength="180" /></label
-                    ><label
-                        >Image URL *<input
-                            v-model="f.image_url"
-                            required
-                            maxlength="2048"
-                            placeholder="/storage/cms/media/..." /></label
-                    ><label
-                        >Alternative text<input v-model="f.alt_text" /></label
+                    ><CmsImageField v-model="f.image_url" label="Banner image *" hint="Upload a banner or choose an existing image URL. A preview appears here." />
+                    <label>Alternative text<input v-model="f.alt_text" maxlength="255" placeholder="Describe the banner for screen readers" /></label
                     ><label
                         >Click-through URL<input
                             v-model="f.link_url"
                             type="url" /></label
-                    ><label
-                        >Placement<input v-model="f.placement" required
-                    /></label>
+                    ><label>Placement<select v-model="f.placement" required>
+                        <option value="homepage">Homepage</option>
+                        <option value="category">Category pages</option>
+                        <option value="campaign">Campaign</option>
+                        <option value="global">Global</option>
+                    </select></label>
                     <div class="two">
                         <label
                             >Status<select v-model="f.status">
@@ -249,128 +251,5 @@ onMounted(load);
     >
 </template>
 <style scoped>
-.wrap {
-    padding: 0;
-}
-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 16px;
-    margin-bottom: 20px;
-}
-small {
-    color: #64748b;
-}
-h1 {
-    font-size: 25px;
-    margin: 4px 0;
-}
-p {
-    color: #64748b;
-}
-button {
-    padding: 8px 12px;
-    border: 1px solid #cbd5e1;
-    border-radius: 8px;
-    background: #fff;
-    cursor: pointer;
-}
-.primary {
-    background: #174c3c;
-    color: #fff;
-    border-color: #174c3c;
-}
-.danger,
-.error {
-    color: #b91c1c;
-}
-.table {
-    overflow: auto;
-    border: 1px solid #e2e8f0;
-    border-radius: 12px;
-}
-table {
-    width: 100%;
-    border-collapse: collapse;
-}
-th,
-td {
-    text-align: left;
-    padding: 12px;
-    border-bottom: 1px solid #edf0f4;
-    font-size: 13px;
-}
-th {
-    background: #f8fafc;
-    color: #64748b;
-}
-td img {
-    width: 72px;
-    height: 44px;
-    object-fit: cover;
-    border-radius: 6px;
-    vertical-align: middle;
-    margin-right: 9px;
-}
-.empty {
-    text-align: center;
-    padding: 30px;
-    color: #64748b;
-}
-.shade {
-    position: fixed;
-    inset: 0;
-    background: #0f172a88;
-    display: grid;
-    place-items: center;
-    z-index: 1000;
-    padding: 15px;
-}
-.modal {
-    background: white;
-    border-radius: 14px;
-    padding: 22px;
-    width: min(600px, 100%);
-    max-height: 90vh;
-    overflow: auto;
-    display: grid;
-    gap: 12px;
-}
-.modal h2 {
-    margin: 0;
-}
-.modal label {
-    display: grid;
-    gap: 5px;
-    font-size: 13px;
-    font-weight: 600;
-}
-.modal input,
-.modal select {
-    padding: 10px;
-    border: 1px solid #cbd5e1;
-    border-radius: 8px;
-    min-width: 0;
-}
-.two {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-}
-footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 8px;
-}
-@media (max-width: 600px) {
-    header {
-        align-items: flex-start;
-        flex-direction: column;
-    }
-    .two {
-        grid-template-columns: 1fr;
-    }
-}
+.wrap{padding:0}.erp-page-header{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:24px}.erp-page-heading small{color:#0b9666;font-weight:750;letter-spacing:.12em}.erp-page-title-line{display:flex;align-items:center;gap:14px}.erp-page-title-line h1{font-size:27px;font-weight:750;letter-spacing:-.035em;margin:4px 0;color:#152235}.erp-page-title-line p{color:#718096;margin:3px 0}.primary,.banner-actions button,.banner-empty button{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:10px 15px;border:1px solid #079866;border-radius:10px;background:#079866;color:white;font-weight:700;cursor:pointer}.error{color:#b42318;background:#fff1f0;border:1px solid #ffd4d0;padding:12px 14px;border-radius:10px}.banner-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:22px 0 16px}.banner-stats{display:flex;gap:10px;flex-wrap:wrap}.banner-stats article{min-width:116px;padding:11px 14px;border:1px solid #e2eaf0;border-radius:12px;background:#fff;display:grid;gap:3px}.banner-stats span{font-size:11px;color:#718096}.banner-stats strong{font-size:20px;color:#18283b}.banner-filters{display:flex;gap:9px;min-width:min(440px,100%)}.banner-filters input,.banner-filters select{min-width:0;padding:11px 13px;border:1px solid #dce5ec;border-radius:10px;background:#fff;color:#334155}.banner-filters input{flex:1}.banner-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.banner-card{overflow:hidden;border:1px solid #e1e9ef;border-radius:15px;background:#fff;box-shadow:0 2px 8px #1e293b08;transition:transform .18s,box-shadow .18s}.banner-card:hover{transform:translateY(-2px);box-shadow:0 12px 28px #1e293b12}.banner-visual{height:190px;position:relative;background:#f1f5f8;display:grid;place-items:center}.banner-visual img{width:100%;height:100%;object-fit:contain}.status-pill{position:absolute;top:12px;right:12px;padding:5px 9px;border-radius:999px;background:#e8f7ef;color:#08794d;font-size:11px;font-weight:800;text-transform:capitalize}.status-draft{background:#fff5df;color:#9a6700}.status-inactive,.status-archived{background:#f1f3f5;color:#64748b}.status-scheduled{background:#eaf2ff;color:#2457a7}.banner-info{padding:14px 15px}.banner-title-row{display:flex;justify-content:space-between;gap:12px;align-items:center}.banner-title-row strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#17283a}.banner-title-row>span{font-size:11px;color:#8793a2}.banner-meta{display:flex;justify-content:space-between;gap:10px;margin:8px 0 13px;color:#718096;font-size:12px;text-transform:capitalize}.banner-actions{display:flex;gap:8px}.banner-actions button{padding:8px 12px;font-size:12px}.banner-actions .danger{background:#fff;color:#c73535;border-color:#f0d6d6}.banner-empty{grid-column:1/-1;display:grid;justify-items:center;gap:9px;padding:48px 20px;border:1px dashed #cbd9e3;border-radius:14px;background:#fbfdfd;color:#728196;text-align:center}.banner-empty strong{color:#26374a}.banner-empty p{margin:0;font-size:13px}.shade{position:fixed;inset:0;background:#0f172a88;display:grid;place-items:center;z-index:1000;padding:15px}.modal{background:#fff;border-radius:16px;padding:22px;width:min(640px,100%);max-height:90vh;overflow:auto;display:grid;gap:13px;box-shadow:0 24px 80px #0f172a33}.modal h2{margin:0;color:#17283a}.modal label{display:grid;gap:6px;font-size:13px;font-weight:650;color:#334155}.modal input,.modal select{padding:10px 12px;border:1px solid #dce5ec;border-radius:9px;min-width:0}.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}footer{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}footer button{padding:10px 14px;border:1px solid #dce5ec;border-radius:9px;background:#fff;cursor:pointer}@media(max-width:850px){.banner-grid{grid-template-columns:1fr}.banner-toolbar{align-items:stretch;flex-direction:column}.banner-filters{min-width:0}}@media(max-width:600px){.erp-page-header{align-items:flex-start;flex-direction:column}.two{grid-template-columns:1fr}.banner-filters{flex-direction:column}}
 </style>

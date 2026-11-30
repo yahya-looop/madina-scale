@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
+import CmsImageField from '@/components/cms/CmsImageField.vue';
 
 type CmsPage = {
     id: number;
@@ -535,15 +536,7 @@ onMounted(load);
                             </button>
                         </div>
                         <div class="field">
-                            <label>Featured image</label
-                            ><input
-                                v-model="form.featured_image"
-                                placeholder="Image URL"
-                            /><input
-                                type="file"
-                                accept="image/jpeg,image/png,image/webp,image/avif"
-                                @change="uploadImage"
-                            />
+                            <CmsImageField v-model="form.featured_image" label="Featured image" hint="Upload a page cover image or paste an existing image URL." />
                         </div>
                         <div class="field">
                             <label>Publishing status</label
