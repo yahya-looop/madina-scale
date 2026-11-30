@@ -393,6 +393,7 @@ Route::middleware(['web', 'auth'])->group(function () {
 
     /* CMS */
     Route::get('/cms/website-inventory', [\App\Http\Controllers\CmsWebsiteInventoryController::class, 'index'])->middleware('permission:system.content.view');
+    Route::get('/cms/pages/slug-suggestion', [CmsPageController::class, 'suggestSlug'])->middleware('permission:system.content.view');
     Route::get('/cms/pages', [CmsPageController::class, 'index'])->middleware('permission:system.content.view');
     Route::get('/cms/pages/{cmsPage}', [CmsPageController::class, 'show'])->middleware('permission:system.content.view');
     Route::post('/cms/pages', [CmsPageController::class, 'store'])->middleware('permission:system.content.create');

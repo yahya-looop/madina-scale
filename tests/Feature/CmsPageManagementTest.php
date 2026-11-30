@@ -79,4 +79,16 @@ class CmsPageManagementTest extends TestCase
         $this->actingAs($user)->putJson('/api/v1/backend/cms/pages/'.$second->id, $this->payload(['title' => 'Contact', 'slug' => 'about-madina-scale']))
             ->assertUnprocessable()->assertJsonValidationErrors('slug');
     }
+    public function test_slug_suggestion_returns_a_unique_frontend_page_url(): void
+    {
+        $user = $this->cmsUser();
+        $this->actingAs($user)->postJson('/api/v1/backend/cms/pages', $this->payload())->assertCreated();
+
+        $this->actingAs($user)->getJson('/api/v1/backend/cms/pages/slug-suggestion?title=About%20Madina%20Scale')
+            ->assertOk()
+            ->assertJsonPath('data.slug', 'about-madina-scale-2')
+            ->assertJsonPath('data.available', false)
+            ->assertJsonPath('data.url', url('/pages/about-madina-scale-2'));
+    }
+
 }

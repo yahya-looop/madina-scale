@@ -35,6 +35,25 @@ class CmsPageController extends Controller
         return response()->json($pages);
     }
 
+    public function suggestSlug(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'title' => ['required', 'string', 'max:180'],
+            'ignore_id' => ['nullable', 'integer', 'exists:cms_pages,id'],
+        ]);
+
+        $base = Str::slug($validated['title']) ?: 'page';
+        $slug = $this->uniqueSlug($base, isset($validated['ignore_id']) ? (int) $validated['ignore_id'] : null);
+
+        return response()->json([
+            'data' => [
+                'slug' => $slug,
+                'available' => $slug === $base,
+                'url' => url('/pages/'.$slug),
+            ],
+        ]);
+    }
+
     public function show(CmsPage $cmsPage): JsonResponse
     {
         return response()->json(['data' => $cmsPage]);
@@ -174,13 +193,13 @@ class CmsPageController extends Controller
         ]);
     }
 
-    private function uniqueSlug(string $slug): string
+    private function uniqueSlug(string $slug, ?int $ignoreId = null): string
     {
         $base = $slug !== '' ? $slug : 'page';
         $candidate = $base;
         $i = 2;
 
-        while (CmsPage::where('slug', $candidate)->exists()) {
+        while (CmsPage::where('slug', $candidate)->when($ignoreId, fn ($query) => $query->where('id', '!=', $ignoreId))->exists()) {
             $candidate = $base.'-'.$i++;
         }
 

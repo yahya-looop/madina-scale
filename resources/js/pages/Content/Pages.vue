@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
 import CmsImageField from '@/components/cms/CmsImageField.vue';
@@ -34,6 +34,11 @@ const search = ref('');
 const statusFilter = ref('');
 const editingId = ref<number | null>(null);
 const showEditor = ref(false);
+const showPreview = ref(false);
+const slugManuallyEdited = ref(false);
+const slugChecking = ref(false);
+const slugMessage = ref('');
+let slugRequest = 0;
 const revisionPage = ref<CmsPage | null>(null);
 const sectionTemplates = ref<
     Array<{
@@ -74,6 +79,8 @@ const form = reactive({
     robots_index: true,
     robots_follow: true,
 });
+const pageUrl = computed(() => `${window.location.origin}/pages/${form.slug || 'your-page-slug'}`);
+const previewTitle = computed(() => form.meta_title.trim() || form.title.trim() || 'Your page title');
 const publishedCount = computed(
     () => pages.value.filter((p) => p.status === 'published').length,
 );
@@ -99,8 +106,10 @@ async function api(url: string, method = 'GET', body?: unknown): Promise<any> {
         ...(body ? { body: JSON.stringify(body) } : {}),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok)
-        throw new Error(data.message || 'The request could not be completed.');
+    if (!response.ok) {
+        const validationMessage = Object.values(data.errors ?? {}).flat()[0];
+        throw new Error((typeof validationMessage === 'string' ? validationMessage : '') || data.message || 'The request could not be completed.');
+    }
     return data;
 }
 async function load(): Promise<void> {
@@ -122,6 +131,9 @@ async function load(): Promise<void> {
     }
 }
 function resetForm(): void {
+    slugManuallyEdited.value = false;
+    slugMessage.value = '';
+    showPreview.value = false;
     Object.assign(form, {
         title: '',
         slug: '',
@@ -180,6 +192,8 @@ function editPage(page: CmsPage): void {
     resetForm();
     void loadSectionTemplates();
     editingId.value = page.id;
+    slugManuallyEdited.value = true;
+    slugMessage.value = ''; 
     Object.assign(form, {
         ...page,
         excerpt: page.excerpt ?? '',
@@ -195,10 +209,14 @@ function editPage(page: CmsPage): void {
     showEditor.value = true;
 }
 async function save(): Promise<void> {
+    if (!form.slug.trim()) {
+        slugMessage.value = 'A page URL is required. Enter a title to generate one.';
+        return;
+    }
     saving.value = true;
     error.value = '';
     try {
-        const payload = { ...form, published_at: form.published_at || null };
+        const payload = { ...form, slug: form.slug.trim(), published_at: form.published_at || null };
         await api(
             editingId.value
                 ? `/api/v1/backend/cms/pages/${editingId.value}`
@@ -207,6 +225,7 @@ async function save(): Promise<void> {
             payload,
         );
         showEditor.value = false;
+        showPreview.value = false;
         await load();
     } catch (e) {
         error.value = e instanceof Error ? e.message : 'Unable to save page.';
@@ -278,6 +297,34 @@ async function uploadImage(event: Event): Promise<void> {
         error.value = e instanceof Error ? e.message : 'Image upload failed.';
     }
 }
+function localSlug(value: string): string {
+    return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 190);
+}
+let slugDebounce: ReturnType<typeof setTimeout> | null = null;
+watch(() => form.title, (title) => {
+    if (slugManuallyEdited.value || editingId.value !== null) return;
+    const fallback = localSlug(title);
+    form.slug = fallback;
+    slugMessage.value = fallback ? 'Checking URL availability…' : '';
+    if (slugDebounce) clearTimeout(slugDebounce);
+    if (!fallback) return;
+    const requestId = ++slugRequest;
+    slugChecking.value = true;
+    slugDebounce = setTimeout(async () => {
+        try {
+            const params = new URLSearchParams({ title });
+            const result = await api(`/api/v1/backend/cms/pages/slug-suggestion?${params}`);
+            if (requestId !== slugRequest || slugManuallyEdited.value) return;
+            form.slug = result.data.slug;
+            slugMessage.value = result.data.available ? 'This URL is available.' : 'A unique URL suggestion is ready.';
+        } catch {
+            if (requestId === slugRequest) slugMessage.value = 'Suggested locally. The server will validate the URL when saving.';
+        } finally {
+            if (requestId === slugRequest) slugChecking.value = false;
+        }
+    }, 350);
+});
 onMounted(load);
 </script>
 
@@ -310,6 +357,7 @@ onMounted(load);
                     ＋ Create page
                 </button>
             </header>
+            <div class="intro-strip"><div><strong>Website pages</strong><span>Manage your public website content, URLs and search appearance in one place.</span></div><div class="intro-tip">Tip: use short, readable URLs such as <code>/pages/about-us</code>.</div></div>
             <div class="stats">
                 <article>
                     <span>Total pages</span><strong>{{ pages.length }}</strong>
@@ -321,12 +369,12 @@ onMounted(load);
                     <span>Drafts</span><strong>{{ draftCount }}</strong>
                 </article>
             </div>
-            <div class="toolbar">
+            <div class="toolbar"><div class="search-wrap"><span>⌕</span>
                 <input
                     v-model="search"
                     placeholder="Search pages by title or slug"
                     @keyup.enter="load"
-                /><select v-model="statusFilter" @change="load">
+                /></div><select v-model="statusFilter" @change="load">
                     <option value="">All statuses</option>
                     <option value="draft">Draft</option>
                     <option value="published">Published</option>
@@ -335,7 +383,7 @@ onMounted(load);
                 ><button @click="load">Search</button>
             </div>
             <p v-if="error" class="error">{{ error }}</p>
-            <div class="table-wrap">
+            <div class="table-wrap"><div class="table-caption"><div><strong>All pages</strong><span>{{ pages.length }} records loaded</span></div><button type="button" @click="load" :disabled="loading">↻ Refresh</button></div>
                 <table>
                     <thead>
                         <tr>
@@ -457,13 +505,13 @@ onMounted(load);
                             <p class="eyebrow">PAGE EDITOR</p>
                             <h2>
                                 {{ editingId ? 'Edit page' : 'Create page' }}
-                            </h2>
+                            </h2><p class="muted">Build the content, choose a clean URL and preview before publishing.</p>
                         </div>
                         <button class="close" @click="showEditor = false">
                             ×
                         </button>
                     </header>
-                    <form @submit.prevent="save">
+                    <form @submit.prevent="save"><div class="editor-grid"><div class="editor-main">
                         <div class="field">
                             <label>Page title *</label
                             ><input
@@ -477,7 +525,8 @@ onMounted(load);
                             ><input
                                 v-model="form.slug"
                                 placeholder="auto-generated-from-title"
-                            />
+                                @input="slugManuallyEdited = true; slugMessage = 'Custom URL — availability will be checked when saved.'"
+                            /><div class="url-preview"><span class="url-prefix">{{ pageUrl }}</span><span v-if="slugChecking" class="url-state">Checking…</span><span v-else class="url-state">{{ slugMessage }}</span><button type="button" @click="slugManuallyEdited = false; form.slug = localSlug(form.title)">Auto</button></div>
                         </div>
                         <div class="field">
                             <label>Short description</label
@@ -554,7 +603,7 @@ onMounted(load);
                                 type="datetime-local"
                             />
                         </div>
-                        <h3>Search engine metadata</h3>
+                        <h3>Search engine metadata</h3><p class="helper">These details control how this page may appear in search results and shared links.</p>
                         <div class="field">
                             <label>Meta title</label
                             ><input v-model="form.meta_title" maxlength="180" />
@@ -597,9 +646,10 @@ onMounted(load);
                                 Allow link following</label
                             >
                         </div>
-                        <p v-if="error" class="error">{{ error }}</p>
+                        <p v-if="error" class="error">{{ error }}</p><p v-if="slugMessage && !slugChecking" class="helper">{{ slugMessage }}</p>
+                        </div><aside class="editor-aside"><div class="preview-card"><div class="preview-top"><span>LIVE PREVIEW</span><button type="button" @click="showPreview = true">Expand ↗</button></div><div class="preview-image" v-if="form.featured_image"><img :src="form.featured_image" alt="Featured image preview" /></div><div class="preview-copy"><span class="preview-domain">{{ pageUrl }}</span><h3>{{ previewTitle }}</h3><p>{{ form.meta_description || form.excerpt || 'Your page description will appear here. Add a short summary to help visitors and search engines understand this page.' }}</p></div></div><div class="publish-card"><strong>Publishing checklist</strong><span :class="{done: !!form.title.trim()}">✓ Page title</span><span :class="{done: !!form.slug.trim()}">✓ URL slug</span><span :class="{done: !!(form.meta_title || form.title)}">✓ Search title</span><span :class="{done: !!(form.meta_description || form.excerpt)}">✓ Description</span></div></aside></div>
                         <footer>
-                            <button type="button" @click="showEditor = false">
+                            <button type="button" class="preview-action" @click="showPreview = true">Preview page</button><button type="button" @click="showEditor = false">
                                 Cancel</button
                             ><button
                                 class="primary"
@@ -612,6 +662,7 @@ onMounted(load);
                     </form>
                 </section>
             </div>
+            <div v-if="showPreview" class="overlay preview-overlay" @click.self="showPreview = false"><section class="preview-modal"><header><div><p class="eyebrow">PAGE PREVIEW</p><h2>{{ previewTitle }}</h2></div><button class="close" @click="showPreview = false">×</button></header><div class="preview-browser"><div class="browser-bar"><i></i><i></i><i></i><span>{{ pageUrl }}</span></div><article><img v-if="form.featured_image" :src="form.featured_image" alt="Page featured image" /><h1>{{ form.title || 'Your page title' }}</h1><p class="preview-excerpt">{{ form.excerpt || form.meta_description || 'Your page introduction will appear here.' }}</p><div class="preview-content">{{ form.content || 'Your page content will appear here as visitors read the page.' }}</div><div v-for="(section, index) in form.sections" :key="`${section.key}-preview-${index}`" class="preview-section"><strong>{{ section.name }}</strong><span>{{ section.type }} section</span></div></article></div></section></div>
         </div></ErpLayout
     >
 </template>
@@ -848,4 +899,8 @@ footer {
         flex-basis: 100%;
     }
 }
+
+.intro-strip{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:16px 18px;margin:0 0 18px;background:linear-gradient(110deg,#f0fdf7,#fff);border:1px solid #d8eee3;border-radius:14px}.intro-strip div:first-child{display:grid;gap:4px}.intro-strip span,.intro-tip{font-size:12px;color:#64748b}.intro-tip{padding:8px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:9px}.stats article{box-shadow:0 3px 14px #0f172a06}.stats article strong{font-size:28px;letter-spacing:-.04em}.toolbar{align-items:center}.search-wrap{display:flex;align-items:center;gap:8px;flex:1;background:#fff;border:1px solid #dbe3ed;border-radius:10px;padding:0 12px}.search-wrap input{border:0!important;outline:0;box-shadow:none!important;width:100%}.search-wrap span{font-size:20px;color:#94a3b8}.table-wrap{box-shadow:0 4px 18px #0f172a07}.table-caption{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #e8edf3}.table-caption div{display:grid;gap:3px}.table-caption span{font-size:12px;color:#64748b}.table-caption button{border:1px solid #dbe3ed;background:white;border-radius:8px;padding:7px 10px;color:#475569;cursor:pointer}.editor{width:min(1120px,100%);padding:0;background:#f8fafc}.editor>header{position:sticky;top:0;z-index:3;background:#fff;padding:20px 26px;border-bottom:1px solid #e5eaf0}.editor>header h2{margin:0;font-size:22px}.editor>header .muted{margin:6px 0 0;font-size:13px}.editor form{padding:22px 26px}.editor-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:22px;align-items:start}.editor-main,.editor-aside{min-width:0}.editor .field{margin:0 0 16px}.editor .field input,.editor .field textarea,.editor .field select{width:100%;border:1px solid #d8e0e9;border-radius:10px;padding:11px 13px;box-shadow:0 1px 2px #0f172a05}.editor .field input:focus,.editor .field textarea:focus,.editor .field select:focus{outline:3px solid #10b98120;border-color:#10a878}.editor h3{margin:22px 0 6px}.helper{font-size:12px;color:#64748b;margin:4px 0 14px}.url-preview{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;background:#f8fafc;border:1px solid #e5eaf0;border-radius:9px}.url-prefix{font-size:12px;color:#0f766e;overflow-wrap:anywhere;flex:1}.url-state{font-size:11px;color:#64748b}.url-preview button,.preview-top button{border:0;background:#e8f7f0;color:#047857;border-radius:7px;padding:5px 9px;font-size:11px;font-weight:700;cursor:pointer}.preview-card,.publish-card{background:#fff;border:1px solid #e1e8ef;border-radius:13px;overflow:hidden;box-shadow:0 4px 18px #0f172a08;margin-bottom:14px}.preview-top{display:flex;justify-content:space-between;align-items:center;padding:11px 13px;border-bottom:1px solid #edf1f5}.preview-top span{font-size:10px;font-weight:800;letter-spacing:.1em;color:#64748b}.preview-image{height:130px;background:#f1f5f9}.preview-image img{width:100%;height:100%;object-fit:cover}.preview-copy{padding:14px}.preview-domain{font-size:10px;color:#0f766e;overflow-wrap:anywhere}.preview-copy h3{font-size:17px;line-height:1.3;margin:8px 0}.preview-copy p{font-size:12px;line-height:1.6;color:#64748b;margin:0}.publish-card{display:grid;gap:10px;padding:14px}.publish-card strong{font-size:13px;margin-bottom:3px}.publish-card span{font-size:12px;color:#94a3b8}.publish-card span.done{color:#059669}.editor footer{position:sticky;bottom:0;background:#fff;padding:14px 0 0;margin-top:20px}.preview-action{border:1px solid #b7e5d0!important;color:#047857!important;background:#f0fdf4!important}.preview-overlay{z-index:1100;justify-content:center;align-items:center;padding:24px}.preview-modal{width:min(860px,100%);max-height:92vh;overflow:auto;background:#f8fafc;border-radius:16px;box-shadow:0 25px 80px #0003}.preview-modal>header{padding:18px 22px;background:#fff;border-bottom:1px solid #e5eaf0}.preview-modal>header h2{margin:0}.preview-browser{margin:20px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden}.browser-bar{display:flex;align-items:center;gap:6px;padding:10px 14px;background:#f8fafc;border-bottom:1px solid #e2e8f0}.browser-bar i{width:7px;height:7px;border-radius:50%;background:#cbd5e1}.browser-bar span{font-size:11px;color:#64748b;margin-left:8px}.preview-browser article{padding:34px;max-width:720px;margin:auto}.preview-browser article>img{width:100%;max-height:260px;object-fit:cover;border-radius:10px;margin-bottom:20px}.preview-browser article h1{font-size:30px;margin:0 0 10px;color:#0f172a}.preview-excerpt{font-size:16px;color:#64748b;line-height:1.6}.preview-content{white-space:pre-wrap;line-height:1.8;color:#334155;margin-top:24px}.preview-section{padding:18px;margin-top:14px;border:1px solid #e2e8f0;border-radius:10px;display:grid;gap:4px}.preview-section span{font-size:12px;color:#64748b}
+@media(max-width:850px){.editor-grid{grid-template-columns:1fr}.editor-aside{order:-1}.preview-card{max-width:none}.intro-strip{align-items:flex-start;flex-direction:column}.editor{width:100%}}
+
 </style>
