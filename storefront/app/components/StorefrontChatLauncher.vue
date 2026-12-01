@@ -50,11 +50,19 @@ async function subscribe(token: string) {
   if (!echo) { startPolling(); return }
   subscribedId = conversationId.value
   const channel = echo.private(`messaging.conversation.${subscribedId}`)
+  // Keep polling until the private-channel subscription is actually accepted.
+  // A connected WebSocket alone does not prove that channel authorization worked.
+  startPolling()
   channel.listen('.message.created', (payload: BroadcastPayload) => {
     if (payload.conversation_id === conversationId.value) addMessage(payload.message)
   })
+  channel.subscribed(() => stopPolling())
+  channel.error(() => startPolling())
+
   const connection = echo.connector.pusher.connection
-  connectionHandler = () => { if (connection.state !== 'connected' && !poller) startPolling() }
+  connectionHandler = () => {
+    if (connection.state !== 'connected' && !poller) startPolling()
+  }
   connection.bind('state_change', connectionHandler)
   connectionHandler()
 }
