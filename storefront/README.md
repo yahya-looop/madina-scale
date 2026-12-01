@@ -36,7 +36,7 @@ If `storefront/node_modules` was copied from a different operating system or Nod
 
 `NUXT_PUBLIC_API_BASE` must remain the same-origin path `/api/v1/storefront`. The Nuxt development server proxies `/api/**`, `/backend/**`, `/build/**`, `/storage/**`, `/robots.txt` and `/sitemap.xml` to Laravel.
 
-`NUXT_LARAVEL_PROXY_TARGET` controls the private Laravel origin and defaults to `http://127.0.0.1:8001`. Do not expose Laravel credentials, payment credentials, SMS credentials, Meta CAPI tokens or TikTok Events API tokens through `NUXT_PUBLIC_*`.
+`NUXT_LARAVEL_PROXY_TARGET` controls the private Laravel origin and defaults to `http://127.0.0.1:8001`. Set it in the Storefront environment before starting Nuxt locally and before building/deploying Nuxt for production. It is a private server-side setting; do not rename it to `NUXT_PUBLIC_*`. Do not expose Laravel credentials, payment credentials, SMS credentials, Meta CAPI tokens or TikTok Events API tokens through `NUXT_PUBLIC_*`.
 
 ## Storefront API contract
 

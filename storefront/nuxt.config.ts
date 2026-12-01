@@ -1,3 +1,5 @@
+const laravelProxyTarget = (process.env.NUXT_LARAVEL_PROXY_TARGET || 'http://127.0.0.1:8001').replace(/\/$/, '')
+
 export default defineNuxtConfig({
   compatibilityDate: '2026-11-15',
   devtools: { enabled: false },
@@ -22,14 +24,14 @@ export default defineNuxtConfig({
   // Local and production routing: Nuxt serves the storefront while Laravel
   // remains responsible for ERP, APIs, uploaded files and admin routes.
   routeRules: {
-    '/api/**': { proxy: 'http://127.0.0.1:8001/api/**' },
-    '/broadcasting/auth': { proxy: 'http://127.0.0.1:8001/broadcasting/auth' },
-    '/backend': { proxy: 'http://127.0.0.1:8001/backend' },
-    '/backend/**': { proxy: 'http://127.0.0.1:8001/backend/**' },
-    '/build/**': { proxy: 'http://127.0.0.1:8001/build/**' },
-    '/storage/**': { proxy: 'http://127.0.0.1:8001/storage/**' },
-    '/robots.txt': { proxy: 'http://127.0.0.1:8001/robots.txt' },
-    '/sitemap.xml': { proxy: 'http://127.0.0.1:8001/sitemap.xml' },
+    '/api/**': { proxy: `${laravelProxyTarget}/api/**` },
+    '/broadcasting/auth': { proxy: `${laravelProxyTarget}/broadcasting/auth` },
+    '/backend': { proxy: `${laravelProxyTarget}/backend` },
+    '/backend/**': { proxy: `${laravelProxyTarget}/backend/**` },
+    '/build/**': { proxy: `${laravelProxyTarget}/build/**` },
+    '/storage/**': { proxy: `${laravelProxyTarget}/storage/**` },
+    '/robots.txt': { proxy: `${laravelProxyTarget}/robots.txt` },
+    '/sitemap.xml': { proxy: `${laravelProxyTarget}/sitemap.xml` },
     '/products/**': { swr: 60 },
     '/categories/**': { swr: 60 },
   },
