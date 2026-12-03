@@ -4,7 +4,7 @@ import { useStorefrontCustomer } from '~/composables/useStorefrontCustomer'
 
 type ChatMessage = { id:number; sender_type:string; sender_name:string; message:string; created_at:string; delivered_at?:string|null; read_at?:string|null }
 type StartResponse = { data:{ conversation_id:number; customer_name?:string; customer_phone?:string; messages:ChatMessage[] } }
-type BroadcastPayload = { conversation_id:number; message:ChatMessage }
+type BroadcastPayload = { conversation_id:number; message_id:number }
 const config = useRuntimeConfig()
 const isOpen = ref(false)
 const loading = ref(false)
@@ -52,7 +52,7 @@ async function subscribe(token: string) {
   subscribedId = conversationId.value
   const channel = echo.private(`messaging.conversation.${subscribedId}`)
   channel.listen('.message.created', (payload: BroadcastPayload) => {
-    if (payload.conversation_id === conversationId.value) addMessage(payload.message)
+    if (payload.conversation_id === conversationId.value) void poll()
   })
   channel.subscribed(() => stopPolling())
   channel.error(() => startPolling())
