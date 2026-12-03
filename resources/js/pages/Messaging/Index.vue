@@ -83,11 +83,33 @@ async function submitTeamMessage(){
   if(!response.ok){error.value='Could not start the team conversation.';return}
   const item=(await response.json()).data;showTeamComposer.value=false;await loadInbox();const found=conversations.value.find(c=>c.id===item.id);if(found)await openConversation(found)
 }
+let pendingStaffRequestId: string | null = null;
+function newStaffRequestId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+        const r = Math.random() * 16 | 0;
+        return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+      });
+}
 async function sendMessage(){
   if(!active.value||!draft.value.trim()||sending.value)return;
+  const conversationId = active.value.id;
+  const messageText = draft.value.trim();
+  pendingStaffRequestId ||= newStaffRequestId();
+  const requestId = pendingStaffRequestId;
   sending.value=true;error.value='';
-  try{const token=await csrf();const response=await fetch(`/api/v1/backend/messaging/conversations/${active.value.id}/messages`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token,Accept:'application/json'},body:JSON.stringify({message:draft.value.trim()})});if(!response.ok)throw new Error('Message could not be sent.');const payload=await response.json();if(!messages.value.some(m=>m.id===payload.data.id))messages.value.push(payload.data);draft.value='';await loadInbox()}
-  catch(e:any){error.value=e.message||'Message could not be sent.'}finally{sending.value=false}
+  try{
+    const token=await csrf();
+    const response=await fetch(`/api/v1/backend/messaging/conversations/${conversationId}/messages`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token,Accept:'application/json'},body:JSON.stringify({message:messageText,request_id:requestId})});
+    if(!response.ok)throw new Error('Message could not be sent.');
+    const payload=await response.json();
+    if(!messages.value.some(m=>m.id===payload.data.id))messages.value.push(payload.data);
+    pendingStaffRequestId=null;
+    if(draft.value.trim()===messageText)draft.value='';
+    await loadInbox();
+  } catch(e:any){error.value=e.message||'Message could not be sent. You can safely retry.'}
+  finally{sending.value=false}
 }
 async function assignToMe(){
   if(!active.value||active.value.type!=='website'||assigning.value)return;
@@ -100,6 +122,15 @@ async function assignToMe(){
     await loadInbox();
   }catch(e:any){error.value=e.message||'Assignment failed.'}
   finally{assigning.value=false}
+}
+async function updateConversationStatus(){
+  if(!active.value||active.value.type!=='website')return;
+  const nextStatus=active.value.status==='closed'?'open':'closed';
+  const token=await csrf();
+  const response=await fetch(`/api/v1/backend/messaging/conversations/${active.value.id}/status`,{method:'PATCH',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token,Accept:'application/json'},body:JSON.stringify({status:nextStatus})});
+  if(!response.ok)throw new Error('Could not update conversation status.');
+  const payload=await response.json();active.value={...active.value,...payload.data};
+  await loadInbox();
 }
 async function requestPrivilegedReview(){
   if(!active.value||active.value.type!=='website')return;
@@ -141,7 +172,7 @@ onUnmounted(()=>{stopPolling();unsubscribeConversation();if(typingDebounce)clear
    </aside>
    <section class="flex min-h-[560px] min-w-0 flex-col bg-slate-50/60">
     <template v-if="active">
-     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3"><div class="min-w-0"><p class="text-[10px] font-bold uppercase tracking-wider text-emerald-700">{{active.type==='website'?'Customer support':'Private team chat'}}</p><h2 class="truncate text-base font-bold text-slate-900">{{active.type==='internal' ? (active.participant_names||[]).filter(n=>n!==props.user.name).join(', ')||'Team conversation' : active.customer_name||'Website visitor'}}</h2><p class="text-[11px] text-slate-500">#{{active.id}} · {{active.status}}<span v-if="active.type==='website'"> · Handling: {{active.assigned_to_name||'Unassigned'}}</span></p></div><div class="flex flex-wrap items-center gap-2"><button v-if="active.type==='website'" @click="assignToMe" :disabled="assigning||active.assigned_to===props.user.id" class="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">{{assigning?'Assigning…':active.assigned_to===props.user.id?'Assigned to you':active.assigned_to?'Take over':'Assign to me'}}</button><button v-if="active.type==='website'" @click="requestPrivilegedReview" class="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Audit review</button></div></header>
+     <header class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3"><div class="min-w-0"><p class="text-[10px] font-bold uppercase tracking-wider text-emerald-700">{{active.type==='website'?'Customer support':'Private team chat'}}</p><h2 class="truncate text-base font-bold text-slate-900">{{active.type==='internal' ? (active.participant_names||[]).filter(n=>n!==props.user.name).join(', ')||'Team conversation' : active.customer_name||'Website visitor'}}</h2><p class="text-[11px] text-slate-500">#{{active.id}} · {{active.status}}<span v-if="active.type==='website'"> · Handling: {{active.assigned_to_name||'Unassigned'}}</span></p></div><div class="flex flex-wrap items-center gap-2"><button v-if="active.type==='website'" @click="assignToMe" :disabled="assigning||active.assigned_to===props.user.id" class="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">{{assigning?'Assigning…':active.assigned_to===props.user.id?'Assigned to you':active.assigned_to?'Take over':'Assign to me'}}</button><button v-if="active.type==='website'" @click="updateConversationStatus" class="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">{{active.status==='closed'?'Reopen':'Close conversation'}}</button><button v-if="active.type==='website'" @click="requestPrivilegedReview" class="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Audit review</button></div></header>
      <div class="flex-1 space-y-3 overflow-y-auto p-3 md:p-4"><div v-if="active.type==='website'" class="flex items-center justify-between rounded-xl border border-emerald-100 bg-emerald-50/70 px-3 py-2 text-[11px]"><span class="text-emerald-900">Conversation owner</span><strong class="text-emerald-800">{{active.assigned_to_name||'Not assigned yet'}}</strong></div>
       <div class="mx-auto max-w-md rounded-full bg-white px-4 py-2 text-center text-[10px] text-slate-400 shadow-sm">Conversation started · {{formatDate(active.visitor_first_seen_at||active.last_message_at)}}</div>
       <div v-if="customerTyping && active.type==='website'" class="mb-2 flex items-center gap-2 text-xs font-medium text-emerald-700"><span class="flex gap-1"><i class="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-600"></i><i class="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-600 [animation-delay:120ms]"></i><i class="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-600 [animation-delay:240ms]"></i></span>Customer is typing…</div>

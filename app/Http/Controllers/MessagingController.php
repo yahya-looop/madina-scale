@@ -115,6 +115,7 @@ class MessagingController extends Controller
             if ((int) $previous === (int) $user->id) {
                 return;
             }
+            abort_if($previous !== null, 409, 'This conversation is already assigned to another agent.');
             $locked->forceFill(['assigned_to' => $user->id])->save();
             DB::table('message_conversation_assignment_logs')->insert([
                 'conversation_id' => $locked->id,
@@ -131,6 +132,22 @@ class MessagingController extends Controller
         });
 
         return response()->json(['data' => $this->conversationData($conversation->fresh(['assignedTo']))]);
+    }
+
+    public function updateConversationStatus(Request $request, MessageConversation $conversation): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user?->can('system.messaging.view') && $user->can('system.messaging.support'), 403);
+        abort_unless($conversation->type === 'website', 422, 'Only website support conversations have a lifecycle status.');
+
+        $data = $request->validate(['status' => ['required', 'in:open,closed']]);
+        $updated = DB::transaction(function () use ($conversation, $user, $data): MessageConversation {
+            $locked = MessageConversation::query()->lockForUpdate()->findOrFail($conversation->id);
+            $locked->forceFill(['status' => $data['status']])->save();
+            return $locked->fresh(['assignedTo']);
+        });
+
+        return response()->json(['data' => $this->conversationData($updated)]);
     }
 
     public function staffMessages(Request $request, MessageConversation $conversation): JsonResponse
@@ -179,6 +196,7 @@ class MessagingController extends Controller
                 $locked = MessageConversation::query()->lockForUpdate()->findOrFail($conversation->id);
                 if ((int) $locked->assigned_to !== (int) $user->id) {
                     $previous = $locked->assigned_to;
+                    abort_if($previous !== null, 409, 'This conversation is assigned to another agent.');
                     $locked->forceFill(['assigned_to' => $user->id])->save();
                     DB::table('message_conversation_assignment_logs')->insert([
                         'conversation_id' => $locked->id, 'assigned_to' => $user->id,

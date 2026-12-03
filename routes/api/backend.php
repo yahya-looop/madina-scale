@@ -67,6 +67,7 @@ Route::middleware(['web', 'auth'])->group(function () {
         Route::get('/conversations/{conversation}/messages', [MessagingController::class, 'staffMessages']);
         Route::post('/conversations/{conversation}/messages', [MessagingController::class, 'staffSend']);
         Route::post('/conversations/{conversation}/assign-to-me', [MessagingController::class, 'assignToMe']);
+        Route::patch('/conversations/{conversation}/status', [MessagingController::class, 'updateConversationStatus']);
         Route::post('/conversations/{conversation}/read', [MessagingController::class, 'staffRead']);
         Route::post('/conversations/{conversation}/typing', [MessagingController::class, 'staffTyping']);
         Route::get('/conversations/{conversation}/status', [MessagingController::class, 'staffStatus']);
