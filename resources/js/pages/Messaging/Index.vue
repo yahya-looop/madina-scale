@@ -38,8 +38,8 @@ function subscribeConversation(){
   unsubscribeConversation();const echo=getMessagingEcho();
   if(!active.value||privileged.value||!echo){connectionState.value='polling';startPolling();return}
   subscribedId=active.value.id;
-  echo.private(`messaging.conversation.${active.value.id}`).listen('.message.created',(payload:{conversation_id:number;message:Message})=>{
-    if(active.value?.id===payload.conversation_id&&!messages.value.some(m=>m.id===payload.message.id)){messages.value.push(payload.message);void loadInbox();if(payload.message.sender_type==='guest'||payload.message.sender_type==='customer')void markConversationRead().then(()=>loadInbox())}
+  echo.private(`messaging.conversation.${active.value.id}`).listen('.message.created',(payload:{conversation_id:number;message_id:number})=>{
+    if(active.value?.id===payload.conversation_id){void loadMessages().then(()=>loadInbox())}
   });
   connection=echo.connector.pusher.connection;
   connectionHandler=()=>{connectionState.value=connection.state==='connected'?'live':'polling';if(connection.state==='connected'){connectionState.value='live';if(!timer)startPolling()}else startPolling()};

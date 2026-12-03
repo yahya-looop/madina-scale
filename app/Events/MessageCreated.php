@@ -28,20 +28,15 @@ class MessageCreated implements ShouldBroadcast, ShouldDispatchAfterCommit
         return 'message.created';
     }
 
+    /**
+     * Broadcast only a notification, never message content or personal data.
+     * Authorized clients retrieve the message through the authenticated API.
+     */
     public function broadcastWith(): array
     {
         return [
-            'conversation_id' => $this->message->conversation_id,
-            'message' => [
-                'id' => $this->message->id,
-                'sender_type' => $this->message->sender_type,
-                'sender_id' => $this->message->sender_id,
-                'sender_name' => $this->message->sender_name,
-                'message' => $this->message->body,
-                'created_at' => $this->message->created_at?->toISOString(),
-                'delivered_at' => $this->message->delivered_at?->toISOString(),
-                'read_at' => $this->message->read_at?->toISOString(),
-            ],
+            'conversation_id' => (int) $this->message->conversation_id,
+            'message_id' => (int) $this->message->id,
         ];
     }
 }
