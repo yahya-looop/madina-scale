@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -172,7 +173,7 @@ class MessagingController extends Controller
         } else {
             abort_unless($user->can('system.messaging.support'), 403);
         }
-        $data = $request->validate(['message' => ['required', 'string', 'max:5000']]);
+        $data = $request->validate(['message' => ['required', 'string', 'max:5000'], 'request_id' => ['nullable', 'uuid']]);
         if ($conversation->type === 'website' && (int) $conversation->assigned_to !== (int) $user->id) {
             DB::transaction(function () use ($conversation, $user, $request): void {
                 $locked = MessageConversation::query()->lockForUpdate()->findOrFail($conversation->id);
@@ -191,7 +192,7 @@ class MessagingController extends Controller
             });
             $conversation->refresh();
         }
-        $message = $this->storeMessage($conversation, 'staff', $user->id, $user->name, $data['message']);
+        $message = $this->storeMessage($conversation, 'staff', $user->id, $user->name, $data['message'], $data['request_id'] ?? null);
         return response()->json(['data' => $this->messageData($message)], 201);
     }
 
@@ -370,9 +371,9 @@ class MessagingController extends Controller
     {
         $conversation = $this->ownedPublicConversation($request);
         abort_if($conversation->status === 'closed', 409, 'This conversation is closed.');
-        $data = $request->validate(['message' => ['required', 'string', 'max:3000']]);
+        $data = $request->validate(['message' => ['required', 'string', 'max:3000'], 'request_id' => ['required', 'uuid']]);
         $customer = Auth::guard('customer')->user();
-        $message = $this->storeMessage($conversation, $customer ? 'customer' : 'guest', $customer?->id, $customer?->name ?? ($conversation->guest_name ?: 'Website Visitor'), $data['message']);
+        $message = $this->storeMessage($conversation, $customer ? 'customer' : 'guest', $customer?->id, $customer?->name ?? ($conversation->guest_name ?: 'Website Visitor'), $data['message'], $data['request_id']);
         return response()->json(['data' => $this->messageData($message)], 201);
     }
 
@@ -390,12 +391,33 @@ class MessagingController extends Controller
         return $query->findOrFail((int) $request->input('conversation_id', $request->query('conversation_id')));
     }
 
-    private function storeMessage(MessageConversation $conversation, string $senderType, ?int $senderId, string $senderName, string $body): MessageMessage
+    private function storeMessage(MessageConversation $conversation, string $senderType, ?int $senderId, string $senderName, string $body, ?string $requestId = null): MessageMessage
     {
-        $message = new MessageMessage(['sender_type' => $senderType, 'sender_id' => $senderId, 'sender_name' => $senderName]);
+        if ($requestId) {
+            $existing = MessageMessage::query()->where('client_request_id', $requestId)->first();
+            if ($existing) {
+                abort_unless((int) $existing->conversation_id === (int) $conversation->id && $existing->sender_type === $senderType && (int) $existing->sender_id === (int) $senderId, 409, 'This request ID has already been used.');
+                return $existing;
+            }
+        }
+
+        $message = new MessageMessage(['sender_type' => $senderType, 'sender_id' => $senderId, 'sender_name' => $senderName, 'client_request_id' => $requestId]);
         $message->body = trim($body);
         $message->delivered_at = now();
-        $conversation->messages()->save($message);
+        try {
+            $conversation->messages()->save($message);
+        } catch (QueryException $exception) {
+            // A concurrent retry may win the unique client_request_id insert.
+            if (! $requestId) {
+                throw $exception;
+            }
+            $existing = MessageMessage::query()->where('client_request_id', $requestId)->first();
+            if (! $existing) {
+                throw $exception;
+            }
+            abort_unless((int) $existing->conversation_id === (int) $conversation->id && $existing->sender_type === $senderType && (int) $existing->sender_id === (int) $senderId, 409, 'This request ID has already been used.');
+            return $existing;
+        }
         $conversation->forceFill(['last_message_at' => now()])->save();
         $message->refresh();
         MessageCreated::dispatch($message);

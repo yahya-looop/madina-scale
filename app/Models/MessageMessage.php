@@ -8,7 +8,7 @@ use Illuminate\Contracts\Encryption\DecryptException;
 
 class MessageMessage extends Model
 {
-    protected $fillable = ['conversation_id', 'sender_type', 'sender_id', 'sender_name', 'body_ciphertext', 'body_hash', 'message_type', 'edited_at', 'deleted_at'];
+    protected $fillable = ['conversation_id', 'sender_type', 'sender_id', 'sender_name', 'body_ciphertext', 'body_hash', 'message_type', 'edited_at', 'deleted_at', 'client_request_id'];
 
     protected function casts(): array
     {

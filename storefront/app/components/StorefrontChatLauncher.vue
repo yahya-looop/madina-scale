@@ -27,6 +27,7 @@ const lastId = computed(() => messages.value.reduce((max, item) => Math.max(max,
 const staffTyping = ref(false)
 let typingTimer: ReturnType<typeof setTimeout>|null = null
 let visitorTypingActive = false
+let pendingRequestId: string | null = null
 const endpoint = (path:string) => `${config.public.apiBase}/support-chat/${path}`
 const phoneValid = computed(() => /^\+?[0-9][0-9\s()-]{7,19}$/.test(visitorPhone.value.trim()))
 async function csrf() {
@@ -50,18 +51,15 @@ async function subscribe(token: string) {
   if (!echo) { startPolling(); return }
   subscribedId = conversationId.value
   const channel = echo.private(`messaging.conversation.${subscribedId}`)
-  // Keep polling until the private-channel subscription is actually accepted.
-  // A connected WebSocket alone does not prove that channel authorization worked.
-  startPolling()
   channel.listen('.message.created', (payload: BroadcastPayload) => {
     if (payload.conversation_id === conversationId.value) addMessage(payload.message)
   })
   channel.subscribed(() => stopPolling())
   channel.error(() => startPolling())
-
   const connection = echo.connector.pusher.connection
   connectionHandler = () => {
-    if (connection.state !== 'connected' && !poller) startPolling()
+    if (connection.state !== 'connected') startPolling()
+    else if (channel.subscription?.subscribed) stopPolling()
   }
   connection.bind('state_change', connectionHandler)
   connectionHandler()
@@ -121,9 +119,9 @@ async function send() {
     const token=await csrf()
     const response=await $fetch<{data:ChatMessage}>(endpoint('messages'),{
       method:'POST',credentials:'include',headers:{'X-CSRF-TOKEN':token},
-      body:{conversation_id:conversationId.value,message:draft.value.trim()},
+      body:{conversation_id:conversationId.value,message:draft.value.trim(),request_id:pendingRequestId || (pendingRequestId = crypto.randomUUID())},
     })
-    addMessage(response.data); draft.value=''; visitorTypingActive=false; void updateTyping(false)
+    addMessage(response.data); draft.value=''; pendingRequestId=null; visitorTypingActive=false; void updateTyping(false)
   } catch { error.value=t('Message could not be sent. Please retry.','মেসেজ পাঠানো যায়নি। আবার চেষ্টা করুন।') }
   finally { sending.value=false }
 }
