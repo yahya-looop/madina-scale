@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { router, usePage } from '@inertiajs/vue3';
 import Icon from '@/components/dashboard/Icon.vue';
 import type { ThemeMode } from '@/composables/useTheme';
 
@@ -18,7 +19,11 @@ const props = defineProps<{
 }>();
 
 
+const page = usePage<any>();
+const profileAvatar = computed(() => page.props.auth?.user?.avatar ? `/avatars/${page.props.auth.user.avatar}.svg` : '');
+
 const themeOpen = ref(false);
+const createOpen = ref(false);
 const profileOpen = ref(false);
 const searchQuery = ref('');
 const searchResults = ref<any[]>([]);
@@ -76,8 +81,8 @@ async function markNotification(item: any): Promise<void> {
     const url = item.data?.url;
     if (url) window.location.href = url;
 }
-function openNotifications(): void { notificationOpen.value = !notificationOpen.value; searchOpen.value = false; if (notificationOpen.value) void loadNotifications(); }
-function openSearch(): void { searchOpen.value = true; notificationOpen.value = false; document.querySelector<HTMLInputElement>('.topbar-search input')?.focus(); }
+function openNotifications(): void { notificationOpen.value = !notificationOpen.value; createOpen.value = false; searchOpen.value = false; if (notificationOpen.value) void loadNotifications(); }
+function openSearch(): void { searchOpen.value = true; createOpen.value = false; notificationOpen.value = false; document.querySelector<HTMLInputElement>('.topbar-search input')?.focus(); }
 function onWorkspaceKeydown(event: KeyboardEvent): void {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); openSearch(); }
     if (event.key === 'Escape') { searchOpen.value = false; notificationOpen.value = false; }
@@ -113,19 +118,43 @@ function selectTheme(value: ThemeMode): void {
 
 function toggleThemeMenu(): void {
     themeOpen.value = !themeOpen.value;
+    createOpen.value = false;
     profileOpen.value = false;
     notificationOpen.value = false;
     searchOpen.value = false;
 }
 
+function toggleCreateMenu(): void {
+    createOpen.value = !createOpen.value;
+    themeOpen.value = false;
+    profileOpen.value = false;
+    notificationOpen.value = false;
+    searchOpen.value = false;
+}
+function navigateTo(url: string): void {
+    closeMenus();
+    window.location.href = url;
+}
+function logout(): void {
+    closeMenus();
+    router.post('/backend/logout');
+}
+async function toggleFullscreen(): Promise<void> {
+    try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen();
+    } catch { /* Fullscreen may be blocked by browser policy. */ }
+}
 function toggleProfileMenu(): void {
     profileOpen.value = !profileOpen.value;
+    createOpen.value = false;
     themeOpen.value = false;
     notificationOpen.value = false;
     searchOpen.value = false;
 }
 
 function closeMenus(): void {
+    createOpen.value = false;
     themeOpen.value = false;
     profileOpen.value = false;
     notificationOpen.value = false;
@@ -142,6 +171,7 @@ function handleDocumentClick(event: MouseEvent): void {
     const targetElement = target as HTMLElement;
 
     if (
+        !targetElement.closest('.create-action-wrap') &&
         !targetElement.closest('.dashboard-theme-wrap') &&
         !targetElement.closest('.profile-wrap') &&
         !targetElement.closest('.workspace-action-wrap') &&
@@ -197,13 +227,24 @@ onBeforeUnmount(() => {
         <!-- Topbar Actions -->
         <div class="topbar-actions">
             <!-- Create -->
+            <div class="workspace-action-wrap create-action-wrap">
             <button
                 class="icon-btn primary-action"
                 type="button"
                 aria-label="Create"
+                :aria-expanded="createOpen"
+                @click.stop="toggleCreateMenu"
             >
                 <Icon name="plus" :size="22" />
             </button>
+            <div v-if="createOpen" class="workspace-popover create-popover" @click.stop>
+                <div class="workspace-popover-head"><div><strong>Quick create</strong><small>Start a common workspace task</small></div></div>
+                <button class="quick-create-item" @click="navigateTo('/backend/products/create')"><Icon name="product-add" :size="17"/><span><strong>New product</strong><small>Add an item to your catalogue</small></span></button>
+                <button class="quick-create-item" @click="navigateTo('/backend/orders')"><Icon name="orders" :size="17"/><span><strong>Sales orders</strong><small>Open order management</small></span></button>
+                <button class="quick-create-item" @click="navigateTo('/backend/customers')"><Icon name="user-plus" :size="17"/><span><strong>Customers</strong><small>Manage customer records</small></span></button>
+                <button class="quick-create-item" @click="emit('openCalendar');closeMenus()"><Icon name="calendar" :size="17"/><span><strong>Schedule task</strong><small>Create a reminder or follow-up</small></span></button>
+            </div>
+            </div>
 
             <!-- Notifications -->
             <div class="workspace-action-wrap">
@@ -352,7 +393,7 @@ onBeforeUnmount(() => {
             </div>
 
             <!-- Fullscreen -->
-            <button class="icon-btn" type="button" aria-label="Fullscreen">
+            <button class="icon-btn" type="button" aria-label="Toggle fullscreen" title="Toggle fullscreen" @click="toggleFullscreen">
                 <Icon name="expand" :size="18" />
             </button>
 
@@ -366,7 +407,8 @@ onBeforeUnmount(() => {
                     @click.stop="toggleProfileMenu"
                 >
                     <span class="avatar">
-                        {{ userName.slice(0, 1).toUpperCase() }}
+                        <img v-if="profileAvatar" :src="profileAvatar" :alt="`${userName} avatar`" />
+                        <template v-else>{{ userName.slice(0, 1).toUpperCase() }}</template>
                     </span>
 
                     <span class="profile-copy">
@@ -387,12 +429,14 @@ onBeforeUnmount(() => {
                     role="menu"
                     @click.stop
                 >
-                    <strong>{{ userName }}</strong>
-                    <span>{{ userEmail }}</span>
-
-                    <button type="button" role="menuitem">Profile</button>
-
-                    <button type="button" role="menuitem">Logout</button>
+                    <div class="profile-menu-identity">
+                        <span class="profile-menu-avatar"><img v-if="profileAvatar" :src="profileAvatar" :alt="`${userName} avatar`" /><template v-else>{{ userName.slice(0, 1).toUpperCase() }}</template></span>
+                        <div><strong>{{ userName }}</strong><span>{{ userEmail }}</span><small><i></i> Active session</small></div>
+                    </div>
+                    <div class="profile-menu-divider"></div>
+                    <button type="button" role="menuitem" @click="navigateTo('/backend/profile')"><Icon name="user-profile" :size="16"/> My profile <Icon class="profile-menu-arrow" name="chevron-right" :size="14"/></button>
+                    <div class="profile-menu-divider"></div>
+                    <button type="button" role="menuitem" class="profile-logout" @click="logout"><Icon name="power" :size="16"/> Sign out</button>
                 </div>
             </div>
         </div>
@@ -832,6 +876,8 @@ onBeforeUnmount(() => {
     box-shadow: 0 18px 40px rgba(15, 23, 42, 0.16);
 }
 
+.profile-menu-identity{display:flex;align-items:center;gap:10px;padding:4px 4px 12px}.profile-menu-avatar{display:grid;place-items:center;width:42px;height:42px;flex:0 0 42px;border-radius:13px;background:linear-gradient(145deg,#0a9b62,#05633f);color:#fff;font-size:17px;font-weight:800}.profile-menu-identity strong,.profile-menu-identity span,.profile-menu-identity small{display:block}.profile-menu-identity strong{font-size:12px}.profile-menu-identity span{font-size:10px;color:var(--text-secondary,#64748b);margin-top:3px;overflow-wrap:anywhere}.profile-menu-identity small{font-size:9px;color:#07854e;margin-top:5px}.profile-menu-identity small i{display:inline-block;width:6px;height:6px;border-radius:50%;background:#10b981;margin-right:4px}.avatar img,.profile-menu-avatar img{width:100%;height:100%;display:block;object-fit:cover;border-radius:inherit}
+.profile-menu-divider{height:1px;background:var(--border,#e2e8f0);margin:4px 0 7px}.profile-menu button{display:flex;align-items:center;gap:9px;min-height:37px}.profile-menu button svg{color:var(--text-secondary,#64748b)}.profile-menu-arrow{margin-left:auto}.profile-menu button.profile-logout{color:#c2413a}.profile-menu button.profile-logout svg{color:inherit}
 .profile-menu strong {
     display: block;
 
@@ -903,7 +949,7 @@ onBeforeUnmount(() => {
 .topbar-search-wrap{position:relative;flex:1;min-width:180px;max-width:720px}
 .topbar-search.focused{border-color:rgba(19,164,108,.55);box-shadow:0 0 0 3px rgba(19,164,108,.09)}
 .search-clear{border:0;background:transparent;color:var(--text-secondary);font-size:20px;cursor:pointer}
-.workspace-action-wrap{position:relative;display:flex}
+.workspace-action-wrap{position:relative;display:flex}.create-popover{width:min(290px,calc(100vw - 24px))}.quick-create-item{display:flex;width:100%;align-items:center;gap:11px;padding:12px 15px;border:0;border-bottom:1px solid var(--border,#edf1f5);background:transparent;color:var(--text-primary,#142033);text-align:left;cursor:pointer}.quick-create-item:hover{background:var(--surface-secondary,#f8fafc)}.quick-create-item>svg{color:#07854e;flex:0 0 auto}.quick-create-item span,.quick-create-item strong,.quick-create-item small{display:block}.quick-create-item strong{font-size:12px}.quick-create-item small{font-size:10px;color:var(--text-secondary,#718096);margin-top:3px}
 .workspace-popover{position:absolute;top:calc(100% + 11px);right:0;z-index:1300;background:var(--surface-elevated,var(--surface,#fff));border:1px solid var(--border,#dce3ec);border-radius:15px;box-shadow:0 22px 55px rgba(15,23,42,.18);color:var(--text-primary,#142033);overflow:hidden}
 .search-popover{left:0;right:auto;width:min(520px,calc(100vw - 32px));max-height:440px;overflow:auto}
 .notification-popover{width:min(390px,calc(100vw - 24px));max-height:520px;overflow:auto}
@@ -920,4 +966,7 @@ onBeforeUnmount(() => {
 .notification-dot{width:8px;height:8px;border-radius:50%;background:transparent;flex:0 0 8px}.notification-item.unread .notification-dot{background:#0b9a61}.notification-item.unread{background:rgba(11,154,97,.045)}
 .workspace-empty{padding:28px 16px;text-align:center;color:var(--text-secondary,#718096);font-size:11px}
 @media(max-width:760px){.topbar-search-wrap{max-width:none}.search-popover{position:fixed;left:12px;right:12px;top:68px;width:auto}.notification-popover{position:fixed;right:10px;top:68px}}
+
+.profile .avatar{overflow:hidden;display:grid;place-items:center}
+.profile .avatar img,.profile-menu-avatar img{width:100%;height:100%;display:block;object-fit:cover;border-radius:inherit}
 </style>

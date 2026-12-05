@@ -33,6 +33,9 @@ Route::prefix('backend')->middleware('guest')->group(function () {
 */
 
 Route::prefix('backend')->middleware('auth')->group(function () {
+    Route::get('/profile', [\App\Http\Controllers\ProfileController::class, 'edit'])->name('profile.edit');
+    Route::patch('/profile', [\App\Http\Controllers\ProfileController::class, 'update'])->name('profile.update');
+    Route::patch('/profile/password', [\App\Http\Controllers\ProfileController::class, 'updatePassword'])->name('profile.password');
 
     // Unified topbar workspace endpoints retained from the latest project.
     Route::get('/workspace/search', [\App\Http\Controllers\GlobalWorkspaceController::class, 'search']);
