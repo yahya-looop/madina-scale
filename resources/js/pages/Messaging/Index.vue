@@ -30,7 +30,26 @@ const visibleConversations=computed(()=>conversations.value.filter(item=>{
 const websiteCount=computed(()=>conversations.value.filter(c=>c.type==='website').length);
 const internalCount=computed(()=>conversations.value.filter(c=>c.type==='internal').length);
 const unreadCount=computed(()=>conversations.value.reduce((total,c)=>total+(c.unread_count||0),0));
-const csrf=async()=>{const r=await fetch('/api/v1/storefront/csrf-token',{credentials:'same-origin'});return (await r.json()).token as string};
+const canReply=computed(()=>!!active.value&&(active.value.type==='internal'||(active.value.status!=='closed'&&(!active.value.assigned_to||active.value.assigned_to===props.user.id))));
+const csrf=async()=>{
+  const response=await fetch('/api/v1/storefront/csrf-token',{credentials:'same-origin',headers:{Accept:'application/json'}});
+  if(!response.ok)throw new Error(await responseError(response,'Your session expired. Refresh the page.'));
+  return (await response.json()).token as string;
+};
+async function responseError(response:Response,fallback:string):Promise<string>{
+  try{
+    const payload=await response.clone().json();
+    const errors=payload?.errors&&typeof payload.errors==='object'?Object.values(payload.errors).flat():[];
+    const validation=errors.find((value:any)=>typeof value==='string') as string|undefined;
+    if(typeof payload?.message==='string'&&payload.message.trim())return payload.message;
+    if(validation)return validation;
+  }catch{}
+  if(response.status===401||response.status===419)return 'Your session expired. Refresh the page and sign in again.';
+  if(response.status===403)return 'You do not have permission to perform this action.';
+  if(response.status===409)return 'This conversation is closed or assigned to another agent. Check the conversation owner and status.';
+  if(response.status===422)return 'The message could not be accepted. Check the message and try again.';
+  return `${fallback} (HTTP ${response.status})`;
+}
 function stopPolling(){if(timer)clearInterval(timer);timer=null}
 function startPolling(){stopPolling();timer=setInterval(async()=>{if(connectionState.value!=='live'){await loadInbox();if(active.value&&!privileged.value)await loadMessages()}if(active.value?.type==='website'){try{const r=await fetch(`/api/v1/backend/messaging/conversations/${active.value.id}/status`,{credentials:'same-origin'});const status=await r.json();customerTyping.value=status.customer_typing===true;if(Array.isArray(status.read_message_ids)){const ids=new Set(status.read_message_ids);messages.value=messages.value.map(m=>ids.has(m.id)?{...m,read_at:m.read_at||new Date().toISOString()}:m)}}catch{}}},2000)}
 function unsubscribeConversation(){if(subscribedId!==null)getMessagingEcho()?.leave(`messaging.conversation.${subscribedId}`);if(connection&&connectionHandler)connection.unbind('state_change',connectionHandler);subscribedId=null;connectionHandler=null}
@@ -54,6 +73,7 @@ async function loadInbox(){
 }
 async function openConversation(item:Conversation){
   active.value=item;privileged.value=false;reason.value='';error.value='';messages.value=[];
+  pendingStaffRequestId=null;pendingStaffMessage=null;
   await loadMessages();await loadInbox();subscribeConversation();
 }
 async function markConversationRead(){
@@ -84,6 +104,7 @@ async function submitTeamMessage(){
   const item=(await response.json()).data;showTeamComposer.value=false;await loadInbox();const found=conversations.value.find(c=>c.id===item.id);if(found)await openConversation(found)
 }
 let pendingStaffRequestId: string | null = null;
+let pendingStaffMessage: string | null = null;
 function newStaffRequestId(): string {
   return typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
@@ -94,18 +115,23 @@ function newStaffRequestId(): string {
 }
 async function sendMessage(){
   if(!active.value||!draft.value.trim()||sending.value)return;
+  if(!canReply.value){error.value=active.value.status==='closed'?'This conversation is closed. Reopen it before replying.':`This conversation is assigned to ${active.value.assigned_to_name||'another agent'}.`;return}
   const conversationId = active.value.id;
-  const messageText = draft.value.trim();
-  pendingStaffRequestId ||= newStaffRequestId();
+  if(!pendingStaffRequestId){
+    pendingStaffRequestId=newStaffRequestId();
+    pendingStaffMessage=draft.value.trim();
+  }
+  // Retry with the exact original body for this idempotency key.
+  const messageText = pendingStaffMessage as string;
   const requestId = pendingStaffRequestId;
   sending.value=true;error.value='';
   try{
     const token=await csrf();
     const response=await fetch(`/api/v1/backend/messaging/conversations/${conversationId}/messages`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token,Accept:'application/json'},body:JSON.stringify({message:messageText,request_id:requestId})});
-    if(!response.ok)throw new Error('Message could not be sent.');
+    if(!response.ok)throw new Error(await responseError(response,'Message could not be sent.'));
     const payload=await response.json();
     if(!messages.value.some(m=>m.id===payload.data.id))messages.value.push(payload.data);
-    pendingStaffRequestId=null;
+    pendingStaffRequestId=null;pendingStaffMessage=null;
     if(draft.value.trim()===messageText)draft.value='';
     await loadInbox();
   } catch(e:any){error.value=e.message||'Message could not be sent. You can safely retry.'}
@@ -117,7 +143,7 @@ async function assignToMe(){
   try{
     const token=await csrf();
     const response=await fetch(`/api/v1/backend/messaging/conversations/${active.value.id}/assign-to-me`,{method:'POST',credentials:'same-origin',headers:{'X-CSRF-TOKEN':token,Accept:'application/json'}});
-    if(!response.ok)throw new Error('Could not assign this conversation to you.');
+    if(!response.ok)throw new Error(await responseError(response,'Could not assign this conversation to you.'));
     const payload=await response.json();active.value={...active.value,...payload.data};
     await loadInbox();
   }catch(e:any){error.value=e.message||'Assignment failed.'}
@@ -128,7 +154,7 @@ async function updateConversationStatus(){
   const nextStatus=active.value.status==='closed'?'open':'closed';
   const token=await csrf();
   const response=await fetch(`/api/v1/backend/messaging/conversations/${active.value.id}/status`,{method:'PATCH',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token,Accept:'application/json'},body:JSON.stringify({status:nextStatus})});
-  if(!response.ok)throw new Error('Could not update conversation status.');
+  if(!response.ok)throw new Error(await responseError(response,'Could not update conversation status.'));
   const payload=await response.json();active.value={...active.value,...payload.data};
   await loadInbox();
 }
@@ -179,7 +205,7 @@ onUnmounted(()=>{stopPolling();unsubscribeConversation();if(typingDebounce)clear
       <div v-for="m in messages" :key="m.id" class="flex" :class="m.sender_type==='staff'?'justify-end':'justify-start'"><div class="max-w-[82%] rounded-2xl px-4 py-3 shadow-sm" :class="m.sender_type==='staff'?'bg-emerald-700 text-white rounded-br-sm':'border border-slate-200 bg-white text-slate-800 rounded-bl-sm'"><p class="mb-1 text-[10px] font-bold opacity-65">{{m.sender_name}}</p><p class="whitespace-pre-wrap break-words text-sm leading-6">{{m.message}}</p><p class="mt-2 text-right text-[10px] opacity-60">{{new Date(m.created_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}}<span v-if="m.sender_type==='staff'" class="ml-1">· {{m.read_at?'Seen':m.delivered_at?'Delivered':'Sent'}}</span></p></div></div>
       <p v-if="!messages.length" class="py-16 text-center text-sm text-slate-400">No messages in this conversation yet.</p>
      </div>
-     <form @submit.prevent="sendMessage" class="border-t border-slate-200 bg-white p-4"><div class="flex items-end gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-2 focus-within:border-emerald-500"><textarea v-model="draft" rows="2" maxlength="5000" placeholder="Write a secure message…" class="min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none" @keydown.enter.exact.prevent="sendMessage"></textarea><button :disabled="sending||!draft.trim()" class="rounded-xl bg-emerald-700 px-5 py-3 text-sm font-bold text-white disabled:opacity-40">Send ↑</button></div><p class="mt-2 text-[10px] text-slate-400">Messages are encrypted at rest. Do not share passwords or payment credentials.</p></form>
+     <form @submit.prevent="sendMessage" class="border-t border-slate-200 bg-white p-4"><div class="flex items-end gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-2 focus-within:border-emerald-500"><textarea v-model="draft" rows="2" maxlength="5000" :disabled="!canReply" :placeholder="!canReply?(active.status==='closed'?'Reopen this conversation to reply…':`Assigned to ${active.assigned_to_name||'another agent'}`):'Write a secure message…'" class="min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none disabled:cursor-not-allowed disabled:opacity-50" @keydown.enter.exact.prevent="sendMessage"></textarea><button :disabled="sending||!draft.trim()||!canReply" class="rounded-xl bg-emerald-700 px-5 py-3 text-sm font-bold text-white disabled:opacity-40">Send ↑</button></div><p class="mt-2 text-[10px] text-slate-400">{{!canReply?(active.status==='closed'?'This conversation is closed. Reopen it to continue.':`Only ${active.assigned_to_name||'the assigned agent'} can reply until it is transferred.`):'Messages are encrypted at rest. Do not share passwords or payment credentials.'}}</p></form>
     </template>
     <div v-else class="grid flex-1 place-items-center p-8 text-center"><div><div class="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-emerald-100 text-emerald-800">✉</div><h3 class="mt-4 text-lg font-bold text-slate-800">Your communication hub</h3><p class="mt-1 max-w-sm text-sm text-slate-500">Choose a conversation from your inbox or start a private team discussion.</p></div></div>
    </section>
