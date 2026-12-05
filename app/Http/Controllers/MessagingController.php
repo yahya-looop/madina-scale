@@ -190,7 +190,8 @@ class MessagingController extends Controller
         } else {
             abort_unless($user->can('system.messaging.support'), 403);
         }
-        $data = $request->validate(['message' => ['required', 'string', 'max:5000'], 'request_id' => ['nullable', 'uuid']]);
+        abort_if($conversation->type === 'website' && $conversation->status === 'closed', 409, 'This conversation is closed. Reopen it before sending a reply.');
+        $data = $request->validate(['message' => ['required', 'string', 'max:5000'], 'request_id' => ['required', 'uuid']]);
         if ($conversation->type === 'website' && (int) $conversation->assigned_to !== (int) $user->id) {
             DB::transaction(function () use ($conversation, $user, $request): void {
                 $locked = MessageConversation::query()->lockForUpdate()->findOrFail($conversation->id);
@@ -414,7 +415,7 @@ class MessagingController extends Controller
         if ($requestId) {
             $existing = MessageMessage::query()->where('client_request_id', $requestId)->first();
             if ($existing) {
-                abort_unless((int) $existing->conversation_id === (int) $conversation->id && $existing->sender_type === $senderType && (int) $existing->sender_id === (int) $senderId, 409, 'This request ID has already been used.');
+                $this->assertIdempotentMessageMatches($existing, $conversation, $senderType, $senderId, $body);
                 return $existing;
             }
         }
@@ -433,7 +434,7 @@ class MessagingController extends Controller
             if (! $existing) {
                 throw $exception;
             }
-            abort_unless((int) $existing->conversation_id === (int) $conversation->id && $existing->sender_type === $senderType && (int) $existing->sender_id === (int) $senderId, 409, 'This request ID has already been used.');
+            $this->assertIdempotentMessageMatches($existing, $conversation, $senderType, $senderId, $body);
             return $existing;
         }
         $conversation->forceFill(['last_message_at' => now()])->save();
@@ -441,6 +442,34 @@ class MessagingController extends Controller
         MessageCreated::dispatch($message);
 
         return $message;
+    }
+
+    private function assertIdempotentMessageMatches(
+        MessageMessage $existing,
+        MessageConversation $conversation,
+        string $senderType,
+        ?int $senderId,
+        string $body,
+    ): void {
+        abort_unless(
+            (int) $existing->conversation_id === (int) $conversation->id
+                && $existing->sender_type === $senderType
+                && (int) $existing->sender_id === (int) $senderId,
+            409,
+            'This request ID has already been used.',
+        );
+
+        $expectedBodyHash = hash_hmac(
+            'sha256',
+            mb_strtolower(trim($body)),
+            (string) config('app.key'),
+        );
+
+        abort_unless(
+            hash_equals((string) $existing->body_hash, $expectedBodyHash),
+            409,
+            'This request ID has already been used for a different message.',
+        );
     }
 
     private function messageData(MessageMessage $message): array

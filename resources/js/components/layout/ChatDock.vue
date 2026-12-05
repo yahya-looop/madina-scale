@@ -32,22 +32,45 @@ async function markRead(){
  if(!active.value)return;
  try{const token=await csrf();await fetch(`/api/v1/backend/messaging/conversations/${active.value.id}/read`,{method:'POST',credentials:'same-origin',headers:{'X-CSRF-TOKEN':token,Accept:'application/json'}})}catch{}
 }
+let pendingStaffRequestId:string|null=null;
+let pendingStaffMessage:string|null=null;
+function newStaffRequestId():string{
+ if(typeof crypto!=='undefined'&&'randomUUID'in crypto)return crypto.randomUUID();
+ return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{
+  const r=Math.random()*16|0;return(c==='x'?r:(r&0x3|0x8)).toString(16);
+ });
+}
 async function openConversation(c:Conversation){
  active.value=c;messages.value=[];error.value='';
+ // An idempotency key belongs to exactly one conversation and one message body.
+ pendingStaffRequestId=null;pendingStaffMessage=null;
  const r=await fetch(`/api/v1/backend/messaging/conversations/${c.id}/messages`,{credentials:'same-origin',headers:{Accept:'application/json'}});
  if(!r.ok){error.value='You do not have access to this conversation.';return}
  messages.value=(await r.json()).data;await markRead();await loadInbox();
 }
 async function send(){
  if(!active.value||!draft.value.trim()||busy.value)return;
+ const conversationId=active.value.id;
+ if(!pendingStaffRequestId){
+  pendingStaffRequestId=newStaffRequestId();
+  pendingStaffMessage=draft.value.trim();
+ }
+ // Keep the original payload when retrying after a network failure. Reusing
+ // an idempotency key with edited text would be an invalid retry.
+ const messageText=pendingStaffMessage as string;
+ const requestId=pendingStaffRequestId;
  busy.value=true;error.value='';
  try{
   const token=await csrf();
-  const r=await fetch(`/api/v1/backend/messaging/conversations/${active.value.id}/messages`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token,Accept:'application/json'},body:JSON.stringify({message:draft.value.trim()})});
-  if(!r.ok)throw new Error('Message could not be sent.');
-  const payload=await r.json();if(!messages.value.some(m=>m.id===payload.data.id))messages.value.push(payload.data);
-  draft.value='';await loadInbox();
- }catch(e:any){error.value=e.message||'Message could not be sent.'}finally{busy.value=false}
+  const r=await fetch(`/api/v1/backend/messaging/conversations/${conversationId}/messages`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token,Accept:'application/json'},body:JSON.stringify({message:messageText,request_id:requestId})});
+  if(!r.ok)throw new Error('Message could not be sent. Please retry.');
+  const payload=await r.json();
+  if(active.value?.id===conversationId&&!messages.value.some(m=>m.id===payload.data.id))messages.value.push(payload.data);
+  if(pendingStaffRequestId===requestId){pendingStaffRequestId=null;pendingStaffMessage=null}
+  if(active.value?.id===conversationId&&draft.value.trim()===messageText)draft.value='';
+  await loadInbox();
+ }catch(e:any){error.value=e.message||'Message could not be sent. Please retry.'}
+ finally{busy.value=false}
 }
 async function refresh(){
  try{await loadInbox();if(active.value){const r=await fetch(`/api/v1/backend/messaging/conversations/${active.value.id}/messages`,{credentials:'same-origin',headers:{Accept:'application/json'}});if(r.ok)messages.value=(await r.json()).data;await markRead();await loadInbox()}}catch{}
