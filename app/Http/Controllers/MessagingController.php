@@ -171,10 +171,14 @@ class MessagingController extends Controller
             ]);
         }
 
-        if ($conversation->type === 'internal') {
-            $conversation->messages()->where('sender_type', 'staff')->where('sender_id', '!=', $user->id)->whereNull('read_at')->update(['read_at' => now()]);
-        } else {
-            $conversation->messages()->whereIn('sender_type', ['customer', 'guest'])->whereNull('read_at')->update(['read_at' => now()]);
+        // Audit-only access must never change operational read receipts.
+        $auditOnly = $conversation->type === 'website' && $privileged;
+        if (! $auditOnly) {
+            if ($conversation->type === 'internal') {
+                $conversation->messages()->where('sender_type', 'staff')->where('sender_id', '!=', $user->id)->whereNull('read_at')->update(['read_at' => now()]);
+            } else {
+                $conversation->messages()->whereIn('sender_type', ['customer', 'guest'])->whereNull('read_at')->update(['read_at' => now()]);
+            }
         }
         $messages = $conversation->messages()->whereNull('deleted_at')->orderBy('id')->limit(500)->get();
         return response()->json(['data' => $messages->map(fn ($m) => $this->messageData($m))]);
@@ -190,28 +194,38 @@ class MessagingController extends Controller
         } else {
             abort_unless($user->can('system.messaging.support'), 403);
         }
-        abort_if($conversation->type === 'website' && $conversation->status === 'closed', 409, 'This conversation is closed. Reopen it before sending a reply.');
+
         $data = $request->validate(['message' => ['required', 'string', 'max:5000'], 'request_id' => ['required', 'uuid']]);
-        if ($conversation->type === 'website' && (int) $conversation->assigned_to !== (int) $user->id) {
-            DB::transaction(function () use ($conversation, $user, $request): void {
-                $locked = MessageConversation::query()->lockForUpdate()->findOrFail($conversation->id);
-                if ((int) $locked->assigned_to !== (int) $user->id) {
-                    $previous = $locked->assigned_to;
-                    abort_if($previous !== null, 409, 'This conversation is assigned to another agent.');
-                    $locked->forceFill(['assigned_to' => $user->id])->save();
-                    DB::table('message_conversation_assignment_logs')->insert([
-                        'conversation_id' => $locked->id, 'assigned_to' => $user->id,
-                        'assigned_by' => $user->id, 'previous_assignee' => $previous,
-                        'assigned_to_name' => $user->name, 'assigned_by_name' => $user->name,
-                        'previous_assignee_name' => $previous ? \App\Models\User::query()->whereKey($previous)->value('name') : null,
-                        'action' => $previous ? 'reassigned_on_reply' : 'claimed_on_reply',
-                        'ip_address' => $request->ip(), 'created_at' => now(), 'updated_at' => now(),
-                    ]);
-                }
-            });
-            $conversation->refresh();
+
+        // A retry of an already accepted message remains successful even if the
+        // conversation was subsequently closed or assigned to another agent.
+        $existing = MessageMessage::query()->where('client_request_id', $data['request_id'])->first();
+        if ($existing) {
+            $this->assertIdempotentMessageMatches($existing, $conversation, 'staff', $user->id, $data['message']);
+            return response()->json(['data' => $this->messageData($existing)], 200);
         }
-        $message = $this->storeMessage($conversation, 'staff', $user->id, $user->name, $data['message'], $data['request_id'] ?? null);
+
+        $message = DB::transaction(function () use ($conversation, $user, $request, $data): MessageMessage {
+            $locked = MessageConversation::query()->lockForUpdate()->findOrFail($conversation->id);
+            abort_if($locked->type === 'website' && $locked->status === 'closed', 409, 'This conversation is closed. Reopen it before sending a reply.');
+
+            if ($locked->type === 'website' && (int) $locked->assigned_to !== (int) $user->id) {
+                $previous = $locked->assigned_to;
+                abort_if($previous !== null, 409, 'This conversation is assigned to another agent.');
+                $locked->forceFill(['assigned_to' => $user->id])->save();
+                DB::table('message_conversation_assignment_logs')->insert([
+                    'conversation_id' => $locked->id, 'assigned_to' => $user->id,
+                    'assigned_by' => $user->id, 'previous_assignee' => $previous,
+                    'assigned_to_name' => $user->name, 'assigned_by_name' => $user->name,
+                    'previous_assignee_name' => null,
+                    'action' => 'claimed_on_reply',
+                    'ip_address' => $request->ip(), 'created_at' => now(), 'updated_at' => now(),
+                ]);
+            }
+
+            return $this->storeMessage($locked, 'staff', $user->id, $user->name, $data['message'], $data['request_id']);
+        });
+
         return response()->json(['data' => $this->messageData($message)], 201);
     }
 
@@ -389,10 +403,25 @@ class MessagingController extends Controller
     public function publicSend(Request $request): JsonResponse
     {
         $conversation = $this->ownedPublicConversation($request);
-        abort_if($conversation->status === 'closed', 409, 'This conversation is closed.');
         $data = $request->validate(['message' => ['required', 'string', 'max:3000'], 'request_id' => ['required', 'uuid']]);
         $customer = Auth::guard('customer')->user();
-        $message = $this->storeMessage($conversation, $customer ? 'customer' : 'guest', $customer?->id, $customer?->name ?? ($conversation->guest_name ?: 'Website Visitor'), $data['message'], $data['request_id']);
+        $senderType = $customer ? 'customer' : 'guest';
+        $senderId = $customer?->id;
+        $senderName = $customer?->name ?? ($conversation->guest_name ?: 'Website Visitor');
+
+        // Idempotent retries must succeed after a later close operation too.
+        $existing = MessageMessage::query()->where('client_request_id', $data['request_id'])->first();
+        if ($existing) {
+            $this->assertIdempotentMessageMatches($existing, $conversation, $senderType, $senderId, $data['message']);
+            return response()->json(['data' => $this->messageData($existing)], 200);
+        }
+
+        $message = DB::transaction(function () use ($conversation, $senderType, $senderId, $senderName, $data): MessageMessage {
+            $locked = MessageConversation::query()->lockForUpdate()->findOrFail($conversation->id);
+            abort_if($locked->status === 'closed', 409, 'This conversation is closed.');
+            return $this->storeMessage($locked, $senderType, $senderId, $senderName, $data['message'], $data['request_id']);
+        });
+
         return response()->json(['data' => $this->messageData($message)], 201);
     }
 
