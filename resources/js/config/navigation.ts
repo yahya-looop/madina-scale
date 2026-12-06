@@ -262,6 +262,12 @@ export const primaryNavigation: NavigationItem[] = [
                 permission: 'system.content.view',
             },
             {
+                label: 'Design System',
+                href: '/backend/website/design-system',
+                icon: 'palette',
+                permission: 'system.content.view',
+            },
+            {
                 label: 'Content Pages',
                 href: '/backend/content/pages',
                 icon: 'cms',

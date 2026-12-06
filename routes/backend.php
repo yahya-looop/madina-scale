@@ -88,6 +88,11 @@ Route::prefix('backend')->middleware('auth')->group(function () {
         return Inertia::render('Content/WebsiteSettings');
     })->name('website.settings');
 
+    Route::get('/website/design-system', function () {
+        abort_unless(request()->user()?->can('system.content.view'), 403);
+        return Inertia::render('Content/DesignSystem');
+    })->name('website.design-system');
+
     Route::get('/website/pages', function () {
         abort_unless(request()->user()?->can('system.content.view'), 403);
         return Inertia::render('Content/WebsitePages');

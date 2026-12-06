@@ -36,6 +36,7 @@ class WebsiteManagementMenuSeeder extends Seeder
             ['label' => 'Homepage Builder', 'route' => '/backend/website/homepage', 'icon' => 'panels-top-left', 'permission' => 'system.content.view'],
             ['label' => 'All Website Pages', 'route' => '/backend/website/pages', 'icon' => 'file-text', 'permission' => 'system.content.view'],
             ['label' => 'Website Settings', 'route' => '/backend/website/settings', 'icon' => 'settings-2', 'permission' => 'system.content.view'],
+            ['label' => 'Design System', 'route' => '/backend/website/design-system', 'icon' => 'palette', 'permission' => 'system.content.view'],
             ['label' => 'Content Pages', 'route' => '/backend/content/pages', 'icon' => 'cms', 'permission' => 'system.content.view'],
             ['label' => 'Media Library', 'route' => '/backend/content/media', 'icon' => 'image', 'permission' => 'system.content.view'],
             ['label' => 'Banner Management', 'route' => '/backend/content/banners', 'icon' => 'image', 'permission' => 'system.content.view'],

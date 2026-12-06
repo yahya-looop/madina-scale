@@ -49,6 +49,38 @@ class CmsSiteSettingsController extends Controller
                 'secondary_cta_url' => '/products',
                 'show_trust_highlights' => true,
             ],
+            'design' => [
+                'typography' => [
+                    'body_font' => 'Inter',
+                    'heading_font' => 'Inter',
+                    'base_size' => 16,
+                    'heading_scale' => 1.0,
+                    'line_height' => 1.6,
+                    'body_weight' => 400,
+                    'heading_weight' => 800,
+                    'letter_spacing' => 0,
+                ],
+                'colors' => [
+                    'primary' => '#087a32',
+                    'primary_hover' => '#056329',
+                    'text' => '#101828',
+                    'muted' => '#667085',
+                    'background' => '#ffffff',
+                    'surface' => '#f8faf9',
+                    'border' => '#e4e7ec',
+                ],
+                'layout' => [
+                    'container_width' => 1440,
+                    'page_gutter' => 32,
+                    'section_spacing' => 44,
+                    'grid_gap' => 18,
+                ],
+                'shape' => [
+                    'card_radius' => 16,
+                    'button_radius' => 999,
+                    'control_radius' => 10,
+                ],
+            ],
             'footer' => [
                 'description' => 'Your catalogue for weighing solutions and related equipment.',
                 'copyright_text' => 'Weighing solutions for business and everyday use.',
@@ -81,13 +113,30 @@ class CmsSiteSettingsController extends Controller
                     'published' => CmsPage::query()->where('status', 'published')->count(),
                     'draft' => CmsPage::query()->where('status', 'draft')->count(),
                     'scheduled' => CmsPage::query()->where('status', 'scheduled')->count(),
+                    'archived' => CmsPage::query()->where('status', 'archived')->count(),
                 ],
                 'banners' => [
                     'total' => CmsBanner::query()->count(),
                     'active' => CmsBanner::query()->where('status', 'active')->count(),
+                    'scheduled' => CmsBanner::query()->where('status', 'scheduled')->count(),
+                    'draft' => CmsBanner::query()->where('status', 'draft')->count(),
                 ],
                 'media' => CmsMedia::query()->count(),
-                'sections' => CmsContentSection::query()->count(),
+                'sections' => [
+                    'total' => CmsContentSection::query()->count(),
+                    'active' => CmsContentSection::query()->where('is_active', true)->count(),
+                ],
+                'recent_pages' => CmsPage::query()
+                    ->latest('updated_at')
+                    ->limit(5)
+                    ->get(['id', 'title', 'slug', 'status', 'updated_at'])
+                    ->map(fn (CmsPage $page): array => [
+                        'id' => $page->id,
+                        'title' => $page->title,
+                        'slug' => $page->slug,
+                        'status' => $page->status,
+                        'updated_at' => $page->updated_at?->toISOString(),
+                    ]),
                 'updated_at' => CmsSiteSetting::query()->where('key', 'global')->value('updated_at'),
             ],
         ])->header('Cache-Control', 'no-store');
@@ -129,6 +178,33 @@ class CmsSiteSettingsController extends Controller
             'settings.homepage.secondary_cta_label' => ['sometimes', 'nullable', 'string', 'max:60'],
             'settings.homepage.secondary_cta_url' => ['sometimes', 'nullable', 'string', 'max:2048'],
             'settings.homepage.show_trust_highlights' => ['sometimes', 'boolean'],
+            'settings.design' => ['sometimes', 'array'],
+            'settings.design.typography' => ['sometimes', 'array'],
+            'settings.design.typography.body_font' => ['sometimes', 'string', 'in:Inter,Roboto,Arial,system-ui,Georgia,Poppins,Open Sans,Hind Siliguri'],
+            'settings.design.typography.heading_font' => ['sometimes', 'string', 'in:Inter,Roboto,Arial,system-ui,Georgia,Poppins,Open Sans,Hind Siliguri'],
+            'settings.design.typography.base_size' => ['sometimes', 'integer', 'min:13', 'max:20'],
+            'settings.design.typography.heading_scale' => ['sometimes', 'numeric', 'min:0.85', 'max:1.25'],
+            'settings.design.typography.line_height' => ['sometimes', 'numeric', 'min:1.3', 'max:2'],
+            'settings.design.typography.body_weight' => ['sometimes', 'integer', 'in:300,400,500,600'],
+            'settings.design.typography.heading_weight' => ['sometimes', 'integer', 'in:600,700,800,900'],
+            'settings.design.typography.letter_spacing' => ['sometimes', 'numeric', 'min:-0.5', 'max:1'],
+            'settings.design.colors' => ['sometimes', 'array'],
+            'settings.design.colors.primary' => ['sometimes', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'settings.design.colors.primary_hover' => ['sometimes', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'settings.design.colors.text' => ['sometimes', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'settings.design.colors.muted' => ['sometimes', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'settings.design.colors.background' => ['sometimes', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'settings.design.colors.surface' => ['sometimes', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'settings.design.colors.border' => ['sometimes', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'settings.design.layout' => ['sometimes', 'array'],
+            'settings.design.layout.container_width' => ['sometimes', 'integer', 'min:1080', 'max:1920'],
+            'settings.design.layout.page_gutter' => ['sometimes', 'integer', 'min:12', 'max:64'],
+            'settings.design.layout.section_spacing' => ['sometimes', 'integer', 'min:20', 'max:100'],
+            'settings.design.layout.grid_gap' => ['sometimes', 'integer', 'min:8', 'max:40'],
+            'settings.design.shape' => ['sometimes', 'array'],
+            'settings.design.shape.card_radius' => ['sometimes', 'integer', 'min:0', 'max:32'],
+            'settings.design.shape.button_radius' => ['sometimes', 'integer', 'min:0', 'max:999'],
+            'settings.design.shape.control_radius' => ['sometimes', 'integer', 'min:0', 'max:24'],
             'settings.footer' => ['sometimes', 'array'],
             'settings.footer.description' => ['sometimes', 'nullable', 'string', 'max:500'],
             'settings.footer.copyright_text' => ['sometimes', 'nullable', 'string', 'max:240'],
@@ -142,7 +218,9 @@ class CmsSiteSettingsController extends Controller
         $existing = $this->currentSettings();
         $next = $existing;
         foreach ($validated['settings'] as $section => $values) {
-            $next[$section] = array_merge($next[$section] ?? [], $values);
+            $next[$section] = $section === 'design'
+                ? array_replace_recursive($next[$section] ?? [], $values)
+                : array_merge($next[$section] ?? [], $values);
         }
         $record = CmsSiteSetting::query()->where('key', 'global')->firstOrFail();
         $record->update(['settings' => $next, 'updated_by' => $request->user()->id]);
@@ -160,6 +238,7 @@ class CmsSiteSettingsController extends Controller
             'header' => $settings['header'],
             'homepage' => $settings['homepage'],
             'footer' => $settings['footer'],
-        ]])->header('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+            'design' => $settings['design'],
+        ]])->header('Cache-Control', 'no-store, max-age=0');
     }
 }

@@ -393,13 +393,9 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::get('/analytics/overview', [BusinessAnalyticsController::class, 'data'])->middleware('permission:system.analytics.view');
 
     /* CMS */
-    // Website workspace endpoints (shared by the overview and settings screens).
-    Route::get('/cms/site-settings/overview', [CmsSiteSettingsController::class, 'overview'])
-        ->middleware('permission:system.content.view');
-    Route::get('/cms/site-settings', [CmsSiteSettingsController::class, 'show'])
-        ->middleware('permission:system.content.view');
-    Route::put('/cms/site-settings', [CmsSiteSettingsController::class, 'update'])
-        ->middleware('permission:system.content.update');
+    Route::get('/cms/site-settings/overview', [CmsSiteSettingsController::class, 'overview'])->middleware('permission:system.content.view');
+    Route::get('/cms/site-settings', [CmsSiteSettingsController::class, 'show'])->middleware('permission:system.content.view');
+    Route::put('/cms/site-settings', [CmsSiteSettingsController::class, 'update'])->middleware('permission:system.content.update');
     Route::get('/cms/website-inventory', [\App\Http\Controllers\CmsWebsiteInventoryController::class, 'index'])->middleware('permission:system.content.view');
     Route::get('/cms/pages/slug-suggestion', [CmsPageController::class, 'suggestSlug'])->middleware('permission:system.content.view');
     Route::get('/cms/pages', [CmsPageController::class, 'index'])->middleware('permission:system.content.view');

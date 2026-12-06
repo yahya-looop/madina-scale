@@ -54,6 +54,7 @@ class MenuRegistrySeeder extends Seeder
             ['label' => 'Payments', 'route' => '/backend/payments', 'icon' => 'payments', 'permission' => 'system.payments.view', 'module' => 'payments'],
             ['label' => 'Warranty & Service', 'route' => '/backend/warranty-service', 'icon' => 'service', 'permission' => 'system.warranty.view', 'module' => 'warranty'],
             ['label' => 'Website Management', 'icon' => 'globe', 'module' => 'content', 'children' => [
+                ['label' => 'Design System', 'route' => '/backend/website/design-system', 'icon' => 'palette', 'permission' => 'system.content.view', 'module' => 'content'],
                 ['label' => 'Content Pages', 'route' => '/backend/content/pages', 'icon' => 'cms', 'permission' => 'system.content.view', 'module' => 'content'],
                 ['label' => 'Media Library', 'route' => '/backend/content/media', 'icon' => 'image', 'permission' => 'system.content.view', 'module' => 'content'],
                 ['label' => 'Banner Management', 'route' => '/backend/content/banners', 'icon' => 'image', 'permission' => 'system.content.view', 'module' => 'content'],
