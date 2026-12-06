@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { Head, useForm } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
@@ -11,6 +11,9 @@ interface Profile {
 }
 const props = defineProps<{ profile: Profile; avatars: string[]; flashMessage?: string | null }>();
 const activeTab = ref<'profile' | 'security'>('profile');
+onMounted(() => {
+    if (window.location.hash === '#security') activeTab.value = 'security';
+});
 const profileForm = useForm({
     name: props.profile.name,
     email: props.profile.email,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { usePage } from '@inertiajs/vue3';
 import Sidebar from '@/components/layout/Sidebar.vue';
 import Topbar from '@/components/layout/Topbar.vue';
@@ -12,7 +12,7 @@ interface ErpLayoutProps {
     userEmail?: string;
 }
 
-const { userName = '', userEmail = '' } = defineProps<ErpLayoutProps>();
+const props = defineProps<ErpLayoutProps>();
 
 const collapsed = ref(false);
 const mobileOpen = ref(false);
@@ -28,7 +28,12 @@ onMounted(() => window.addEventListener('workspace:open-calendar', openCalendarF
 onBeforeUnmount(() => window.removeEventListener('workspace:open-calendar', openCalendarFromDashboard));
 
 const { mode, setTheme } = useTheme();
-const page = usePage();
+const page = usePage<any>();
+
+// The authenticated Inertia payload is the single source of truth. Optional page
+// props remain as a backwards-compatible fallback for older controllers.
+const userName = computed(() => String(page.props.auth?.user?.name || props.userName || 'Workspace user'));
+const userEmail = computed(() => String(page.props.auth?.user?.email || props.userEmail || ''));
 
 function toggleSidebar(): void {
     collapsed.value = !collapsed.value;

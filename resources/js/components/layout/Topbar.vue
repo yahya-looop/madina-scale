@@ -12,15 +12,23 @@ const emit = defineEmits<{
 }>();
 
 const props = defineProps<{
-    userName: string;
-    userEmail: string;
+    userName?: string;
+    userEmail?: string;
     theme: ThemeMode;
     unreadMessages?: number;
 }>();
 
 
 const page = usePage<any>();
-const profileAvatar = computed(() => page.props.auth?.user?.avatar ? `/avatars/${page.props.auth.user.avatar}.svg` : '');
+const authUser = computed(() => page.props.auth?.user || {});
+const displayName = computed(() => String(props.userName || authUser.value.name || 'Workspace user'));
+const displayEmail = computed(() => String(props.userEmail || authUser.value.email || ''));
+const displayDesignation = computed(() => String(authUser.value.designation || 'MADINA Scale workspace'));
+const profileAvatar = computed(() => {
+    const avatar = String(authUser.value.avatar || '');
+    return /^avatar-(0[1-9]|10)$/.test(avatar) ? `/avatars/${avatar}.svg` : '';
+});
+const profileInitial = computed(() => displayName.value.trim().charAt(0).toUpperCase() || 'U');
 
 const themeOpen = ref(false);
 const createOpen = ref(false);
@@ -46,7 +54,7 @@ async function loadNotifications(): Promise<void> {
             const value = `${item.type || ''} ${item.data?.category || ''} ${item.data?.kind || ''}`.toLowerCase();
             return !value.includes('message') && !value.includes('chat');
         });
-        notificationCount.value = Number(payload.unread_count ?? notifications.value.filter((item: any) => !item.read_at).length);
+        notificationCount.value = notifications.value.filter((item: any) => !item.read_at).length;
     } catch { /* transient network failure; next poll retries */ }
 }
 async function runSearch(value: string): Promise<void> {
@@ -407,12 +415,12 @@ onBeforeUnmount(() => {
                     @click.stop="toggleProfileMenu"
                 >
                     <span class="avatar">
-                        <img v-if="profileAvatar" :src="profileAvatar" :alt="`${userName} avatar`" />
-                        <template v-else>{{ userName.slice(0, 1).toUpperCase() }}</template>
+                        <img v-if="profileAvatar" :src="profileAvatar" :alt="`${displayName} avatar`" />
+                        <template v-else>{{ profileInitial }}</template>
                     </span>
 
                     <span class="profile-copy">
-                        <strong>{{ userName }}</strong>
+                        <strong>{{ displayName }}</strong>
 
                         <small>
                             <i></i>
@@ -430,11 +438,12 @@ onBeforeUnmount(() => {
                     @click.stop
                 >
                     <div class="profile-menu-identity">
-                        <span class="profile-menu-avatar"><img v-if="profileAvatar" :src="profileAvatar" :alt="`${userName} avatar`" /><template v-else>{{ userName.slice(0, 1).toUpperCase() }}</template></span>
-                        <div><strong>{{ userName }}</strong><span>{{ userEmail }}</span><small><i></i> Active session</small></div>
+                        <span class="profile-menu-avatar"><img v-if="profileAvatar" :src="profileAvatar" :alt="`${displayName} avatar`" /><template v-else>{{ profileInitial }}</template></span>
+                        <div><strong>{{ displayName }}</strong><span>{{ displayEmail }}</span><small class="profile-menu-designation">{{ displayDesignation }}</small><small><i></i> Active session</small></div>
                     </div>
                     <div class="profile-menu-divider"></div>
-                    <button type="button" role="menuitem" @click="navigateTo('/backend/profile')"><Icon name="user-profile" :size="16"/> My profile <Icon class="profile-menu-arrow" name="chevron-right" :size="14"/></button>
+                    <button type="button" role="menuitem" @click="navigateTo('/backend/profile')"><Icon name="user-profile" :size="16"/> My profile & account <Icon class="profile-menu-arrow" name="chevron-right" :size="14"/></button>
+                    <button type="button" role="menuitem" @click="navigateTo('/backend/profile#security')"><Icon name="shield-check" :size="16"/> Account security <Icon class="profile-menu-arrow" name="chevron-right" :size="14"/></button>
                     <div class="profile-menu-divider"></div>
                     <button type="button" role="menuitem" class="profile-logout" @click="logout"><Icon name="power" :size="16"/> Sign out</button>
                 </div>
@@ -849,6 +858,52 @@ onBeforeUnmount(() => {
 
 .profile-wrap {
     position: relative;
+    flex: 0 0 auto;
+}
+
+/* Keep the global toolbar geometry identical on every backend page. */
+:global(.topbar) {
+    box-sizing: border-box;
+    width: 100%;
+    flex: 0 0 var(--topbar-height, 58px);
+}
+:global(.topbar-search-wrap) {
+    flex: 1 1 610px;
+    width: min(610px, 100%);
+    max-width: 610px;
+    min-width: 180px;
+}
+:global(.topbar-search) {
+    width: 100%;
+    max-width: none;
+    box-sizing: border-box;
+}
+:global(.topbar-actions) {
+    flex: 0 0 auto;
+    gap: 7px;
+}
+:global(.profile) {
+    min-width: 190px;
+    max-width: 250px;
+}
+:global(.profile-copy) {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+:global(.profile-copy strong) {
+    overflow: hidden;
+    max-width: 158px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+:global(.profile-menu) {
+    width: 280px;
+    max-width: min(280px, calc(100vw - 24px));
+}
+:global(.profile-menu-designation) {
+    color: var(--text-secondary, #64748b) !important;
+    font-size: 9px !important;
+    margin-top: 3px;
 }
 
 .profile-menu {
@@ -929,7 +984,15 @@ onBeforeUnmount(() => {
    MOBILE
    ============================================================ */
 
+@media (max-width: 900px) {
+    :global(.profile) { min-width: 0; }
+    :global(.profile-copy) { display: none; }
+}
+
 @media (max-width: 760px) {
+    :global(.topbar-search-wrap) { max-width: none; min-width: 0; }
+    :global(.topbar-actions) { gap: 3px; }
+    :global(.profile-menu) { position: fixed; top: 66px; right: 10px; }
     .dashboard-theme-label,
     .dashboard-theme-chevron {
         display: none;
@@ -946,7 +1009,7 @@ onBeforeUnmount(() => {
     }
 }
 
-.topbar-search-wrap{position:relative;flex:1;min-width:180px;max-width:720px}
+.topbar-search-wrap{position:relative;flex:1 1 610px;min-width:180px;max-width:610px}
 .topbar-search.focused{border-color:rgba(19,164,108,.55);box-shadow:0 0 0 3px rgba(19,164,108,.09)}
 .search-clear{border:0;background:transparent;color:var(--text-secondary);font-size:20px;cursor:pointer}
 .workspace-action-wrap{position:relative;display:flex}.create-popover{width:min(290px,calc(100vw - 24px))}.quick-create-item{display:flex;width:100%;align-items:center;gap:11px;padding:12px 15px;border:0;border-bottom:1px solid var(--border,#edf1f5);background:transparent;color:var(--text-primary,#142033);text-align:left;cursor:pointer}.quick-create-item:hover{background:var(--surface-secondary,#f8fafc)}.quick-create-item>svg{color:#07854e;flex:0 0 auto}.quick-create-item span,.quick-create-item strong,.quick-create-item small{display:block}.quick-create-item strong{font-size:12px}.quick-create-item small{font-size:10px;color:var(--text-secondary,#718096);margin-top:3px}
