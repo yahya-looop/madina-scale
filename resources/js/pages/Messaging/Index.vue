@@ -16,17 +16,32 @@ type StaffUser={id:number;name:string;email:string|null};
 const props=defineProps<{user:{id:number;name:string}}>();
 const conversations=ref<Conversation[]>([]), messages=ref<Message[]>([]);
 const active=ref<Conversation|null>(null), filter=ref<'all'|'website'|'internal'>('all');
-const search=ref(''), draft=ref(''), loading=ref(false), sending=ref(false), error=ref('');
+const search=ref(''), draft=ref(''), loading=ref(false), refreshing=ref(false), sending=ref(false), error=ref('');
+const sortMode=ref<'recent'|'unread'|'oldest'>('recent');
+const statusFilter=ref<'all'|'open'|'closed'|'unassigned'|'unread'>('all');
 const reason=ref(''), privileged=ref(false), connectionState=ref('connecting'), assigning=ref(false);
 const staffUsers=ref<StaffUser[]>([]), showTeamComposer=ref(false), selectedRecipient=ref(''), teamMessage=ref(''), customerTyping=ref(false);
 let typingDebounce:ReturnType<typeof setTimeout>|null=null;
 let staffTypingActive=false;
 let timer:ReturnType<typeof setInterval>|null=null, subscribedId:number|null=null;
 let connection:any=null, connectionHandler:(()=>void)|null=null;
-const visibleConversations=computed(()=>conversations.value.filter(item=>{
+const visibleConversations=computed(()=>{
   const q=search.value.trim().toLowerCase();
-  return !q || [item.customer_name,item.customer_phone,(item.participant_names||[]).join(' '),item.last_message,item.subject,String(item.id)].some(v=>(v||'').toLowerCase().includes(q));
-}));
+  const result=conversations.value.filter(item=>{
+    const matchesSearch=!q || [item.customer_name,item.customer_phone,(item.participant_names||[]).join(' '),item.last_message,item.subject,String(item.id)].some(v=>(v||'').toLowerCase().includes(q));
+    const matchesStatus=statusFilter.value==='all'
+      || (statusFilter.value==='open'&&item.status!=='closed')
+      || (statusFilter.value==='closed'&&item.status==='closed')
+      || (statusFilter.value==='unassigned'&&item.type==='website'&&!item.assigned_to)
+      || (statusFilter.value==='unread'&&item.unread_count>0);
+    return matchesSearch&&matchesStatus;
+  });
+  return result.sort((a,b)=>{
+    if(sortMode.value==='unread')return (b.unread_count||0)-(a.unread_count||0)||new Date(b.last_message_at||0).getTime()-new Date(a.last_message_at||0).getTime();
+    const delta=new Date(b.last_message_at||0).getTime()-new Date(a.last_message_at||0).getTime();
+    return sortMode.value==='oldest'?-delta:delta;
+  });
+});
 const websiteCount=computed(()=>conversations.value.filter(c=>c.type==='website').length);
 const internalCount=computed(()=>conversations.value.filter(c=>c.type==='internal').length);
 const unreadCount=computed(()=>conversations.value.reduce((total,c)=>total+(c.unread_count||0),0));
@@ -63,6 +78,13 @@ function subscribeConversation(){
   connection=echo.connector.pusher.connection;
   connectionHandler=()=>{connectionState.value=connection.state==='connected'?'live':'polling';if(connection.state==='connected'){connectionState.value='live';if(!timer)startPolling()}else startPolling()};
   connection.bind('state_change',connectionHandler);connectionHandler();
+}
+async function refreshInbox(){
+  if(refreshing.value)return;
+  refreshing.value=true;error.value='';
+  try{await loadInbox();if(active.value&&!privileged.value)await loadMessages()}
+  catch(e:any){error.value=e.message||'Unable to refresh the messaging inbox.'}
+  finally{refreshing.value=false}
 }
 async function loadInbox(){
   const query=filter.value==='all'?'':`?type=${filter.value}`;
@@ -166,14 +188,14 @@ async function requestPrivilegedReview(){
 }
 
 function formatDate(value:string|null){return value?new Date(value).toLocaleString():'—'}
-onMounted(async()=>{try{await loadInbox();const id=Number(new URLSearchParams(window.location.search).get('conversation'));if(id){const item=conversations.value.find(c=>c.id===id);if(item)await openConversation(item)}startPolling()}catch(e:any){error.value=e.message||'Unable to load inbox.'}});
+onMounted(async()=>{loading.value=true;try{await loadInbox();const id=Number(new URLSearchParams(window.location.search).get('conversation'));if(id){const item=conversations.value.find(c=>c.id===id);if(item)await openConversation(item)}startPolling()}catch(e:any){error.value=e.message||'Unable to load inbox.'}finally{loading.value=false}});
 watch(draft,()=>{if(active.value?.type==='website'&&draft.value)onDraftInput();else if(!draft.value){staffTypingActive=false;if(typingDebounce)clearTimeout(typingDebounce);void updateTyping(false)}});
 onUnmounted(()=>{stopPolling();unsubscribeConversation();if(typingDebounce)clearTimeout(typingDebounce);void updateTyping(false);if(connection&&connectionHandler)connection.unbind('state_change',connectionHandler)});
 </script>
 
 <template>
 <ErpLayout>
- <div class="mx-auto max-w-[1700px] space-y-4 p-3 md:p-5">
+ <div class="messaging-workspace mx-auto max-w-[1700px] space-y-4 p-3 md:p-5">
   <header class="flex flex-wrap items-end justify-between gap-4">
    <div><div class="flex items-center gap-2 text-xs font-bold uppercase tracking-[.2em] text-emerald-700"><span class="h-2 w-2 rounded-full bg-emerald-500"></span> Communication workspace</div><h1 class="mt-2 text-2xl font-bold tracking-tight text-slate-900">Messaging Center</h1><p class="mt-1 text-sm text-slate-500">Customer support and private team conversations, together.</p></div>
    <div class="flex items-center gap-2"><span class="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600"><span class="h-2 w-2 rounded-full" :class="connectionState==='live'?'bg-emerald-500':'bg-amber-400'"></span>{{connectionState==='live'?'Live connection':'Polling fallback'}}</span><button @click="createInternal" class="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800">＋ New team message</button></div>
@@ -187,13 +209,14 @@ onUnmounted(()=>{stopPolling();unsubscribeConversation();if(typingDebounce)clear
   <p v-if="error" class="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{{error}}</p>
   <div class="grid min-h-[620px] max-h-[calc(100vh-250px)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm xl:grid-cols-[270px_minmax(360px,1fr)_260px]">
    <aside class="flex min-h-0 flex-col border-b border-slate-200 xl:border-b-0 xl:border-r">
-    <div class="border-b border-slate-100 p-4"><div class="flex items-center justify-between"><h2 class="font-bold text-slate-900">Inbox</h2><span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{{visibleConversations.length}}</span></div><div class="relative mt-3"><input v-model="search" placeholder="Search people or messages…" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs outline-none focus:border-emerald-500"/><span class="absolute right-3 top-2.5 text-slate-400">⌕</span></div><div class="mt-3 flex gap-1 rounded-xl bg-slate-100 p-1"><button v-for="f in ['all','website','internal'] as const" :key="f" @click="filter=f;loadInbox()" class="flex-1 rounded-lg px-2 py-2 text-xs font-semibold capitalize" :class="filter===f?'bg-white text-emerald-800 shadow-sm':'text-slate-500'">{{f}}</button></div></div>
+    <div class="border-b border-slate-100 p-4"><div class="flex items-center justify-between"><div class="flex items-center gap-2"><h2 class="font-bold text-slate-900">Inbox</h2><span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{{visibleConversations.length}}</span></div><button type="button" @click="refreshInbox" :disabled="refreshing" class="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[10px] font-semibold text-slate-600 hover:border-emerald-300 hover:text-emerald-700 disabled:cursor-wait disabled:opacity-60">{{refreshing?'Refreshing…':'↻ Refresh'}}</button></div><div class="relative mt-3"><input v-model="search" placeholder="Search people or messages…" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs outline-none focus:border-emerald-500"/><span class="absolute right-3 top-2.5 text-slate-400">⌕</span></div><div class="mt-2 flex items-center justify-between gap-2"><span class="text-[10px] font-medium text-slate-400">{{visibleConversations.length}} conversations</span><label class="flex items-center gap-2 text-[10px] font-semibold text-slate-500">Sort <select v-model="sortMode" class="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[10px] text-slate-700 outline-none focus:border-emerald-500"><option value="recent">Most recent</option><option value="unread">Unread first</option><option value="oldest">Oldest first</option></select></label></div><div class="mt-3 flex gap-1 rounded-xl bg-slate-100 p-1"><button v-for="f in ['all','website','internal'] as const" :key="f" @click="filter=f;loadInbox()" class="flex-1 rounded-lg px-2 py-2 text-xs font-semibold capitalize" :class="filter===f?'bg-white text-emerald-800 shadow-sm':'text-slate-500'">{{f}}</button></div><div class="mt-2 flex flex-wrap gap-1.5"><button v-for="status in [{id:'all',label:'All status'},{id:'open',label:'Open'},{id:'unread',label:'Unread'},{id:'unassigned',label:'Unassigned'},{id:'closed',label:'Closed'}] as const" :key="status.id" @click="statusFilter=status.id" class="rounded-full border px-2.5 py-1 text-[10px] font-semibold transition" :class="statusFilter===status.id?'border-emerald-200 bg-emerald-50 text-emerald-800':'border-slate-200 bg-white text-slate-500 hover:border-emerald-200'">{{status.label}}</button></div></div>
     <div class="min-h-0 flex-1 overflow-y-auto">
+     <div v-if="loading&&!conversations.length" class="space-y-3 p-4" aria-label="Loading conversations"><div v-for="n in 4" :key="n" class="animate-pulse space-y-2"><div class="h-3 w-2/3 rounded bg-slate-200"></div><div class="h-2.5 w-full rounded bg-slate-100"></div><div class="h-2.5 w-1/2 rounded bg-slate-100"></div></div></div>
      <button v-for="item in visibleConversations" :key="item.id" @click="openConversation(item)" class="w-full border-b border-slate-100 p-4 text-left transition hover:bg-slate-50" :class="active?.id===item.id?'bg-emerald-50/80 border-l-[3px] border-l-emerald-600':''">
       <div class="flex items-center justify-between gap-2"><span class="truncate text-sm font-bold text-slate-800">{{item.type==='internal' ? (item.participant_names||[]).filter(n=>n!==props.user.name).join(', ')||'Team conversation' : item.customer_name||'Website visitor'}}</span><span v-if="item.unread_count>0" class="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">{{item.unread_count}}</span><span class="rounded-full px-2 py-1 text-[9px] font-bold uppercase" :class="item.type==='website'?'bg-blue-50 text-blue-700':'bg-violet-50 text-violet-700'">{{item.type}}</span></div>
       <p v-if="item.customer_phone" class="mt-1 text-[11px] text-slate-500">{{item.customer_phone}}</p><p class="mt-2 truncate text-xs text-slate-500">{{item.last_message||'No messages yet'}}</p><div class="mt-2 flex justify-between text-[10px] text-slate-400"><span>#{{item.id}} · {{item.status}}</span><span>{{formatDate(item.last_message_at)}}</span></div>
      </button>
-     <p v-if="!visibleConversations.length" class="p-8 text-center text-sm text-slate-400">No matching conversations.</p>
+     <div v-if="!visibleConversations.length&&!loading" class="p-8 text-center"><div class="mx-auto grid h-11 w-11 place-items-center rounded-2xl bg-slate-100 text-lg text-slate-400">⌕</div><p class="mt-3 text-sm font-semibold text-slate-700">{{search||statusFilter!=='all'?'No matching conversations':'Your inbox is clear'}}</p><p class="mt-1 text-xs text-slate-400">Try another filter or refresh the inbox.</p><button class="mt-3 text-xs font-semibold text-emerald-700" @click="search='';statusFilter='all';filter='all';loadInbox()">Clear filters</button></div>
     </div>
    </aside>
    <section class="flex min-h-[560px] min-w-0 flex-col bg-slate-50/60">
@@ -227,3 +250,38 @@ onUnmounted(()=>{stopPolling();unsubscribeConversation();if(typingDebounce)clear
   <div v-if="showTeamComposer" class="fixed inset-0 z-[100] grid place-items-center bg-slate-950/40 p-4" @click.self="showTeamComposer=false"><section class="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl"><div class="flex items-start justify-between"><div><h2 class="text-lg font-bold text-slate-900">New team message</h2><p class="mt-1 text-xs text-slate-500">Choose a current team member and start a private conversation.</p></div><button class="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100" @click="showTeamComposer=false">✕</button></div><label class="mt-5 block text-xs font-semibold text-slate-700">Team member</label><select v-model="selectedRecipient" class="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm outline-none focus:border-emerald-500"><option value="" disabled>Select a team member</option><option v-for="member in staffUsers" :key="member.id" :value="String(member.id)">{{member.name}} · {{member.email||'Staff account'}}</option></select><label class="mt-4 block text-xs font-semibold text-slate-700">First message</label><textarea v-model="teamMessage" rows="4" maxlength="5000" placeholder="Write your message…" class="mt-2 w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-emerald-500"></textarea><div class="mt-4 flex justify-end gap-2"><button class="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-600" @click="showTeamComposer=false">Cancel</button><button class="rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40" :disabled="!selectedRecipient||!teamMessage.trim()" @click="submitTeamMessage">Start conversation</button></div></section></div>
 </ErpLayout>
 </template>
+
+
+<style scoped>
+.messaging-workspace{color:#172b25}
+.messaging-workspace :deep(button){transition:background-color .16s,border-color .16s,color .16s,box-shadow .16s,transform .16s}
+.messaging-workspace :deep(button:focus-visible),.messaging-workspace :deep(input:focus-visible),.messaging-workspace :deep(textarea:focus-visible),.messaging-workspace :deep(select:focus-visible){outline:3px solid #10a36b35;outline-offset:2px}
+.messaging-workspace>header{padding:4px 2px 8px}
+.messaging-workspace>header h1{letter-spacing:-.04em}
+.messaging-workspace>header>div:last-child>span{box-shadow:0 2px 8px #12321f08}
+.messaging-workspace>header>div:last-child>button{box-shadow:0 5px 14px #087b4920}
+.messaging-workspace>div:nth-of-type(1)>div{border-radius:17px;box-shadow:0 3px 12px #12321f05}
+.messaging-workspace>div:nth-of-type(2){height:min(760px,calc(100dvh - 250px));max-height:none;min-height:620px;border-radius:20px;box-shadow:0 12px 35px #12321f0b}
+.messaging-workspace>div:nth-of-type(2)>aside:first-child{min-height:0}
+.messaging-workspace>div:nth-of-type(2)>section{min-height:0}
+.messaging-workspace aside:first-child>div:first-child{position:relative;z-index:3}
+.messaging-workspace aside:first-child>div:nth-child(2){overscroll-behavior:contain}
+.messaging-workspace section>div.flex-1{overscroll-behavior:contain}
+.messaging-workspace aside:last-child{overscroll-behavior:contain}
+.messaging-workspace aside:first-child>div:first-child{background:linear-gradient(180deg,#fff,#fbfdfc)}
+.messaging-workspace aside:first-child input{transition:border-color .16s,box-shadow .16s}
+.messaging-workspace aside:first-child input:focus{box-shadow:0 0 0 3px #0b946015}
+.messaging-workspace aside:first-child>div:nth-child(2)>button{min-height:92px}
+.messaging-workspace aside:first-child>div:nth-child(2)>button:hover{background:#f4faf6}
+.messaging-workspace aside:first-child>div:nth-child(2)>button:focus-visible{position:relative;z-index:1}
+.messaging-workspace section>header{position:relative;z-index:1;box-shadow:0 2px 8px #12321f04}
+.messaging-workspace section>div.flex-1{scrollbar-width:thin;scrollbar-color:#cbd8d0 transparent}
+.messaging-workspace section>div.flex-1>div[class*="rounded-2xl"]{box-shadow:0 2px 8px #12321f05}
+.messaging-workspace section form{box-shadow:0 -5px 18px #12321f05}
+.messaging-workspace section form textarea{min-height:58px;max-height:150px}
+.messaging-workspace aside:last-child{overflow-y:auto;scrollbar-width:thin;scrollbar-color:#cbd8d0 transparent}
+.messaging-workspace aside:last-child>div:first-child{position:sticky;top:0;z-index:2;background:#fff}
+.messaging-workspace aside:last-child .space-y-3>div{box-shadow:0 2px 8px #12321f04}
+@media(max-width:1279px){.messaging-workspace>div:nth-of-type(2){height:auto;max-height:none;min-height:720px}.messaging-workspace aside:first-child{max-height:360px}.messaging-workspace aside:last-child{max-height:420px}}
+@media(max-width:767px){.messaging-workspace{padding:10px}.messaging-workspace>div:nth-of-type(1){gap:8px}.messaging-workspace>div:nth-of-type(1)>div{padding:12px}.messaging-workspace>div:nth-of-type(2){display:flex;flex-direction:column;overflow:visible}.messaging-workspace aside:first-child{max-height:330px;border-right:0}.messaging-workspace section{min-height:560px}.messaging-workspace aside:last-child{max-height:none;border-left:0}.messaging-workspace section>header{padding:12px}.messaging-workspace section form{padding:10px}}
+</style>
