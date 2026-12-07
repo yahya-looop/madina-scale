@@ -36,7 +36,7 @@ const form = reactive<CheckoutForm>({
   notes: '',
 })
 
-const paymentMethod = ref<'cash_on_delivery' | 'bank_transfer' | 'sslcommerz'>('cash_on_delivery')
+const paymentMethod = ref<'cash_on_delivery' | 'sslcommerz'>('cash_on_delivery')
 const sslCommerzEnabled = ref(false)
 
 const {
@@ -63,19 +63,6 @@ const submitting = ref(false)
 const message = ref('')
 const fieldErrors = ref<Record<string, string[]>>({})
 const orderAttemptKey = ref('')
-const bankForm = reactive({
-  sender_account: '',
-  transaction_reference: '',
-  amount: '',
-})
-const demoBank = {
-  name: 'MADINA Demo Bank',
-  account_name: 'MADINA Scale',
-  account_number: '012345678901',
-  branch: 'Dhaka Main Branch',
-  routing_number: '123456789',
-}
-
 const money = (value: number) =>
   `৳${Number(value || 0).toLocaleString('en-BD', { maximumFractionDigits: 2 })}`
 
@@ -252,12 +239,6 @@ async function placeOrder() {
 
   message.value = ''
   fieldErrors.value = {}
-  if (paymentMethod.value === 'bank_transfer') {
-    if (!bankForm.sender_account.trim() || !bankForm.transaction_reference.trim() || Number(bankForm.amount) <= 0) {
-      message.value = 'Please enter the sender account, transaction reference and transferred amount.'
-      return
-    }
-  }
   submitting.value = true
 
   try {
@@ -290,11 +271,6 @@ async function placeOrder() {
           // Courier choice is submitted as a preference; Laravel recalculates the charge from Admin rate rules.
           customer_preferred_courier_code: selectionMode.value === 'customer_choice' ? selectedCourierCode.value : null,
           delivery_selection_mode: selectionMode.value,
-          ...(paymentMethod.value === 'bank_transfer' ? {
-            bank_sender_account: bankForm.sender_account.trim(),
-            bank_transaction_reference: bankForm.transaction_reference.trim(),
-            bank_transfer_amount: bankForm.amount,
-          } : {}),
           idempotency_key: orderAttemptKey.value,
         },
       },
@@ -472,35 +448,12 @@ async function placeOrder() {
             <div class="flex items-center gap-3 border-b border-slate-100 px-5 py-5 sm:px-7"><span class="grid size-10 shrink-0 place-items-center rounded-2xl bg-emerald-50 text-sm font-black text-emerald-900">04</span><div><h2 class="text-lg font-extrabold text-slate-950">Choose payment method</h2><p class="mt-1 text-xs leading-5 text-slate-500">Select the payment option that works best for you.</p></div></div>
             <div class="space-y-4 p-5 sm:p-7">
               <label class="flex cursor-pointer items-start gap-4 rounded-2xl border-2 p-4 transition" :class="paymentMethod === 'cash_on_delivery' ? 'border-emerald-700 bg-emerald-50/60 shadow-sm' : 'border-slate-200 hover:border-emerald-200'"><input v-model="paymentMethod" type="radio" value="cash_on_delivery" class="mt-1 size-4 accent-emerald-700"><span class="grid size-11 shrink-0 place-items-center rounded-xl bg-white text-emerald-800 shadow-sm"><UiIcon name="truck" :size="21" /></span><span class="min-w-0 flex-1"><span class="block font-extrabold text-slate-950">Cash on Delivery</span><span class="mt-1 block text-xs leading-5 text-slate-600">Place your order now and pay when your order is delivered.</span></span><span v-if="paymentMethod === 'cash_on_delivery'" class="rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-900">Selected</span></label>
-              <label class="flex cursor-pointer items-start gap-4 rounded-2xl border-2 p-4 transition" :class="paymentMethod === 'bank_transfer' ? 'border-emerald-700 bg-emerald-50/60 shadow-sm' : 'border-slate-200 hover:border-emerald-200'"><input v-model="paymentMethod" type="radio" value="bank_transfer" class="mt-1 size-4 accent-emerald-700"><span class="grid size-11 shrink-0 place-items-center rounded-xl bg-white text-emerald-800 shadow-sm"><UiIcon name="building-2" :size="21" /></span><span class="min-w-0 flex-1"><span class="block font-extrabold text-slate-950">Bank Transfer</span><span class="mt-1 block text-xs leading-5 text-slate-600">Transfer manually and submit your transaction details. Our team will verify receipt before confirming your order.</span></span><span v-if="paymentMethod === 'bank_transfer'" class="rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-900">Selected</span></label>
-<label v-if="sslCommerzEnabled" class="flex cursor-pointer items-start gap-4 rounded-2xl border-2 p-4 transition" :class="paymentMethod === 'sslcommerz' ? 'border-emerald-700 bg-emerald-50/60 shadow-sm' : 'border-slate-200 hover:border-emerald-200'"><input v-model="paymentMethod" type="radio" value="sslcommerz" class="mt-1 size-4 accent-emerald-700"><span class="grid size-11 shrink-0 place-items-center rounded-xl bg-white text-blue-800 shadow-sm"><UiIcon name="credit-card" :size="21" /></span><span class="min-w-0 flex-1"><span class="block font-extrabold text-slate-950">Online Payment (SSLCommerz)</span><span class="mt-1 block text-xs leading-5 text-slate-600">Pay securely through SSLCommerz using supported cards, mobile banking or internet banking. MADINA may configure a full or partial advance; free delivery applies after the advance is verified.</span></span><span v-if="paymentMethod === 'sslcommerz'" class="rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-900">Selected</span></label>
-
-              <div class="grid gap-3 sm:grid-cols-2">
-                <div class="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4"><div class="flex items-center gap-3"><span class="grid size-9 place-items-center rounded-xl bg-pink-50 text-xs font-black text-pink-700">bK</span><div><p class="text-sm font-extrabold text-slate-900">bKash</p><p class="text-[10px] text-slate-500">API integration planned</p></div></div><span class="rounded-full bg-amber-50 px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-wide text-amber-800">Coming soon</span></div>
-                <div class="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4"><div class="flex items-center gap-3"><span class="grid size-9 place-items-center rounded-xl bg-orange-50 text-xs font-black text-orange-700">N</span><div><p class="text-sm font-extrabold text-slate-900">Nagad</p><p class="text-[10px] text-slate-500">API integration planned</p></div></div><span class="rounded-full bg-amber-50 px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-wide text-amber-800">Coming soon</span></div>
-              </div>
-
-              <div v-if="paymentMethod === 'bank_transfer'" class="space-y-5 rounded-3xl border border-emerald-200 bg-gradient-to-br from-emerald-50/90 to-white p-4 sm:p-6">
-                <div class="flex items-start gap-3"><span class="grid size-10 shrink-0 place-items-center rounded-xl bg-white text-emerald-800 shadow-sm"><UiIcon name="building-2" :size="19" /></span><div><p class="font-extrabold text-slate-950">Bank account details</p><p class="mt-1 text-xs leading-5 text-slate-600">Demo credentials for now. These will later be managed from the backend dashboard. Do not transfer real money to this demo account.</p></div></div>
-                <dl class="grid gap-3 sm:grid-cols-2">
-                  <div class="rounded-xl border border-white bg-white/80 p-3"><dt class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Bank</dt><dd class="mt-1 text-sm font-extrabold text-slate-900">{{ demoBank.name }}</dd></div>
-                  <div class="rounded-xl border border-white bg-white/80 p-3"><dt class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Account name</dt><dd class="mt-1 text-sm font-extrabold text-slate-900">{{ demoBank.account_name }}</dd></div>
-                  <div class="rounded-xl border border-white bg-white/80 p-3"><dt class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Account number</dt><dd class="mt-1 text-sm font-extrabold tracking-wide text-slate-900">{{ demoBank.account_number }}</dd></div>
-                  <div class="rounded-xl border border-white bg-white/80 p-3"><dt class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Branch</dt><dd class="mt-1 text-sm font-extrabold text-slate-900">{{ demoBank.branch }}</dd></div>
-                  <div class="rounded-xl border border-white bg-white/80 p-3 sm:col-span-2"><dt class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Routing number</dt><dd class="mt-1 text-sm font-extrabold tracking-wide text-slate-900">{{ demoBank.routing_number }}</dd></div>
-                </dl>
-                <div class="border-t border-emerald-200/80 pt-4"><p class="mb-3 text-sm font-extrabold text-slate-950">Submit your transfer details</p><div class="grid gap-4 sm:grid-cols-2">
-                  <label class="grid gap-2 text-sm font-bold text-slate-700">Sender account number<input v-model.trim="bankForm.sender_account" required maxlength="80" placeholder="Account used to send payment" class="min-h-12 rounded-xl border border-slate-200 bg-white px-4 py-3 font-normal outline-none transition placeholder:text-slate-400 focus:border-emerald-700 focus:ring-4 focus:ring-emerald-700/10"></label>
-                  <label class="grid gap-2 text-sm font-bold text-slate-700">Transaction reference / ID<input v-model.trim="bankForm.transaction_reference" required maxlength="120" placeholder="Bank transaction reference" class="min-h-12 rounded-xl border border-slate-200 bg-white px-4 py-3 font-normal outline-none transition placeholder:text-slate-400 focus:border-emerald-700 focus:ring-4 focus:ring-emerald-700/10"></label>
-                  <label class="grid gap-2 text-sm font-bold text-slate-700 sm:col-span-2">Transferred amount (BDT)<input v-model="bankForm.amount" required type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="Enter amount transferred" class="min-h-12 rounded-xl border border-slate-200 bg-white px-4 py-3 font-normal outline-none transition placeholder:text-slate-400 focus:border-emerald-700 focus:ring-4 focus:ring-emerald-700/10"><span class="text-xs font-normal text-slate-500">Enter the exact amount you transferred. It must match the final order amount for approval.</span></label>
-                </div></div>
-                <div class="flex gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4"><UiIcon name="info" :size="18" /><p class="text-xs leading-5 text-amber-900">Your order will remain pending until staff verifies the transfer, approves it and records the funds as received in the bank account.</p></div>
-              </div>
+              <label v-if="sslCommerzEnabled" class="flex cursor-pointer items-start gap-4 rounded-2xl border-2 p-4 transition" :class="paymentMethod === 'sslcommerz' ? 'border-emerald-700 bg-emerald-50/60 shadow-sm' : 'border-slate-200 hover:border-emerald-200'"><input v-model="paymentMethod" type="radio" value="sslcommerz" class="mt-1 size-4 accent-emerald-700"><span class="grid size-11 shrink-0 place-items-center rounded-xl bg-white text-blue-800 shadow-sm"><UiIcon name="credit-card" :size="21" /></span><span class="min-w-0 flex-1"><span class="block font-extrabold text-slate-950">Online Payment (SSLCommerz)</span><span class="mt-1 block text-xs leading-5 text-slate-600">Pay securely through SSLCommerz using the payment channels enabled for MADINA, including supported cards, bKash, Nagad and internet banking. Free delivery applies after the required advance is verified.</span></span><span v-if="paymentMethod === 'sslcommerz'" class="rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-900">Selected</span></label>
             </div>
           </section>
 
           <div v-if="message" class="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-800" role="alert" aria-live="assertive">{{ message }}</div>
-          <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"><p class="text-xs leading-5 text-slate-500">By placing this order, you confirm that your contact and delivery information is accurate. Our team will use it to process and coordinate this order.</p><button type="submit" :disabled="submitting || quoteLoading || !hasAvailableCourier || !cart.items.length || !form.customer_name.trim() || !phoneLooksValid || !form.address_line.trim()" class="mt-4 flex min-h-14 w-full items-center justify-center gap-2 rounded-xl bg-[#073f31] px-5 py-4 text-sm font-extrabold text-white shadow-lg shadow-emerald-950/10 transition hover:bg-emerald-950 focus:outline-none focus:ring-4 focus:ring-emerald-800/20 disabled:cursor-not-allowed disabled:opacity-50"><span v-if="submitting" class="size-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />{{ submitting ? 'Submitting your order…' : (paymentMethod === 'bank_transfer' ? 'Submit bank transfer details · ' : 'Place order · ') + money(payableTotal) }}</button><p class="mt-3 text-center text-[11px] leading-5 text-slate-500">Please click once. Bank transfer orders remain pending until our team verifies and receives the payment.</p></div>
+          <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"><p class="text-xs leading-5 text-slate-500">By placing this order, you confirm that your contact and delivery information is accurate. Our team will use it to process and coordinate this order.</p><button type="submit" :disabled="submitting || quoteLoading || !hasAvailableCourier || !cart.items.length || !form.customer_name.trim() || !phoneLooksValid || !form.address_line.trim()" class="mt-4 flex min-h-14 w-full items-center justify-center gap-2 rounded-xl bg-[#073f31] px-5 py-4 text-sm font-extrabold text-white shadow-lg shadow-emerald-950/10 transition hover:bg-emerald-950 focus:outline-none focus:ring-4 focus:ring-emerald-800/20 disabled:cursor-not-allowed disabled:opacity-50"><span v-if="submitting" class="size-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />{{ submitting ? 'Submitting your order…' : 'Place order · ' + money(payableTotal) }}</button><p class="mt-3 text-center text-[11px] leading-5 text-slate-500">Please click once. SSLCommerz payments are confirmed only after gateway verification; Cash on Delivery is paid upon delivery.</p></div>
         </form>
 
         <aside class="space-y-4 lg:sticky lg:top-6">

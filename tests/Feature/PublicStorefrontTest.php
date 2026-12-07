@@ -151,6 +151,16 @@ it('validates Bangladesh mobile numbers before accepting a storefront order', fu
     ])->assertUnprocessable()->assertJsonValidationErrors('customer_phone');
 });
 
+
+it('rejects retired bank-transfer checkout requests while keeping COD and SSLCommerz as the only storefront methods', function (): void {
+    $this->postJson('/api/v1/storefront/checkout', [
+        'customer_phone' => '01712345678',
+        'payment_method' => 'bank_transfer',
+        'delivery_selection_mode' => 'no_preference',
+        'idempotency_key' => 'storefront-retired-bank-transfer-001',
+    ])->assertUnprocessable()->assertJsonValidationErrors('payment_method');
+});
+
 it('places a guest storefront order through the Nuxt checkout API and defers stock reservation', function (): void {
     $product = createStorefrontProduct();
     $variant = $product->activeVariants()->firstOrFail();
