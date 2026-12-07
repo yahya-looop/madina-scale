@@ -73,7 +73,7 @@ class FinancialLedgerService
      * Post a balanced journal. Posted journals are immutable; corrections must
      * be made through a separate reversing journal in a later controlled flow.
      */
-    public function post(JournalEntry $journal, User $actor): JournalEntry
+    public function post(JournalEntry $journal, ?User $actor): JournalEntry
     {
         return DB::transaction(function () use ($journal, $actor): JournalEntry {
             $entry = JournalEntry::query()->lockForUpdate()->findOrFail($journal->id);
@@ -110,14 +110,16 @@ class FinancialLedgerService
 
             $entry->update([
                 'status' => 'posted',
-                'posted_by' => $actor->id,
+                'posted_by' => $actor?->id,
                 'posted_at' => now(),
             ]);
 
-            $this->activityLog->recordForUser(
-                $actor, 'posted', 'finance', 'Posted journal '.$entry->entry_number,
-                $entry, ['status' => 'draft'], ['status' => 'posted', 'total_debit' => $debit, 'total_credit' => $credit],
-            );
+            if ($actor) {
+                $this->activityLog->recordForUser(
+                    $actor, 'posted', 'finance', 'Posted journal '.$entry->entry_number,
+                    $entry, ['status' => 'draft'], ['status' => 'posted', 'total_debit' => $debit, 'total_credit' => $credit],
+                );
+            }
 
             return $entry->fresh(['lines.account', 'poster']);
         }, 3);
@@ -221,7 +223,7 @@ class FinancialLedgerService
      *
      * @param  array<string, mixed>  $data
      */
-    public function recordTransaction(array $data, User $actor): FinancialTransaction
+    public function recordTransaction(array $data, ?User $actor): FinancialTransaction
     {
         $locationId = $this->assertOperationalLocation($data['location_id'] ?? null);
 
@@ -290,7 +292,7 @@ class FinancialLedgerService
                 'source' => 'financial_transaction',
                 'reference' => $data['reference'] ?? null,
                 'location_id' => $locationId,
-                'created_by' => $actor->id,
+                'created_by' => $actor?->id,
             ]);
 
             foreach ($lines as $line) {
@@ -317,20 +319,113 @@ class FinancialLedgerService
                 'idempotency_key' => $idempotencyKey,
                 'payload_hash' => $payloadHash,
                 'location_id' => $locationId,
-                'created_by' => $actor->id,
+                'created_by' => $actor?->id,
             ]);
 
-            $this->activityLog->recordForUser(
-                $actor, 'recorded', 'finance', 'Recorded '.$type.' '.$transaction->transaction_number,
-                $transaction, null, [
-                    'amount' => $amount, 'type' => $type,
-                    'journal_entry_id' => $entry->id,
-                    'cash_account_id' => $cash->id,
-                    'category_account_id' => $category?->id,
-                ],
-            );
+            if ($actor) {
+                $this->activityLog->recordForUser(
+                    $actor, 'recorded', 'finance', 'Recorded '.$type.' '.$transaction->transaction_number,
+                    $transaction, null, [
+                        'amount' => $amount, 'type' => $type,
+                        'journal_entry_id' => $entry->id,
+                        'cash_account_id' => $cash->id,
+                        'category_account_id' => $category?->id,
+                    ],
+                );
+            }
 
             return $transaction->load(['cashAccount', 'categoryAccount', 'customer', 'journalEntry']);
+        }, 3);
+    }
+
+    /**
+     * Record a verified gateway refund by reversing the customer-advance
+     * liability against the gateway clearing asset. The operation is
+     * idempotent and may be invoked by a provider status poll.
+     *
+     * @param array<string, mixed> $data
+     */
+    public function recordCustomerRefund(array $data): FinancialTransaction
+    {
+        $locationId = $this->assertOperationalLocation($data['location_id'] ?? null);
+
+        return DB::transaction(function () use ($data, $locationId): FinancialTransaction {
+            $idempotencyKey = trim((string) $data['idempotency_key']);
+            if (DB::connection()->getDriverName() === 'pgsql') {
+                DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['madina-scale:finance-transaction:'.$idempotencyKey]);
+            }
+
+            $payloadHash = hash('sha256', json_encode(collect($data)->except('idempotency_key')->sortKeys()->all(), JSON_THROW_ON_ERROR));
+            $existing = FinancialTransaction::query()->where('idempotency_key', $idempotencyKey)->first();
+            if ($existing) {
+                if (! hash_equals($existing->payload_hash, $payloadHash)) {
+                    throw ValidationException::withMessages(['idempotency_key' => 'This refund reference was already used for a different financial transaction.']);
+                }
+
+                return $existing->load(['cashAccount', 'customer', 'journalEntry']);
+            }
+
+            $amount = $this->money($data['amount']);
+            if (bccomp($amount, '0.00', 2) <= 0) {
+                throw ValidationException::withMessages(['amount' => 'Refund amount must be greater than zero.']);
+            }
+
+            $clearing = FinancialAccount::query()->where('code', '1030')->where('is_active', true)->where('is_cash_bank', true)->lockForUpdate()->firstOrFail();
+            $customerAdvances = FinancialAccount::query()->where('code', '2100')->where('is_active', true)->lockForUpdate()->firstOrFail();
+            $customerId = (int) ($data['customer_id'] ?? 0);
+            if ($customerId < 1) {
+                throw ValidationException::withMessages(['customer_id' => 'A customer is required for a gateway refund.']);
+            }
+
+            $description = trim((string) $data['description']);
+            $entry = JournalEntry::query()->create([
+                'entry_number' => $this->number('JE'),
+                'entry_date' => $data['transaction_date'],
+                'description' => $description,
+                'status' => 'draft',
+                'source' => 'financial_transaction',
+                'reference' => $data['reference'] ?? null,
+                'location_id' => $locationId,
+                'created_by' => null,
+            ]);
+
+            $entry->lines()->create([
+                'account_id' => $customerAdvances->id,
+                'location_id' => $locationId,
+                'customer_id' => $customerId,
+                'description' => $description,
+                'debit' => $amount,
+                'credit' => '0.00',
+            ]);
+            $entry->lines()->create([
+                'account_id' => $clearing->id,
+                'location_id' => $locationId,
+                'description' => $description,
+                'debit' => '0.00',
+                'credit' => $amount,
+            ]);
+
+            $this->post($entry, null);
+
+            $transaction = FinancialTransaction::query()->create([
+                'transaction_number' => $this->number('FT'),
+                'type' => 'customer_refund',
+                'transaction_date' => $data['transaction_date'],
+                'amount' => $amount,
+                'payment_method' => 'card',
+                'cash_account_id' => $clearing->id,
+                'category_account_id' => null,
+                'customer_id' => $customerId,
+                'journal_entry_id' => $entry->id,
+                'reference' => $data['reference'] ?? null,
+                'description' => $description,
+                'idempotency_key' => $idempotencyKey,
+                'payload_hash' => $payloadHash,
+                'location_id' => $locationId,
+                'created_by' => null,
+            ]);
+
+            return $transaction->load(['cashAccount', 'customer', 'journalEntry']);
         }, 3);
     }
 

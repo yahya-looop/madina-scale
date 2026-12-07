@@ -106,6 +106,13 @@ class SalesOrder extends Model
     }
 
 
+
+    /** @return HasMany<StorefrontPaymentAttempt, $this> */
+    public function storefrontPaymentAttempts(): HasMany
+    {
+        return $this->hasMany(StorefrontPaymentAttempt::class, 'sales_order_id');
+    }
+
     /** @return HasMany<SalesOrderAdjustment, $this> */
     public function adjustments(): HasMany
     {

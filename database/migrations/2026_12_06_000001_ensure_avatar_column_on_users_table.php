@@ -1,3 +1,4 @@
+
 <?php
 
 use Illuminate\Database\Migrations\Migration;
@@ -23,14 +24,12 @@ return new class extends Migration
         });
     }
 
+    /**
+     * This migration only repairs the schema.
+     * The original avatar migration owns the column.
+     */
     public function down(): void
     {
-        if (! Schema::hasColumn('users', 'avatar')) {
-            return;
-        }
-
-        Schema::table('users', function (Blueprint $table): void {
-            $table->dropColumn('avatar');
-        });
+        // Intentionally left empty.
     }
 };

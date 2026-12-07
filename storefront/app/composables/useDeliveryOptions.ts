@@ -2,7 +2,7 @@ import { computed, ref, watch } from 'vue'
 
 type CartItem = { variant_id: number; quantity: number }
 type LocationInput = { division: string; district: string; area: string }
-type PaymentMethod = 'cash_on_delivery' | 'bank_transfer'
+type PaymentMethod = 'cash_on_delivery' | 'bank_transfer' | 'sslcommerz'
 type CourierOption = {
   code: string
   name: string

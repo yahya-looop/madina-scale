@@ -5,11 +5,13 @@ namespace App\Http\Controllers;
 use App\Models\Customer;
 use App\Models\Location;
 use App\Models\ProductVariant;
+use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\FeatureFlagService;
 use App\Services\PricingEngine;
 use App\Services\SalesOrderService;
 use App\Services\CourierRateService;
+use App\Services\Payments\StorefrontPaymentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -42,7 +44,7 @@ class StorefrontCartController extends Controller
             'division' => ['nullable', 'string', 'max:120'],
             'district' => ['nullable', 'string', 'max:120'],
             'area' => ['nullable', 'string', 'max:120'],
-            'payment_method' => ['nullable', 'string', 'in:cash_on_delivery,bank_transfer'],
+            'payment_method' => ['nullable', 'string', 'in:cash_on_delivery,bank_transfer,sslcommerz'],
         ]);
         $cart = $this->resolvedCart($request);
         if ($cart === []) {
@@ -64,6 +66,11 @@ class StorefrontCartController extends Controller
         $zone = $this->resolveDeliveryZone((string) ($data['district'] ?? ''), (string) ($data['area'] ?? ''));
 
         $quote = $courierRates->quote($zone, $weight, $codAmount);
+        $quote = $this->applyStorefrontDeliveryCharge(
+            $quote,
+            $zone,
+            (string) ($data['payment_method'] ?? 'cash_on_delivery'),
+        );
         $quote['product_weight_grams'] = $productWeight;
         $quote['packaging_weight_grams'] = $packagingWeight;
         return response()->json(['data' => $quote]);
@@ -85,7 +92,7 @@ class StorefrontCartController extends Controller
             'area' => ['nullable', 'string', 'max:120'],
             'address_line' => ['nullable', 'string', 'max:500'],
             'notes' => ['nullable', 'string', 'max:1000'],
-            'payment_method' => ['required', 'string', 'in:cash_on_delivery,bank_transfer'],
+            'payment_method' => ['required', 'string', 'in:cash_on_delivery,bank_transfer,sslcommerz'],
             'customer_preferred_courier_code' => ['nullable', 'string', 'in:steadfast,carrybee,bangladesh_post,pathao,redx'],
             'delivery_selection_mode' => ['required', 'string', 'in:customer_choice,no_preference'],
             'bank_sender_account' => ['required_if:payment_method,bank_transfer', 'nullable', 'string', 'max:80'],
@@ -93,6 +100,11 @@ class StorefrontCartController extends Controller
             'bank_transfer_amount' => ['required_if:payment_method,bank_transfer', 'nullable', 'numeric', 'gt:0', 'decimal:0,2'],
             'idempotency_key' => ['required', 'string', 'max:100'],
         ]);
+        if ($data['payment_method'] === 'sslcommerz' && ! app(StorefrontPaymentService::class)->enabled()) {
+            throw ValidationException::withMessages([
+                'payment_method' => 'Online payment is temporarily unavailable. Please choose Cash on Delivery or Bank Transfer.',
+            ]);
+        }
         $cart = $this->resolvedCart($request);
         if ($cart === []) {
             $lastOrder = $request->session()->get('storefront_last_order');
@@ -119,6 +131,7 @@ class StorefrontCartController extends Controller
             ? (float) collect($cart)->sum(fn (array $item): float => (float) $item['price'] * (int) $item['quantity'])
             : 0.0;
         $deliveryQuote = $courierRates->quote($deliveryZone, $parcelWeightGrams, $codAmount, $courierCode);
+        $deliveryQuote = $this->applyStorefrontDeliveryCharge($deliveryQuote, $deliveryZone, $data['payment_method']);
         $assignedCourierCode = $courierCode ?: $deliveryQuote['recommended_provider_code'];
         $location = Location::query()->active()->orderByDesc('is_primary')->orderBy('id')->first();
         if (! $location) {
@@ -164,6 +177,10 @@ class StorefrontCartController extends Controller
             'submitted_at' => now()->toIso8601String(),
         ] : null;
 
+        $orderAlreadyExisted = SalesOrder::query()
+            ->where('idempotency_key', $data['idempotency_key'])
+            ->exists();
+
         $order = $orders->create([
             'location_id' => $location->id,
             'customer_id' => $customer->id,
@@ -172,8 +189,13 @@ class StorefrontCartController extends Controller
             'notes' => mb_substr(trim(implode("\n", array_filter([$data['notes'] ?? null, $addressLine !== '' ? 'Delivery address: '.implode(', ', array_filter([$addressLine, $data['area'] ?? null, $district, $data['division'] ?? null])) : null]))), 0, 1000) ?: null,
             'channel' => 'storefront',
             'payment_method' => $data['payment_method'],
-            'payment_status' => $data['payment_method'] === 'bank_transfer' ? 'awaiting_verification' : 'unpaid',
-            'payment_details' => $paymentDetails,
+            'payment_status' => match ($data['payment_method']) { 'bank_transfer' => 'awaiting_verification', 'sslcommerz' => 'pending', default => 'unpaid' },
+            'payment_details' => $data['payment_method'] === 'sslcommerz' ? [
+                'provider' => 'sslcommerz',
+                'initiated_at' => null,
+                'regular_delivery_charge' => $deliveryQuote['regular_charge'] ?? $deliveryQuote['charge'],
+                'prepaid_free_delivery_applied' => ($deliveryQuote['free_delivery_reason'] ?? null) === 'sslcommerz_prepaid',
+            ] : $paymentDetails,
             'idempotency_key' => $data['idempotency_key'],
             'items' => collect($cart)->map(fn (array $item): array => [
                 'product_variant_id' => $item['variant_id'],
@@ -181,8 +203,24 @@ class StorefrontCartController extends Controller
             ])->values()->all(),
         ], null, true);
 
+        if ($orderAlreadyExisted && $order->payment_method !== $data['payment_method']) {
+            throw ValidationException::withMessages([
+                'idempotency_key' => 'This order request was already submitted with a different payment method. Start a new checkout attempt.',
+            ]);
+        }
+
+        // Keep the pre-delivery order total so a failed prepaid attempt can
+        // restore/reapply the free-delivery benefit without double-charging.
+        if (! $orderAlreadyExisted && $data['payment_method'] === 'sslcommerz') {
+            $paymentDetails = $order->payment_details ?? [];
+            $paymentDetails['order_total_before_delivery'] = (string) $order->grand_total;
+            $order->forceFill(['payment_details' => $paymentDetails])->save();
+        }
+
         // Delivery amounts are recalculated by Laravel from the active Admin rate rules; client prices are never trusted.
-        $order->forceFill([
+        // An idempotent replay must not add the delivery amount to an order a second time.
+        if (! $orderAlreadyExisted) {
+            $order->forceFill([
             'delivery_charge' => $deliveryQuote['charge'],
             'parcel_weight_grams' => $parcelWeightGrams,
             'product_weight_grams' => $productWeightGrams,
@@ -206,7 +244,9 @@ class StorefrontCartController extends Controller
             'delivery_quote_snapshot' => $deliveryQuote,
             'grand_total' => bcadd((string) $order->grand_total, (string) $deliveryQuote['charge'], 2),
         ])->save();
+        }
 
+        $order = $order->fresh();
         $request->session()->forget('storefront_cart');
         $request->session()->put('storefront_last_order', [
             'order_number' => $order->order_number,
@@ -216,6 +256,23 @@ class StorefrontCartController extends Controller
             'payment_status' => $order->payment_status,
             'idempotency_key' => $data['idempotency_key'],
         ]);
+
+        $paymentRedirectUrl = null;
+        $paymentError = null;
+        $paymentAmount = null;
+        $remainingDue = null;
+        if ($data['payment_method'] === 'sslcommerz') {
+            try {
+                $paymentSession = app(StorefrontPaymentService::class)->initiate($order->fresh());
+                $paymentRedirectUrl = $paymentSession['redirect_url'];
+                $paymentAmount = $paymentSession['amount'] ?? null;
+                $remainingDue = $paymentSession['remaining_due'] ?? null;
+            } catch (\Throwable $exception) {
+                report($exception);
+                $paymentError = 'Your order was created but online payment could not start. Please contact support with your order number or choose an available payment method.';
+            }
+        }
+        $order = $order->fresh();
 
         return response()->json(['message' => 'Your order has been placed.', 'data' => [
             'order_number' => $order->order_number,
@@ -228,20 +285,142 @@ class StorefrontCartController extends Controller
             'parcel_weight_grams' => $order->parcel_weight_grams,
             'product_weight_grams' => $order->product_weight_grams,
             'packaging_weight_grams' => $order->packaging_weight_grams,
+            'redirect_url' => $paymentRedirectUrl,
+            'payment_error' => $paymentError,
+            'payment_amount' => $paymentAmount,
+            'remaining_due' => $remainingDue,
         ]], 201);
+    }
+
+    public function retrySslCommerzPayment(Request $request, StorefrontPaymentService $payments): JsonResponse
+    {
+        $this->ensureStorefrontEnabled($request);
+        $data = $request->validate([
+            'order_number' => ['required', 'string', 'max:40'],
+        ]);
+        $lastOrder = $request->session()->get('storefront_last_order');
+        if (! is_array($lastOrder) || ! hash_equals((string) ($lastOrder['order_number'] ?? ''), (string) $data['order_number'])) {
+            throw ValidationException::withMessages(['order_number' => 'This order is not available in the current checkout session.']);
+        }
+
+        $order = SalesOrder::query()
+            ->where('order_number', $data['order_number'])
+            ->where('customer_phone', (string) ($lastOrder['customer_phone'] ?? ''))
+            ->firstOrFail();
+
+        if ($order->payment_method !== 'sslcommerz' || in_array($order->payment_status, ['paid', 'manual_review', 'partially_refunded', 'refunded'], true)) {
+            throw ValidationException::withMessages(['payment' => 'This order is not eligible for another SSLCommerz payment attempt.']);
+        }
+
+        try {
+            $payment = $payments->initiate($order);
+        } catch (\RuntimeException $exception) {
+            $order->refresh();
+            if (in_array($order->payment_status, ['paid', 'partially_paid', 'manual_review'], true)) {
+                return response()->json(['data' => [
+                    'order_number' => $order->order_number,
+                    'payment_status' => $order->payment_status,
+                ]]);
+            }
+            throw ValidationException::withMessages(['payment' => $exception->getMessage()]);
+        }
+
+        return response()->json([
+            'data' => [
+                'order_number' => $order->order_number,
+                'payment_status' => $order->payment_status,
+                'redirect_url' => $payment['redirect_url'],
+                'transaction_id' => $payment['transaction_id'],
+                'amount' => $payment['amount'],
+                'remaining_due' => $payment['remaining_due'],
+            ],
+        ]);
     }
 
     private function resolveDeliveryZone(string $district, string $area): string
     {
-        $normalized = mb_strtolower(trim($district.' '.$area));
-        if (str_contains($normalized, 'dhaka') || str_contains($normalized, 'ঢাকা')) {
-            return 'inside_dhaka';
-        }
-        $remoteDistricts = ['bandarban', 'khagrachhari', 'rangamati', 'bhola', 'patuakhali', 'barguna', 'sunamganj', 'কক্সবাজার'];
+        $districtName = mb_strtolower(trim($district));
+        $areaName = mb_strtolower(trim($area));
+        $remoteDistricts = [
+            'bandarban', 'khagrachhari', 'rangamati', 'bhola', 'patuakhali',
+            'barguna', 'sunamganj', 'কক্সবাজার', 'বান্দরবান', 'খাগড়াছড়ি',
+            'রাঙ্গামাটি', 'ভোলা', 'পটুয়াখালী', 'বরগুনা', 'সুনামগঞ্জ',
+        ];
+
         foreach ($remoteDistricts as $name) {
-            if (str_contains($normalized, $name)) return 'remote_special';
+            if (str_contains($districtName, $name)) {
+                return 'remote_special';
+            }
         }
+
+        $dhakaCityAreas = app(\App\Services\SettingsService::class)->get(
+            'shipping.dhaka_city_areas',
+            [
+                'dhaka city', 'dhaka metropolitan', 'gulshan', 'banani', 'uttara', 'dhanmondi', 'mirpur',
+                'mohammadpur', 'tejgaon', 'motijheel', 'paltan', 'ramna',
+                'badda', 'bashundhara', 'lalbagh', 'jatrabari', 'khilgaon',
+                'shyamoli', 'farmgate', 'wari', 'old dhaka',
+                'ঢাকা সিটি', 'ঢাকা মহানগর', 'গুলশান', 'বনানী', 'উত্তরা', 'ধানমন্ডি', 'মিরপুর',
+                'মোহাম্মদপুর', 'তেজগাঁও', 'মতিঝিল', 'পল্টন', 'রমনা',
+                'বাড্ডা', 'বসুন্ধরা', 'লালবাগ', 'যাত্রাবাড়ী', 'খিলগাঁও',
+            ],
+        );
+
+        if (is_string($dhakaCityAreas)) {
+            $dhakaCityAreas = array_filter(array_map('trim', explode(',', $dhakaCityAreas)));
+        }
+        foreach (is_array($dhakaCityAreas) ? $dhakaCityAreas : [] as $name) {
+            $normalized = mb_strtolower(trim((string) $name));
+            if ($normalized !== '' && str_contains($areaName, $normalized)) {
+                return 'inside_dhaka';
+            }
+        }
+
+        // The full Dhaka district is not treated as Dhaka City. Unknown or
+        // non-metropolitan areas are billed using the outside-city tariff.
         return 'outside_dhaka';
+    }
+
+    /**
+     * Apply the public storefront tariff while retaining courier availability
+     * and recommendation data from the existing courier-rate engine.
+     *
+     * @param array<string, mixed> $quote
+     * @return array<string, mixed>
+     */
+    private function applyStorefrontDeliveryCharge(array $quote, string $zone, string $paymentMethod): array
+    {
+        $settings = app(\App\Services\SettingsService::class);
+        $freeDeliveryEnabled = (bool) $settings->get('shipping.free_delivery_on_sslcommerz', true);
+        $isEligiblePrepaid = $paymentMethod === 'sslcommerz'
+            && $freeDeliveryEnabled
+            && app(StorefrontPaymentService::class)->enabled();
+
+        $charge = match ($zone) {
+            'inside_dhaka' => (float) $settings->get('shipping.storefront_inside_dhaka_charge', 70),
+            'remote_special' => (float) $settings->get('shipping.storefront_remote_charge', 135),
+            default => (float) $settings->get('shipping.storefront_outside_dhaka_charge', 135),
+        };
+        if ($isEligiblePrepaid) {
+            $charge = 0.0;
+            $quote['free_delivery_reason'] = 'sslcommerz_prepaid';
+        }
+
+        $regularCharge = number_format($charge, 2, '.', '');
+        $formatted = $isEligiblePrepaid ? '0.00' : $regularCharge;
+        $quote['regular_charge'] = $regularCharge;
+        $quote['charge'] = $formatted;
+        $quote['quotes'] = collect($quote['quotes'] ?? [])->map(function (array $item) use ($formatted): array {
+            if ($item['is_available'] ?? false) {
+                $item['charge'] = $formatted;
+            }
+            return $item;
+        })->all();
+        $quote['available_quotes'] = collect($quote['available_quotes'] ?? [])
+            ->map(fn (array $item): array => array_merge($item, ['charge' => $formatted]))->all();
+        $quote['storefront_tariff'] = true;
+
+        return $quote;
     }
 
     /** @return array<int, array<string, mixed>> */

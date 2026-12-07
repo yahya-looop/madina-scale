@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\FinancialAccount;
 use App\Models\FinancialTransaction;
 use App\Models\SalesOrder;
+use App\Models\StorefrontPaymentAttempt;
 use App\Services\FinancialLedgerService;
 use App\Services\LocationInventoryAccessService;
 use App\Services\SalesOrderService;
@@ -216,6 +217,59 @@ class PaymentController extends Controller
         return response()->json(['data' => $rows]);
     }
 
+
+    public function storefrontGatewayPayments(Request $request): JsonResponse
+    {
+        $payments = StorefrontPaymentAttempt::query()
+            ->with(['order:id,order_number,customer_id,customer_name,customer_phone,grand_total,location_id,payment_status', 'refunds'])
+            ->when($request->filled('status'), fn ($query) => $query->where('status', $request->string('status')->toString()))
+            ->when($request->filled('search'), function ($query) use ($request): void {
+                $term = '%'.str_replace(['%', '_'], ['\%', '\_'], trim($request->string('search')->toString())).'%';
+                $query->where(function ($nested) use ($term): void {
+                    $nested->where('transaction_id', 'like', $term)
+                        ->orWhere('gateway_reference', 'like', $term)
+                        ->orWhereHas('order', fn ($order) => $order->where('order_number', 'like', $term)
+                            ->orWhere('customer_name', 'like', $term)
+                            ->orWhere('customer_phone', 'like', $term));
+                });
+            })
+            ->whereHas('order', fn ($order) => $this->locationAccess->scopeViewable($order, $request->user()))
+            ->latest('id')
+            ->paginate(min(max($request->integer('per_page', 15), 1), 100))
+            ->withQueryString();
+
+        return response()->json([
+            'data' => $payments->getCollection()->map(fn (StorefrontPaymentAttempt $attempt): array => [
+                'id' => $attempt->id,
+                'provider' => $attempt->provider,
+                'transaction_id' => $attempt->transaction_id,
+                'gateway_reference' => $attempt->gateway_reference,
+                'amount' => (string) $attempt->amount,
+                'store_amount' => $attempt->store_amount !== null ? (string) $attempt->store_amount : null,
+                'gateway_fee_amount' => $attempt->gateway_fee_amount !== null ? (string) $attempt->gateway_fee_amount : null,
+                'currency' => $attempt->currency,
+                'status' => $attempt->status,
+                'gateway_status' => $attempt->gateway_status,
+                'verified_at' => $attempt->verified_at?->toIso8601String(),
+                'order' => $attempt->order,
+                'refunds' => $attempt->refunds->map(fn ($refund): array => [
+                    'id' => $refund->id,
+                    'refund_reference' => $refund->refund_reference,
+                    'amount' => (string) $refund->amount,
+                    'remarks' => $refund->remarks,
+                    'status' => $refund->status,
+                    'provider_reference' => $refund->provider_reference,
+                    'processed_at' => $refund->processed_at?->toIso8601String(),
+                ])->values(),
+            ]),
+            'meta' => [
+                'current_page' => $payments->currentPage(),
+                'last_page' => $payments->lastPage(),
+                'per_page' => $payments->perPage(),
+                'total' => $payments->total(),
+            ],
+        ]);
+    }
 
     public function storefrontBankTransfers(Request $request): JsonResponse
     {

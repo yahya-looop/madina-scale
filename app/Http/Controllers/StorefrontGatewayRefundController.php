@@ -1,0 +1,82 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\StorefrontPaymentAttempt;
+use App\Models\StorefrontPaymentRefund;
+use App\Services\LocationInventoryAccessService;
+use App\Services\Payments\StorefrontPaymentService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class StorefrontGatewayRefundController extends Controller
+{
+    public function __construct(private readonly LocationInventoryAccessService $locationAccess) {}
+
+    public function approveRiskReview(Request $request, StorefrontPaymentAttempt $attempt): JsonResponse
+    {
+        $attempt->load('order');
+        $this->locationAccess->assertManage($request->user(), (int) $attempt->order->location_id);
+
+        return DB::transaction(function () use ($request, $attempt): JsonResponse {
+            $locked = StorefrontPaymentAttempt::query()->lockForUpdate()->findOrFail($attempt->id);
+            $order = $locked->order()->lockForUpdate()->firstOrFail();
+            if ($locked->status !== 'manual_review') {
+                throw ValidationException::withMessages(['payment' => 'Only payments in manual review can be approved.']);
+            }
+
+            $locked->forceFill(['status' => 'verified'])->save();
+            $details = $order->payment_details ?? [];
+            $details['risk_reviewed_at'] = now()->toIso8601String();
+            $details['risk_reviewed_by'] = $request->user()->id;
+            $paidTotal = (string) DB::table('payment_allocations')
+                ->where('sales_order_id', $order->id)
+                ->sum('amount');
+            $fullyPaid = bccomp($paidTotal, (string) $order->grand_total, 2) >= 0;
+            $details['remaining_due'] = $fullyPaid ? '0.00' : bcsub((string) $order->grand_total, $paidTotal, 2);
+            $order->forceFill([
+                'payment_status' => $fullyPaid ? 'paid' : 'partially_paid',
+                'payment_details' => $details,
+            ])->save();
+
+            return response()->json([
+                'message' => 'The SSLCommerz payment risk review was approved. The order still follows the normal order-confirmation workflow.',
+                'data' => ['attempt' => $locked->fresh(), 'order' => $order->fresh()],
+            ]);
+        }, 3);
+    }
+
+    public function store(Request $request, StorefrontPaymentAttempt $attempt, StorefrontPaymentService $payments): JsonResponse
+    {
+        $data = $request->validate([
+            'amount' => ['required', 'numeric', 'gt:0', 'decimal:0,2'],
+            'remarks' => ['required', 'string', 'max:255'],
+        ]);
+
+        $attempt->load('order');
+        $this->locationAccess->assertManage($request->user(), (int) $attempt->order->location_id);
+
+        try {
+            $refund = $payments->requestRefund($attempt, (string) $data['amount'], $data['remarks'], $request->user()->id);
+        } catch (\RuntimeException $exception) {
+            throw ValidationException::withMessages(['refund' => $exception->getMessage()]);
+        }
+
+        return response()->json([
+            'message' => 'Refund request submitted to SSLCommerz. It is not considered completed until its status is verified.',
+            'data' => $refund,
+        ], 201);
+    }
+
+    public function refresh(StorefrontPaymentRefund $refund, StorefrontPaymentService $payments): JsonResponse
+    {
+        $refund->load('attempt.order');
+        $this->locationAccess->assertManage(request()->user(), (int) $refund->attempt->order->location_id);
+
+        $updated = $payments->refreshRefund($refund);
+
+        return response()->json(['data' => $updated]);
+    }
+}

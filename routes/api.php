@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\HeadOfficeController;
 use App\Http\Controllers\Api\V1\Storefront\CatalogController;
 use App\Http\Controllers\Api\V1\Storefront\PublicOrderTrackingController;
+use App\Http\Controllers\Api\V1\Storefront\SslCommerzCallbackController;
 use App\Http\Controllers\Api\V1\Storefront\PublicStorefrontSupportController;
 use App\Http\Controllers\Api\V1\Storefront\CartController as StorefrontCartApiController;
 use App\Http\Controllers\Auth\CustomerAuthController;
@@ -28,6 +29,9 @@ Route::middleware('web')->get('/v1/storefront/cms/site-settings', [CmsSiteSettin
 
 Route::prefix('v1/storefront')->middleware('web')->group(function (): void {
     Route::get('/csrf-token', fn (\Illuminate\Http\Request $request) => response()->json(['token' => csrf_token()]));
+    Route::get('/payment-options', fn () => response()->json([
+        'data' => ['sslcommerz_enabled' => app(\App\Services\Payments\StorefrontPaymentService::class)->enabled()],
+    ]));
     Route::get('/categories', [CatalogController::class, 'categories']);
     Route::get('/products', [CatalogController::class, 'products']);
     Route::get('/products/{slug}', [CatalogController::class, 'product'])->where('slug', '[A-Za-z0-9-]+');
@@ -64,6 +68,7 @@ Route::prefix('v1/storefront')->middleware('web')->group(function (): void {
     Route::delete('/cart/items/{variant}', [StorefrontCartApiController::class, 'remove'])->whereNumber('variant');
     Route::get('/delivery/quotes', [\App\Http\Controllers\StorefrontCartController::class, 'deliveryQuotes'])->middleware('throttle:60,1');
     Route::post('/checkout', [\App\Http\Controllers\StorefrontCartController::class, 'checkout'])->middleware('throttle:10,1');
+    Route::post('/payments/sslcommerz/retry', [\App\Http\Controllers\StorefrontCartController::class, 'retrySslCommerzPayment'])->middleware('throttle:5,1');
 });
 
 /*
@@ -96,6 +101,13 @@ Route::post('/webhooks/couriers/{provider}', [OrderOperationsController::class, 
 Route::prefix('v1/webhooks')->group(function (): void {
     Route::post('/couriers/{provider}', [OrderOperationsController::class, 'courierWebhook'])
         ->middleware('throttle:120,1');
+
+    // SSLCommerz server callbacks are stateless and intentionally outside
+    // the session/CSRF-protected storefront routes.
+    Route::post('/payments/sslcommerz/success', [SslCommerzCallbackController::class, 'success'])->middleware('throttle:60,1');
+    Route::post('/payments/sslcommerz/fail', [SslCommerzCallbackController::class, 'fail'])->middleware('throttle:60,1');
+    Route::post('/payments/sslcommerz/cancel', [SslCommerzCallbackController::class, 'cancel'])->middleware('throttle:60,1');
+    Route::post('/payments/sslcommerz/ipn', [SslCommerzCallbackController::class, 'ipn'])->middleware('throttle:120,1');
 });
 
 /*

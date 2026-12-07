@@ -27,6 +27,7 @@ use App\Http\Controllers\MenuRegistryController;
 use App\Http\Controllers\ModuleController;
 use App\Http\Controllers\OrderOperationsController;
 use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\StorefrontGatewayRefundController;
 use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\PricingPromotionController;
 use App\Http\Controllers\ProcurementController;
@@ -245,11 +246,18 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::get('/payments', [PaymentController::class, 'index'])->middleware('permission:system.payments.view');
     Route::get('/payments/options', [PaymentController::class, 'options'])->middleware('permission:system.payments.view');
     Route::get('/payments/storefront-bank-transfers', [PaymentController::class, 'storefrontBankTransfers'])->middleware('permission:system.payments.view');
+    Route::get('/payments/storefront-gateway', [PaymentController::class, 'storefrontGatewayPayments'])->middleware('permission:system.payments.view');
     Route::post('/payments/storefront-bank-transfers/{order}/approve', [PaymentController::class, 'approveStorefrontBankTransfer'])->middleware('permission:system.payments.update');
     Route::post('/payments/storefront-bank-transfers/{order}/receive', [PaymentController::class, 'receiveStorefrontBankTransfer'])->middleware('permission:system.payments.create');
     Route::post('/payments/receipts', [PaymentController::class, 'storeReceipt'])->middleware('permission:system.payments.create');
     Route::get('/payments/{payment}/allocations', [PaymentController::class, 'allocations'])->middleware('permission:system.payments.view');
     Route::post('/payments/{payment}/allocations', [PaymentController::class, 'allocate'])->middleware('permission:system.payments.update');
+    Route::post('/payments/storefront-gateway/{attempt}/approve-risk', [StorefrontGatewayRefundController::class, 'approveRiskReview'])
+        ->middleware('permission:system.payments.update');
+    Route::post('/payments/storefront-gateway/{attempt}/refunds', [StorefrontGatewayRefundController::class, 'store'])
+        ->middleware('permission:system.payments.update');
+    Route::post('/payments/storefront-gateway/refunds/{refund}/refresh', [StorefrontGatewayRefundController::class, 'refresh'])
+        ->middleware('permission:system.payments.update');
 
     Route::get('/finance/overview', [FinanceController::class, 'overview'])->middleware('permission:system.finance.view');
     Route::get('/finance/accounts', [FinanceController::class, 'accounts'])->middleware('permission:system.finance.view');

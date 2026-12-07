@@ -36,7 +36,8 @@ const form = reactive<CheckoutForm>({
   notes: '',
 })
 
-const paymentMethod = ref<'cash_on_delivery' | 'bank_transfer'>('cash_on_delivery')
+const paymentMethod = ref<'cash_on_delivery' | 'bank_transfer' | 'sslcommerz'>('cash_on_delivery')
+const sslCommerzEnabled = ref(false)
 
 const {
   courierOptions,
@@ -214,8 +215,18 @@ function chooseArea(item: any) {
   areaOpen.value = false
 }
 
-onMounted(() => {
+onMounted(async () => {
   refresh().catch(() => undefined)
+  try {
+    const config = useRuntimeConfig()
+    const options = await $fetch<{ data: { sslcommerz_enabled: boolean } }>(
+      `${config.public.apiBase}/payment-options`,
+      { credentials: 'include' },
+    )
+    sslCommerzEnabled.value = !!options.data?.sslcommerz_enabled
+  } catch {
+    sslCommerzEnabled.value = false
+  }
 })
 
 useSeoMeta({
@@ -260,7 +271,7 @@ async function placeOrder() {
       orderAttemptKey.value = crypto.randomUUID()
     }
 
-    const result = await $fetch<{ data: { order_number: string; payment_status?: string | null } }>(
+    const result = await $fetch<{ data: { order_number: string; payment_status?: string | null; redirect_url?: string | null; payment_error?: string | null } }>(
       `${config.public.apiBase}/checkout`,
       {
         method: 'POST',
@@ -289,9 +300,17 @@ async function placeOrder() {
       },
     )
 
+    if (paymentMethod.value === 'sslcommerz' && result.data.redirect_url) {
+      window.location.assign(result.data.redirect_url)
+      return
+    }
+
     await navigateTo(
-      `/order-success?order=${encodeURIComponent(result.data.order_number)}&payment=${encodeURIComponent(result.data.payment_status || 'unpaid')}`,
+      `/order-success?order=${encodeURIComponent(result.data.order_number)}&payment=${encodeURIComponent(result.data.payment_status || 'unpaid')}&method=${encodeURIComponent(paymentMethod.value)}`,
     )
+    if (result.data.payment_error) {
+      message.value = result.data.payment_error
+    }
   } catch (cause: any) {
     const errors = cause?.data?.errors
     if (errors && typeof errors === 'object') {
@@ -454,6 +473,7 @@ async function placeOrder() {
             <div class="space-y-4 p-5 sm:p-7">
               <label class="flex cursor-pointer items-start gap-4 rounded-2xl border-2 p-4 transition" :class="paymentMethod === 'cash_on_delivery' ? 'border-emerald-700 bg-emerald-50/60 shadow-sm' : 'border-slate-200 hover:border-emerald-200'"><input v-model="paymentMethod" type="radio" value="cash_on_delivery" class="mt-1 size-4 accent-emerald-700"><span class="grid size-11 shrink-0 place-items-center rounded-xl bg-white text-emerald-800 shadow-sm"><UiIcon name="truck" :size="21" /></span><span class="min-w-0 flex-1"><span class="block font-extrabold text-slate-950">Cash on Delivery</span><span class="mt-1 block text-xs leading-5 text-slate-600">Place your order now and pay when your order is delivered.</span></span><span v-if="paymentMethod === 'cash_on_delivery'" class="rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-900">Selected</span></label>
               <label class="flex cursor-pointer items-start gap-4 rounded-2xl border-2 p-4 transition" :class="paymentMethod === 'bank_transfer' ? 'border-emerald-700 bg-emerald-50/60 shadow-sm' : 'border-slate-200 hover:border-emerald-200'"><input v-model="paymentMethod" type="radio" value="bank_transfer" class="mt-1 size-4 accent-emerald-700"><span class="grid size-11 shrink-0 place-items-center rounded-xl bg-white text-emerald-800 shadow-sm"><UiIcon name="building-2" :size="21" /></span><span class="min-w-0 flex-1"><span class="block font-extrabold text-slate-950">Bank Transfer</span><span class="mt-1 block text-xs leading-5 text-slate-600">Transfer manually and submit your transaction details. Our team will verify receipt before confirming your order.</span></span><span v-if="paymentMethod === 'bank_transfer'" class="rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-900">Selected</span></label>
+<label v-if="sslCommerzEnabled" class="flex cursor-pointer items-start gap-4 rounded-2xl border-2 p-4 transition" :class="paymentMethod === 'sslcommerz' ? 'border-emerald-700 bg-emerald-50/60 shadow-sm' : 'border-slate-200 hover:border-emerald-200'"><input v-model="paymentMethod" type="radio" value="sslcommerz" class="mt-1 size-4 accent-emerald-700"><span class="grid size-11 shrink-0 place-items-center rounded-xl bg-white text-blue-800 shadow-sm"><UiIcon name="credit-card" :size="21" /></span><span class="min-w-0 flex-1"><span class="block font-extrabold text-slate-950">Online Payment (SSLCommerz)</span><span class="mt-1 block text-xs leading-5 text-slate-600">Pay securely through SSLCommerz using supported cards, mobile banking or internet banking. MADINA may configure a full or partial advance; free delivery applies after the advance is verified.</span></span><span v-if="paymentMethod === 'sslcommerz'" class="rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-900">Selected</span></label>
 
               <div class="grid gap-3 sm:grid-cols-2">
                 <div class="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4"><div class="flex items-center gap-3"><span class="grid size-9 place-items-center rounded-xl bg-pink-50 text-xs font-black text-pink-700">bK</span><div><p class="text-sm font-extrabold text-slate-900">bKash</p><p class="text-[10px] text-slate-500">API integration planned</p></div></div><span class="rounded-full bg-amber-50 px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-wide text-amber-800">Coming soon</span></div>

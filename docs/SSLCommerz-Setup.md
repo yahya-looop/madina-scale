@@ -1,0 +1,119 @@
+# SSLCommerz integration — MADINA Scale
+
+This integration uses the SSLCommerz hosted checkout API v4. The browser is
+redirected to the gateway; credentials and transaction verification remain in
+Laravel.
+
+## Environment
+
+Add these values to the Laravel server `.env` only:
+
+```dotenv
+SSLCOMMERZ_STORE_ID=
+SSLCOMMERZ_STORE_PASSWORD=
+SSLCOMMERZ_MODE=sandbox
+SSLCOMMERZ_TIMEOUT=30
+STOREFRONT_URL=https://your-storefront-domain.example
+```
+
+Set `SSLCOMMERZ_MODE=live` only after a successful sandbox certification and
+merchant approval. Never add these values to Nuxt runtime config, a frontend
+`.env`, Git, support tickets or browser code.
+
+After updating environment variables:
+
+```bash
+php artisan optimize:clear
+php artisan migrate --force
+php artisan db:seed --class=SettingsSeeder --force
+```
+
+`SettingsSeeder` preserves existing administrator values. It inserts the
+initial storefront shipping tariffs only when those keys do not already exist.
+
+## SSLCommerz merchant configuration
+
+The following callback URLs are registered with the gateway automatically
+from `APP_URL`:
+
+- `POST /api/v1/webhooks/payments/sslcommerz/success`
+- `POST /api/v1/webhooks/payments/sslcommerz/fail`
+- `POST /api/v1/webhooks/payments/sslcommerz/cancel`
+- `POST /api/v1/webhooks/payments/sslcommerz/ipn`
+
+`APP_URL` must be the public HTTPS Laravel API origin. `STOREFRONT_URL` must
+be the public storefront origin used for customer return navigation. Enable
+IPN in the SSLCommerz merchant configuration and ensure the API host supports
+TLS 1.2 or later.
+
+## Finance treatment
+
+Migration `2026_12_07_000000_add_sslcommerz_clearing_account.php` creates
+system asset account `1030 — SSLCommerz Clearing`. Verified payments are
+posted as customer receipts:
+
+- Debit: SSLCommerz Clearing (1030)
+- Credit: Customer Advances (2100)
+- Allocation: the matching sales order
+
+This deliberately records a customer advance, not sales revenue. A provider
+refund is not treated as complete until the refund query confirms it; the
+verified refund posts the reverse entry:
+
+- Debit: Customer Advances (2100)
+- Credit: SSLCommerz Clearing (1030)
+
+Gateway payment attempts and refunds are visible through the staff API:
+`GET /api/payments/storefront-gateway` and refund operations require the
+`system.payments.update` permission. The attempt list requires
+`system.payments.view`. Customer retry/balance collection is available through
+`POST /api/v1/storefront/payments/sslcommerz/retry` and is bound to the last
+checkout order and phone in the current Laravel session.
+
+## Advance-payment policy
+
+The default is full prepayment:
+
+- `payment.sslcommerz_advance_type=full`
+- `payment.sslcommerz_advance_value=100`
+
+An administrator can change the type to `percentage` (value 1–100) or `fixed`
+(value in BDT). The gateway session is created for the server-calculated
+advance amount. Any remaining amount stays due on the order and can be
+collected through a later payment attempt; each verified receipt is allocated
+only for the amount actually collected. Keep the policy at
+`full` unless the business has approved a partial-advance amount and the
+remaining-balance collection process.
+
+## Storefront shipping policy
+
+The storefront delivery tariff is stored in Settings:
+
+- `shipping.storefront_inside_dhaka_charge` — default BDT 70
+- `shipping.storefront_outside_dhaka_charge` — default BDT 135
+- `shipping.storefront_remote_charge` — default BDT 135
+- `shipping.free_delivery_on_sslcommerz` — default enabled
+- `shipping.dhaka_city_areas` — maintained area-name allowlist
+
+The city-area allowlist is a starting list, not an official postal boundary
+dataset. Review it against actual service coverage before launch. Unlisted
+areas, including non-metropolitan areas in Dhaka District, receive the
+outside-Dhaka tariff. A verified SSLCommerz advance receives free delivery only
+while the gateway is configured; if the transaction fails or is cancelled,
+the normal tariff is restored on the order.
+
+## Pre-launch checks
+
+1. Test session creation, success, fail, cancel and IPN in sandbox.
+2. Confirm invalid validation IDs, amount mismatches, currency mismatches,
+   duplicate callbacks and replayed callbacks never create a second receipt.
+3. Confirm high-risk transactions remain in `manual_review`.
+4. Test partial and full refunds, including repeated refund-status polling.
+5. Reconcile gross gateway collections and refunds against the merchant
+   settlement statement and bank deposit.
+6. Confirm the live merchant account is approved and the merchant's active
+   payment instruments, fees, refund permissions and settlement rules are
+   documented.
+
+Do not enable live mode until these checks pass in the actual merchant
+sandbox/account. SSLCommerz credentials are not included in the patch.
