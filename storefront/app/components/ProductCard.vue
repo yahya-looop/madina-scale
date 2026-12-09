@@ -9,6 +9,8 @@ type Product = {
   regular_price?: number | string | null
   has_flash_sale?: boolean
   default_variant_id: number | null
+  in_stock?: boolean | null
+  stock_status?: 'in_stock' | 'out_of_stock' | 'untracked'
 }
 
 const props = defineProps<{ product: Product }>()
@@ -33,7 +35,7 @@ const money = (value: number | string | null | undefined) => {
 }
 
 async function addToCart() {
-  if (!props.product.default_variant_id || adding.value) return
+  if (!props.product.default_variant_id || props.product.in_stock === false || adding.value) return
   adding.value = true
   added.value = false
   message.value = ''
@@ -71,13 +73,15 @@ async function addToCart() {
         <strong class="product-card__price">{{ money(product.price) }}</strong>
         <del v-if="hasDiscount" class="product-card__regular-price">{{ money(product.regular_price) }}</del>
       </div>
+      <p v-if="product.stock_status === 'in_stock'" class="mt-2 text-xs font-semibold text-emerald-700">In stock</p>
+      <p v-else-if="product.stock_status === 'out_of_stock'" class="mt-2 text-xs font-semibold text-rose-700">Currently out of stock</p>
       <button
         class="btn-primary product-card__action"
         type="button"
-        :disabled="!product.default_variant_id || adding"
+        :disabled="!product.default_variant_id || product.in_stock === false || adding"
         @click="addToCart"
       >
-        {{ adding ? 'Adding…' : added ? 'Added to cart' : product.default_variant_id ? 'Add to cart' : 'Unavailable' }}
+        {{ adding ? 'Adding…' : added ? 'Added to cart' : product.in_stock === false ? 'Out of stock' : product.default_variant_id ? 'Add to cart' : 'Unavailable' }}
       </button>
       <p v-if="message" class="product-card__feedback" :class="{ 'is-error': !added }" role="status">{{ message }}</p>
     </div>

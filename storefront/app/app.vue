@@ -1,7 +1,9 @@
 <script setup lang="ts">
-const { data: siteSettings } = await useAsyncData('storefront-site-design', () =>
-  $fetch<{ data?: { design?: any } }>('/api/v1/storefront/cms/site-settings').catch(() => ({ data: {} })),
-  { server: false, default: () => ({ data: {} }) },
+type StorefrontSiteSettings = { data?: { design?: any } }
+
+const { data: siteSettings } = await useAsyncData<StorefrontSiteSettings>('storefront-site-design', () =>
+  $fetch<StorefrontSiteSettings>('/api/v1/storefront/cms/site-settings').catch((): StorefrontSiteSettings => ({ data: {} })),
+  { server: false, default: (): StorefrontSiteSettings => ({ data: {} }) },
 )
 const applyDesign = () => {
   if (!import.meta.client) return

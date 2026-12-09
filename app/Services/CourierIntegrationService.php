@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\CourierProvider;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderShipment;
 use Illuminate\Support\Facades\Http;
@@ -29,7 +30,7 @@ class CourierIntegrationService
 
             return $existing;
         }
-        $config = config("order_integrations.couriers.{$provider}");
+        $config = $this->providerConfig($provider);
         if (! is_array($config) || empty($config['enabled'])) {
             throw ValidationException::withMessages(['provider' => 'This courier is not enabled in configuration.']);
         }
@@ -97,7 +98,7 @@ class CourierIntegrationService
         $shipment->update(['metadata' => $metadata, 'last_error' => null]);
 
         try {
-            $config = config("order_integrations.couriers.{$shipment->provider}");
+            $config = $this->providerConfig($shipment->provider);
             if (! is_array($config) || empty($config['enabled'])) {
                 throw new \RuntimeException('This courier is not enabled in configuration.');
             }
@@ -155,11 +156,54 @@ class CourierIntegrationService
     }
 
     /**
+     * Prefer encrypted Admin-managed credentials when a provider record exists.
+     * Environment configuration remains a compatibility fallback for providers
+     * that have not yet been migrated into the courier management screen.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function providerConfig(string $provider): ?array
+    {
+        $managed = CourierProvider::query()->where('code', $provider)->first();
+        if (! $managed) {
+            $config = config("order_integrations.couriers.{$provider}");
+
+            return is_array($config) ? $config : null;
+        }
+
+        $credentials = is_array($managed->credentials) ? $managed->credentials : [];
+        $settings = is_array($managed->settings) ? $managed->settings : [];
+        $defaults = config("order_integrations.couriers.{$provider}", []);
+        if (! is_array($defaults)) {
+            $defaults = [];
+        }
+
+        $resolved = array_merge($defaults, $settings, $credentials, [
+            'enabled' => (bool) $managed->is_enabled,
+            'environment' => $managed->environment,
+        ]);
+
+        // Steadfast does not publish a generally available sandbox host.
+        // Never silently send a provider marked "sandbox" to the production
+        // portal host inherited from config.
+        if ($provider === 'steadfast' && $managed->environment === 'sandbox'
+            && blank($credentials['base_url'] ?? $settings['base_url'] ?? null)) {
+            $resolved['base_url'] = null;
+        }
+
+        return $resolved;
+    }
+
+    /**
      * @param  array<string, mixed>  $config
      * @return array<string, mixed>
      */
     private function bookSteadfast(array $config, SalesOrder $order, SalesOrderShipment $shipment): array
     {
+        if (blank($config['api_key'] ?? null) || blank($config['secret_key'] ?? null) || blank($config['base_url'] ?? null)) {
+            throw new \RuntimeException('Steadfast API Key, Secret Key and an explicitly configured API base URL are required for this environment.');
+        }
+
         $response = Http::timeout((int) ($config['timeout'] ?? 15))->acceptJson()->withHeaders(['Api-Key' => $config['api_key'], 'Secret-Key' => $config['secret_key']])->post(rtrim($config['base_url'], '/').'/create_order', [
             'invoice' => $order->order_number, 'recipient_name' => $shipment->recipient_name,
             'recipient_phone' => $this->bdPhone($shipment->recipient_phone), 'recipient_address' => mb_substr($shipment->recipient_address, 0, 250),

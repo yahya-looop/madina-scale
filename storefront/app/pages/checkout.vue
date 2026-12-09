@@ -165,7 +165,7 @@ watch(selectedAreaRecord, (record) => {
 })
 
 const totalUnits = computed(() =>
-  cart.value.items.reduce((total, item) => total + Number(item.quantity || 0), 0),
+  cart.value.items.reduce((total: number, item: { quantity?: number | string }) => total + Number(item.quantity || 0), 0),
 )
 
 const normalizedPhone = computed(() => form.customer_phone)

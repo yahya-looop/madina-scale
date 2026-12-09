@@ -28,6 +28,7 @@ use App\Http\Controllers\ModuleController;
 use App\Http\Controllers\OrderOperationsController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\StorefrontGatewayRefundController;
+use App\Http\Controllers\SslCommerzSettlementController;
 use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\PricingPromotionController;
 use App\Http\Controllers\ProcurementController;
@@ -247,6 +248,11 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::get('/payments/options', [PaymentController::class, 'options'])->middleware('permission:system.payments.view');
     Route::get('/payments/storefront-bank-transfers', [PaymentController::class, 'storefrontBankTransfers'])->middleware('permission:system.payments.view');
     Route::get('/payments/storefront-gateway', [PaymentController::class, 'storefrontGatewayPayments'])->middleware('permission:system.payments.view');
+    Route::get('/payments/sslcommerz-settlements/options', [SslCommerzSettlementController::class, 'options'])->middleware('permission:system.payments.view');
+    Route::get('/payments/sslcommerz-settlements', [SslCommerzSettlementController::class, 'index'])->middleware('permission:system.payments.view');
+    Route::post('/payments/sslcommerz-settlements', [SslCommerzSettlementController::class, 'store'])->middleware('permission:system.payments.update');
+    Route::post('/payments/sslcommerz-settlements/{settlement}/reconcile', [SslCommerzSettlementController::class, 'reconcile'])->middleware('permission:system.payments.update');
+    Route::post('/payments/sslcommerz-settlements/{settlement}/void', [SslCommerzSettlementController::class, 'void'])->middleware('permission:system.payments.update');
     Route::post('/payments/storefront-bank-transfers/{order}/approve', [PaymentController::class, 'approveStorefrontBankTransfer'])->middleware('permission:system.payments.update');
     Route::post('/payments/storefront-bank-transfers/{order}/receive', [PaymentController::class, 'receiveStorefrontBankTransfer'])->middleware('permission:system.payments.create');
     Route::post('/payments/receipts', [PaymentController::class, 'storeReceipt'])->middleware('permission:system.payments.create');
@@ -281,6 +287,7 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::get('/shipping/courier-providers', [CourierProviderController::class, 'index'])->middleware('permission:system.shipping.view');
     Route::post('/shipping/courier-providers', [CourierProviderController::class, 'store'])->middleware('permission:system.shipping.update');
     Route::put('/shipping/courier-providers/{provider}', [CourierProviderController::class, 'update'])->middleware('permission:system.shipping.update');
+    Route::post('/shipping/courier-providers/{provider}/test-connection', [CourierProviderController::class, 'testConnection'])->middleware('permission:system.shipping.update');
     Route::delete('/shipping/courier-providers/{provider}', [CourierProviderController::class, 'destroy'])->middleware('permission:system.shipping.update');
     Route::get('/shipping/overview', [ShippingDeliveryController::class, 'index'])->middleware('permission:system.shipping.view');
     Route::get('/shipping/shipments/{shipment}/events', [ShippingDeliveryController::class, 'events'])->middleware('permission:system.shipping.view');

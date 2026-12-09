@@ -6,6 +6,7 @@ use App\Models\ProductMedia;
 use App\Models\FlashSaleItem;
 use App\Models\FlashSale;
 use App\Models\Location;
+use App\Models\InventoryStock;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\ProductVariant;
@@ -292,4 +293,117 @@ it('includes the approved primary product image in public flash-sale items', fun
         ->assertJsonPath('data.0.items.0.product_slug', 'platform-scale')
         ->assertJsonPath('data.0.items.0.product_variant_id', $variant->id)
         ->assertJsonPath('data.0.items.0.image_url', Storage::disk('public')->url('products/platform-scale-primary.jpg'));
+});
+
+
+it('searches the public catalogue by variant SKU and exposes safe stock availability', function (): void {
+    $product = createStorefrontProduct();
+    $variant = $product->activeVariants()->firstOrFail();
+    $location = Location::query()->create([
+        'name' => 'Public Catalogue Stock',
+        'code' => 'CAT-'.strtoupper(substr((string) \Illuminate\Support\Str::uuid(), 0, 6)),
+        'type' => 'store',
+        'is_active' => true,
+    ]);
+    InventoryStock::query()->create([
+        'product_variant_id' => $variant->id,
+        'location_id' => $location->id,
+        'quantity' => 5,
+        'reserved_quantity' => 2,
+    ]);
+
+    $this->getJson('/api/v1/storefront/products?q='.urlencode((string) $variant->sku).'&in_stock=1')
+        ->assertOk()
+        ->assertJsonPath('data.0.slug', 'platform-scale')
+        ->assertJsonPath('data.0.stock_status', 'in_stock')
+        ->assertJsonPath('data.0.in_stock', true)
+        ->assertJsonMissingPath('data.0.available_quantity');
+});
+
+it('rejects adding inventory-tracked variants when available stock is zero', function (): void {
+    $product = createStorefrontProduct();
+    $variant = $product->activeVariants()->firstOrFail();
+    $location = Location::query()->create([
+        'name' => 'Out of Stock Test Store',
+        'code' => 'OOS-'.strtoupper(substr((string) \Illuminate\Support\Str::uuid(), 0, 6)),
+        'type' => 'store',
+        'is_active' => true,
+    ]);
+    InventoryStock::query()->create([
+        'product_variant_id' => $variant->id,
+        'location_id' => $location->id,
+        'quantity' => 2,
+        'reserved_quantity' => 2,
+    ]);
+
+    $this->postJson('/api/v1/storefront/cart/items', [
+        'product_variant_id' => $variant->id,
+        'quantity' => 1,
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors('quantity');
+});
+
+it('prevents cart quantity updates from exceeding currently available stock', function (): void {
+    $product = createStorefrontProduct();
+    $variant = $product->activeVariants()->firstOrFail();
+    $location = Location::query()->create([
+        'name' => 'Cart Stock Limit Test Store',
+        'code' => 'CSL-'.strtoupper(substr((string) \Illuminate\Support\Str::uuid(), 0, 6)),
+        'type' => 'store',
+        'is_active' => true,
+    ]);
+    InventoryStock::query()->create([
+        'product_variant_id' => $variant->id,
+        'location_id' => $location->id,
+        'quantity' => 3,
+        'reserved_quantity' => 0,
+    ]);
+
+    $this->postJson('/api/v1/storefront/cart/items', [
+        'product_variant_id' => $variant->id,
+        'quantity' => 1,
+    ])->assertCreated();
+
+    $this->patchJson('/api/v1/storefront/cart/items/'.$variant->id, [
+        'quantity' => 4,
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors('quantity');
+});
+
+
+it('revalidates stock at checkout when availability changed after the item entered the cart', function (): void {
+    $product = createStorefrontProduct();
+    $variant = $product->activeVariants()->firstOrFail();
+    $location = Location::query()->create([
+        'name' => 'Checkout Stock Revalidation Store',
+        'code' => 'CSR-'.strtoupper(substr((string) \Illuminate\Support\Str::uuid(), 0, 6)),
+        'type' => 'store',
+        'is_active' => true,
+        'is_primary' => true,
+    ]);
+    $stock = InventoryStock::query()->create([
+        'product_variant_id' => $variant->id,
+        'location_id' => $location->id,
+        'quantity' => 1,
+        'reserved_quantity' => 0,
+    ]);
+
+    $this->postJson('/api/v1/storefront/cart/items', [
+        'product_variant_id' => $variant->id,
+        'quantity' => 1,
+    ])->assertCreated();
+
+    $stock->update(['reserved_quantity' => 1]);
+
+    $this->postJson('/api/v1/storefront/checkout', [
+        'customer_phone' => '01712345678',
+        'payment_method' => 'cash_on_delivery',
+        'delivery_selection_mode' => 'no_preference',
+        'idempotency_key' => 'storefront-stock-revalidation-001',
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors('quantity');
+
+    $this->assertDatabaseMissing('sales_orders', [
+        'idempotency_key' => 'storefront-stock-revalidation-001',
+    ]);
 });

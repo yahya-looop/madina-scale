@@ -23,6 +23,12 @@ const prefill = useState<{ reference: string; phone: string }>('madina-track-ord
 const reference = ref(prefill.value.reference)
 const phone = ref(prefill.value.phone)
 const loading = ref(false)
+const refreshing = ref(false)
+const lastCheckedAt = ref<string | null>(null)
+const verifiedReference = ref('')
+const verifiedPhone = ref('')
+let trackingTimer: ReturnType<typeof setInterval> | undefined
+let trackingRequestActive = false
 const error = ref('')
 const result = ref<TrackingResult | null>(null)
 
@@ -33,6 +39,13 @@ useSeoMeta({
 
 onMounted(() => {
   if (reference.value.trim() && phone.value.trim()) submitTracking()
+  trackingTimer = setInterval(() => {
+    if (result.value && verifiedReference.value && verifiedPhone.value) refreshTracking()
+  }, 20000)
+})
+
+onUnmounted(() => {
+  if (trackingTimer) clearInterval(trackingTimer)
 })
 
 function statusLabel(status: string) {
@@ -56,26 +69,57 @@ function formatDate(value: string | null) {
   }).format(date)
 }
 
-async function submitTracking() {
-  error.value = ''
-  result.value = null
-  loading.value = true
+async function requestTracking(silent = false) {
+  if (trackingRequestActive) return
+  if (!silent) {
+    error.value = ''
+    result.value = null
+    verifiedReference.value = ''
+    verifiedPhone.value = ''
+    loading.value = true
+  } else {
+    refreshing.value = true
+  }
 
+  const lookupReference = silent ? verifiedReference.value : reference.value.trim()
+  const lookupPhone = silent ? verifiedPhone.value : phone.value.trim()
+  if (!lookupReference || !lookupPhone) {
+    loading.value = false
+    refreshing.value = false
+    return
+  }
+
+  trackingRequestActive = true
   try {
     const csrf = await $fetch<{ token: string }>(`${config.public.apiBase}/csrf-token`, { credentials: 'include' })
     const response = await $fetch<{ data: TrackingResult }>(`${config.public.apiBase}/orders/track`, {
       method: 'POST',
-      body: { reference: reference.value.trim(), phone: phone.value.trim() },
+      body: { reference: lookupReference, phone: lookupPhone },
       credentials: 'include',
       headers: { 'X-CSRF-TOKEN': csrf.token },
     })
     result.value = response.data
-    prefill.value = { reference: reference.value.trim(), phone: '' }
+    verifiedReference.value = lookupReference
+    verifiedPhone.value = lookupPhone
+    lastCheckedAt.value = new Date().toISOString()
+    prefill.value = { reference: lookupReference, phone: '' }
   } catch (cause: any) {
-    error.value = cause?.data?.message || 'We could not verify this order. Check the details and try again.'
+    if (!silent) {
+      error.value = cause?.data?.message || 'We could not verify this order. Check the details and try again.'
+    }
   } finally {
+    trackingRequestActive = false
     loading.value = false
+    refreshing.value = false
   }
+}
+
+async function submitTracking() {
+  await requestTracking(false)
+}
+
+async function refreshTracking() {
+  await requestTracking(true)
 }
 </script>
 
@@ -125,8 +169,17 @@ async function submitTracking() {
           <span class="section-kicker">ORDER DETAILS</span>
           <h2>{{ result.order_number }}</h2>
           <p>Placed {{ formatDate(result.placed_at) }}</p>
+          <p class="mt-1 text-xs text-emerald-700" aria-live="polite">
+            {{ refreshing ? 'Checking for updates…' : 'Automatic updates every 20 seconds' }}
+            <span v-if="lastCheckedAt"> · Last checked {{ formatDate(lastCheckedAt) }}</span>
+          </p>
         </div>
-        <span class="track-status-pill" :class="`is-${result.status}`">{{ statusLabel(result.status) }}</span>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" class="rounded-full border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-emerald-700 hover:text-emerald-800" :disabled="refreshing" @click="refreshTracking">
+            {{ refreshing ? 'Updating…' : 'Refresh status' }}
+          </button>
+          <span class="track-status-pill" :class="`is-${result.status}`">{{ statusLabel(result.status) }}</span>
+        </div>
       </div>
 
       <div class="track-result__grid">

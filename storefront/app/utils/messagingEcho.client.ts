@@ -11,7 +11,7 @@ export function getStorefrontMessagingEcho(csrfToken: string): Echo<'reverb'> | 
   if (!key || !host) return null
   if (echo) return echo
 
-  window.Pusher = Pusher
+  Object.assign(window, { Pusher })
   echo = new Echo({
     broadcaster: 'reverb',
     key,

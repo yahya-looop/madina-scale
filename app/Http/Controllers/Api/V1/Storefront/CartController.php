@@ -7,6 +7,7 @@ use App\Models\ProductVariant;
 use App\Models\User;
 use App\Services\FeatureFlagService;
 use App\Services\PricingEngine;
+use App\Services\StorefrontInventoryAvailability;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -14,7 +15,10 @@ use Illuminate\Support\Facades\Storage;
 
 class CartController extends Controller
 {
-    public function __construct(private readonly FeatureFlagService $featureFlags) {}
+    public function __construct(
+        private readonly FeatureFlagService $featureFlags,
+        private readonly StorefrontInventoryAvailability $inventoryAvailability,
+    ) {}
 
     public function show(Request $request): JsonResponse
     {
@@ -42,7 +46,9 @@ class CartController extends Controller
         if (! array_key_exists($key, $cart) && count($cart) >= 100) {
             throw ValidationException::withMessages(['cart' => 'Your cart can contain up to 100 different items.']);
         }
-        $cart[$key] = min(99, (int) ($cart[$key] ?? 0) + (int) ($data['quantity'] ?? 1));
+        $requestedQuantity = min(99, (int) ($cart[$key] ?? 0) + (int) ($data['quantity'] ?? 1));
+        $this->inventoryAvailability->assertPurchasable($variant, $requestedQuantity);
+        $cart[$key] = $requestedQuantity;
         $request->session()->put('storefront_cart', $cart);
 
         return response()->json(['message' => 'Product added to cart.', 'data' => $this->resolvedCart($request)], 201);
@@ -54,6 +60,12 @@ class CartController extends Controller
         $data = $request->validate(['quantity' => ['required', 'integer', 'min:1', 'max:99']]);
         $cart = $request->session()->get('storefront_cart', []);
         abort_unless(is_array($cart) && array_key_exists((string) $variant, $cart), 404);
+        $productVariant = ProductVariant::query()
+            ->where('status', 'active')
+            ->whereKey($variant)
+            ->whereHas('product', fn ($query) => $query->where('status', 'active')->where('visibility', 'visible'))
+            ->firstOrFail();
+        $this->inventoryAvailability->assertPurchasable($productVariant, (int) $data['quantity']);
         $cart[(string) $variant] = (int) $data['quantity'];
         $request->session()->put('storefront_cart', $cart);
         return response()->json(['message' => 'Cart updated.', 'data' => $this->resolvedCart($request)]);
@@ -83,6 +95,7 @@ class CartController extends Controller
         $cart = array_slice($cart, 0, 100, true);
         $variants = ProductVariant::query()->with(['product.primaryMedia'])
             ->whereIn('id', array_keys($cart))->where('status', 'active')->get()->keyBy('id');
+        $availability = $this->inventoryAvailability->forVariants($variants->values());
         $items = [];
         foreach ($cart as $id => $quantity) {
             $variant = $variants[(int) $id] ?? null;
@@ -99,6 +112,8 @@ class CartController extends Controller
                 'image_url' => $media ? Storage::disk($media->disk ?: 'public')->url($media->path) : null,
                 'price' => $price,
                 'quantity' => $qty,
+                'stock_status' => $availability[$variant->id]['stock_status'] ?? 'untracked',
+                'in_stock' => $availability[$variant->id]['in_stock'] ?? null,
                 'line_total' => round($price * $qty, 2),
             ];
         }

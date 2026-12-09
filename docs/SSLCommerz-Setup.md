@@ -117,3 +117,26 @@ the normal tariff is restored on the order.
 
 Do not enable live mode until these checks pass in the actual merchant
 sandbox/account. SSLCommerz credentials are not included in the patch.
+
+
+## Settlement reconciliation (G-3)
+
+The ERP Payments workspace includes an **SSLCommerz settlement reconciliation** section.
+
+1. Export the merchant settlement statement and convert/map it to the CSV format below.
+2. Select one operational location, the receiving bank account and an active gateway-fee expense account (required if fees are present).
+3. Enter the settlement reference/date and the actual bank credit shown by the bank statement.
+4. Import the CSV. The import creates a draft and does not post to the ledger.
+5. Review gross, fees, refunds, expected net and actual bank credit. Resolve any mismatch before proceeding.
+6. Reconcile only after the bank credit equals the computed net. The action posts a balanced journal and links it to the settlement.
+
+Required CSV header:
+
+```csv
+type,reference,gross_amount,fee_amount,refund_amount,net_amount
+```
+
+- Payment row: `payment`, MADINA SSLCommerz transaction ID, gross amount, fee amount, `0.00`, and gross less fee.
+- Refund row: `refund`, MADINA refund reference or SSLCommerz refund reference, `0.00`, any refund fee, refund amount, and the negative sum of refund plus fee.
+
+Amounts are BDT decimals without currency symbols or thousands separators. See `docs/G0-G3-IMPLEMENTATION-RUNBOOK.md` for exact validation and journal treatment.

@@ -43,6 +43,34 @@ interface BankTransfer {
     location?: string;
     created_at?: string;
 }
+interface SettlementAccount {
+    id: number;
+    code: string;
+    name: string;
+}
+interface SettlementLocation {
+    id: number;
+    name: string;
+    access_level: string;
+}
+interface Settlement {
+    id: number;
+    settlement_reference: string;
+    settlement_date: string;
+    gross_amount: string;
+    fee_amount: string;
+    refund_amount: string;
+    net_amount: string;
+    actual_bank_amount: string;
+    bank_reference: string | null;
+    source_file_name: string | null;
+    status: 'draft' | 'reconciled' | 'voided';
+    line_count: number;
+    bank_account: SettlementAccount | null;
+    fee_account: SettlementAccount | null;
+    location: string | null;
+    journal_entry: { id: number; entry_number: string; status: string } | null;
+}
 interface Payment {
     id: number;
     transaction_number: string;
@@ -71,6 +99,21 @@ const bankReceiveAccountId = ref('');
 const locations = ref<Location[]>([]);
 const cashAccounts = ref<CashAccount[]>([]);
 const orders = ref<Order[]>([]);
+const settlements = ref<Settlement[]>([]);
+const settlementLocations = ref<SettlementLocation[]>([]);
+const settlementBankAccounts = ref<SettlementAccount[]>([]);
+const settlementFeeAccounts = ref<SettlementAccount[]>([]);
+const settlementFile = ref<File | null>(null);
+const settlementForm = reactive({
+    settlement_reference: '',
+    settlement_date: new Date().toISOString().slice(0, 10),
+    location_id: '',
+    bank_account_id: '',
+    fee_account_id: '',
+    actual_bank_amount: '',
+    bank_reference: '',
+    notes: '',
+});
 const search = ref('');
 const filterLocation = ref('');
 const showModal = ref(false);
@@ -127,7 +170,7 @@ async function load(): Promise<void> {
         if (filterLocation.value)
             query.set('location_id', filterLocation.value);
         if (search.value.trim()) query.set('search', search.value.trim());
-        const [list, options, bankQueue] = await Promise.all([
+        const [list, options, bankQueue, settlementList, settlementOptions] = await Promise.all([
             api<{ data: Payment[] }>(
                 `/api/v1/backend/payments?${query.toString()}`,
             ),
@@ -143,6 +186,12 @@ async function load(): Promise<void> {
             api<{ data: BankTransfer[] }>(
                 `/api/v1/backend/payments/storefront-bank-transfers${filterLocation.value ? `?location_id=${filterLocation.value}` : ''}`,
             ),
+            api<{ data: Settlement[] }>(
+                `/api/v1/backend/payments/sslcommerz-settlements${filterLocation.value ? `?location_id=${filterLocation.value}` : ''}`,
+            ),
+            api<{ data: { locations: SettlementLocation[]; bank_accounts: SettlementAccount[]; fee_accounts: SettlementAccount[] } }>(
+                '/api/v1/backend/payments/sslcommerz-settlements/options',
+            ),
         ]);
         payments.value = list.data;
         bankTransfers.value = bankQueue.data;
@@ -150,6 +199,19 @@ async function load(): Promise<void> {
         cashAccounts.value = options.data.cash_accounts;
         if (!bankReceiveAccountId.value && cashAccounts.value.length) bankReceiveAccountId.value = String(cashAccounts.value[0].id);
         orders.value = options.data.orders;
+        settlements.value = settlementList.data;
+        settlementLocations.value = settlementOptions.data.locations;
+        settlementBankAccounts.value = settlementOptions.data.bank_accounts;
+        settlementFeeAccounts.value = settlementOptions.data.fee_accounts;
+        if (!settlementForm.location_id && settlementLocations.value.length) {
+            settlementForm.location_id = String(settlementLocations.value[0].id);
+        }
+        if (!settlementForm.bank_account_id && settlementBankAccounts.value.length) {
+            settlementForm.bank_account_id = String(settlementBankAccounts.value[0].id);
+        }
+        if (!settlementForm.fee_account_id && settlementFeeAccounts.value.length) {
+            settlementForm.fee_account_id = String(settlementFeeAccounts.value[0].id);
+        }
     } catch (e) {
         error.value =
             e instanceof Error ? e.message : 'Unable to load payments.';
@@ -260,6 +322,101 @@ async function receiveBankTransfer(order: BankTransfer): Promise<void> {
         error.value = e instanceof Error ? e.message : 'Unable to receive bank transfer.';
     }
 }
+function onSettlementFileChange(event: Event): void {
+    const target = event.target as HTMLInputElement;
+    settlementFile.value = target.files?.[0] ?? null;
+}
+async function importSettlement(): Promise<void> {
+    if (!settlementFile.value) {
+        error.value = 'Select the SSLCommerz settlement CSV file first.';
+        return;
+    }
+    saving.value = true;
+    error.value = '';
+    success.value = '';
+    try {
+        const body = new FormData();
+        body.append('file', settlementFile.value);
+        body.append('settlement_reference', settlementForm.settlement_reference);
+        body.append('settlement_date', settlementForm.settlement_date);
+        body.append('location_id', settlementForm.location_id);
+        body.append('bank_account_id', settlementForm.bank_account_id);
+        if (settlementForm.fee_account_id) body.append('fee_account_id', settlementForm.fee_account_id);
+        body.append('actual_bank_amount', settlementForm.actual_bank_amount);
+        if (settlementForm.bank_reference) body.append('bank_reference', settlementForm.bank_reference);
+        if (settlementForm.notes) body.append('notes', settlementForm.notes);
+        const response = await fetch('/api/v1/backend/payments/sslcommerz-settlements', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-XSRF-TOKEN': csrf(),
+            },
+            body,
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            const validation = payload.errors ? Object.values(payload.errors).flat().join(' ') : '';
+            throw new Error(validation || payload.message || 'Unable to import settlement statement.');
+        }
+        settlementFile.value = null;
+        const fileInput = document.getElementById('sslcommerz-settlement-file') as HTMLInputElement | null;
+        if (fileInput) fileInput.value = '';
+        settlementForm.settlement_reference = '';
+        settlementForm.actual_bank_amount = '';
+        settlementForm.bank_reference = '';
+        settlementForm.notes = '';
+        success.value = payload.message || 'Settlement statement imported as draft.';
+        await load();
+    } catch (e) {
+        error.value = e instanceof Error ? e.message : 'Unable to import settlement statement.';
+    } finally {
+        saving.value = false;
+    }
+}
+async function voidSettlement(settlement: Settlement): Promise<void> {
+    if (settlement.status !== 'draft') return;
+    const reason = window.prompt('Why are you discarding this draft settlement? (minimum 5 characters)');
+    if (!reason || reason.trim().length < 5) return;
+    if (!window.confirm(`Discard draft ${settlement.settlement_reference}? No ledger entry has been posted.`)) return;
+    saving.value = true;
+    error.value = '';
+    success.value = '';
+    try {
+        const result = await api<{ message: string }>(
+            `/api/v1/backend/payments/sslcommerz-settlements/${settlement.id}/void`,
+            { method: 'POST', body: JSON.stringify({ reason: reason.trim() }) },
+        );
+        success.value = result.message;
+        await load();
+    } catch (e) {
+        error.value = e instanceof Error ? e.message : 'Unable to discard settlement draft.';
+    } finally {
+        saving.value = false;
+    }
+}
+async function reconcileSettlement(settlement: Settlement): Promise<void> {
+    if (settlement.status !== 'draft') return;
+    if (!window.confirm(`Reconcile ${settlement.settlement_reference} and post its journal entry to the general ledger? This action cannot be undone.`)) return;
+    saving.value = true;
+    error.value = '';
+    success.value = '';
+    try {
+        const result = await api<{ message: string }>(
+            `/api/v1/backend/payments/sslcommerz-settlements/${settlement.id}/reconcile`,
+            { method: 'POST', body: JSON.stringify({}) },
+        );
+        success.value = result.message;
+        await load();
+    } catch (e) {
+        error.value = e instanceof Error ? e.message : 'Unable to reconcile settlement.';
+    } finally {
+        saving.value = false;
+    }
+}
+const settlementDifference = (settlement: Settlement) =>
+    Number(settlement.actual_bank_amount) - Number(settlement.net_amount);
 const filteredPayments = computed(() => payments.value);
 onMounted(load);
 </script>
@@ -359,10 +516,117 @@ onMounted(load);
                 </div>
             </div>
 
+            <section class="overflow-hidden rounded-2xl border border-sky-200 bg-white">
+                <div class="border-b border-sky-100 bg-sky-50/70 p-4">
+                    <h2 class="font-semibold text-slate-900">SSLCommerz settlement reconciliation</h2>
+                    <p class="mt-1 text-xs text-slate-600">Import the merchant settlement statement, compare its net bank credit, then post one balanced journal to clear account 1030.</p>
+                </div>
+                <form class="grid gap-3 border-b border-slate-100 p-4 md:grid-cols-3" @submit.prevent="importSettlement">
+                    <label class="grid gap-1 text-xs font-semibold text-slate-600">
+                        Settlement reference
+                        <input v-model="settlementForm.settlement_reference" required maxlength="100" placeholder="e.g. SSL-SETTLE-20261209" class="min-h-10 rounded-lg border border-slate-200 px-3 text-sm font-normal" />
+                    </label>
+                    <label class="grid gap-1 text-xs font-semibold text-slate-600">
+                        Settlement date
+                        <input v-model="settlementForm.settlement_date" type="date" required class="min-h-10 rounded-lg border border-slate-200 px-3 text-sm font-normal" />
+                    </label>
+                    <label class="grid gap-1 text-xs font-semibold text-slate-600">
+                        Operational location
+                        <select v-model="settlementForm.location_id" required class="min-h-10 rounded-lg border border-slate-200 px-3 text-sm font-normal">
+                            <option value="" disabled>Select location</option>
+                            <option v-for="location in settlementLocations" :key="location.id" :value="String(location.id)">{{ location.name }}</option>
+                        </select>
+                    </label>
+                    <label class="grid gap-1 text-xs font-semibold text-slate-600">
+                        Bank account receiving settlement
+                        <select v-model="settlementForm.bank_account_id" required class="min-h-10 rounded-lg border border-slate-200 px-3 text-sm font-normal">
+                            <option value="" disabled>Select bank account</option>
+                            <option v-for="account in settlementBankAccounts" :key="account.id" :value="String(account.id)">{{ account.code }} · {{ account.name }}</option>
+                        </select>
+                    </label>
+                    <label class="grid gap-1 text-xs font-semibold text-slate-600">
+                        Gateway fee expense account
+                        <select v-model="settlementForm.fee_account_id" class="min-h-10 rounded-lg border border-slate-200 px-3 text-sm font-normal">
+                            <option value="">Select if fees are charged</option>
+                            <option v-for="account in settlementFeeAccounts" :key="account.id" :value="String(account.id)">{{ account.code }} · {{ account.name }}</option>
+                        </select>
+                    </label>
+                    <label class="grid gap-1 text-xs font-semibold text-slate-600">
+                        Actual bank credit (BDT)
+                        <input v-model="settlementForm.actual_bank_amount" required inputmode="decimal" placeholder="e.g. 975.00" class="min-h-10 rounded-lg border border-slate-200 px-3 text-sm font-normal" />
+                    </label>
+                    <label class="grid gap-1 text-xs font-semibold text-slate-600">
+                        Bank statement reference (optional)
+                        <input v-model="settlementForm.bank_reference" maxlength="120" class="min-h-10 rounded-lg border border-slate-200 px-3 text-sm font-normal" />
+                    </label>
+                    <label class="grid gap-1 text-xs font-semibold text-slate-600 md:col-span-2">
+                        Settlement CSV file
+                        <input id="sslcommerz-settlement-file" type="file" accept=".csv,text/csv" required class="min-h-10 rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal" @change="onSettlementFileChange" />
+                    </label>
+                    <label class="grid gap-1 text-xs font-semibold text-slate-600 md:col-span-3">
+                        Notes (optional)
+                        <input v-model="settlementForm.notes" maxlength="2000" class="min-h-10 rounded-lg border border-slate-200 px-3 text-sm font-normal" />
+                    </label>
+                    <div class="flex flex-wrap items-center justify-between gap-3 md:col-span-3">
+                        <p class="max-w-3xl text-xs leading-5 text-slate-500">CSV columns: type, reference, gross_amount, fee_amount, refund_amount, net_amount. Use type payment with the SSLCommerz transaction ID, or refund with the MADINA refund reference. Import creates a draft only; no ledger posting occurs until you reconcile.</p>
+                        <button type="submit" :disabled="saving || !settlementLocations.length || !settlementBankAccounts.length" class="rounded-lg bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-50">{{ saving ? 'Importing…' : 'Import settlement CSV' }}</button>
+                    </div>
+                </form>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full text-left text-sm">
+                        <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                            <tr>
+                                <th class="px-4 py-3">Settlement</th>
+                                <th class="px-4 py-3">Location / bank</th>
+                                <th class="px-4 py-3 text-right">Gross</th>
+                                <th class="px-4 py-3 text-right">Fees</th>
+                                <th class="px-4 py-3 text-right">Refunds</th>
+                                <th class="px-4 py-3 text-right">Expected net</th>
+                                <th class="px-4 py-3 text-right">Actual bank</th>
+                                <th class="px-4 py-3">Status</th>
+                                <th class="px-4 py-3">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            <tr v-for="settlement in settlements" :key="settlement.id">
+                                <td class="px-4 py-3">
+                                    <strong class="text-slate-800">{{ settlement.settlement_reference }}</strong>
+                                    <p class="mt-1 text-xs text-slate-500">{{ settlement.settlement_date }} · {{ settlement.line_count }} rows</p>
+                                    <p v-if="settlement.journal_entry" class="mt-1 text-xs text-emerald-700">{{ settlement.journal_entry.entry_number }}</p>
+                                </td>
+                                <td class="px-4 py-3 text-xs text-slate-600">{{ settlement.location || '—' }}<p>{{ settlement.bank_account?.name || '—' }}</p></td>
+                                <td class="px-4 py-3 text-right">{{ money(settlement.gross_amount) }}</td>
+                                <td class="px-4 py-3 text-right">{{ money(settlement.fee_amount) }}</td>
+                                <td class="px-4 py-3 text-right">{{ money(settlement.refund_amount) }}</td>
+                                <td class="px-4 py-3 text-right font-semibold">{{ money(settlement.net_amount) }}</td>
+                                <td class="px-4 py-3 text-right">
+                                    {{ money(settlement.actual_bank_amount) }}
+                                    <p v-if="Math.abs(settlementDifference(settlement)) >= 0.005" class="text-xs font-semibold text-rose-600">Difference: {{ money(settlementDifference(settlement)) }}</p>
+                                </td>
+                                <td class="px-4 py-3">
+                                    <span :class="settlement.status === 'reconciled' ? 'rounded-full bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-700' : settlement.status === 'voided' ? 'rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-600' : 'rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-700'">{{ settlement.status }}</span>
+                                </td>
+                                <td class="px-4 py-3">
+                                    <div v-if="settlement.status === 'draft'" class="flex flex-wrap gap-2">
+                                        <button :disabled="saving" class="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50" @click="reconcileSettlement(settlement)">Reconcile & post</button>
+                                        <button :disabled="saving" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50" @click="voidSettlement(settlement)">Discard draft</button>
+                                    </div>
+                                    <span v-else-if="settlement.status === 'reconciled'" class="text-xs text-slate-500">Posted</span>
+                                    <span v-else class="text-xs text-slate-500">Discarded</span>
+                                </td>
+                            </tr>
+                            <tr v-if="!settlements.length">
+                                <td colspan="9" class="p-6 text-center text-sm text-slate-500">No SSLCommerz settlement statements imported yet.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
             <section class="overflow-hidden rounded-2xl border border-amber-200 bg-white">
                 <div class="border-b border-amber-100 bg-amber-50/60 p-4">
-                    <h2 class="font-semibold text-slate-900">Storefront bank transfer review</h2>
-                    <p class="mt-1 text-xs text-slate-600">Review customer-submitted transfer references. Approve first, then mark as received only after funds are visible in the bank account.</p>
+                    <h2 class="font-semibold text-slate-900">Legacy bank transfer records</h2>
+                    <p class="mt-1 text-xs text-slate-600">Historical orders only. New Storefront checkout no longer accepts bank transfer; retain this queue to finish reviewing any older records.</p>
                 </div>
                 <div class="flex flex-col gap-2 border-b border-slate-100 bg-slate-50 p-4 sm:flex-row sm:items-center">
                     <label class="text-xs font-semibold text-slate-600" for="bank-receive-account">Bank/cash account receiving funds</label>

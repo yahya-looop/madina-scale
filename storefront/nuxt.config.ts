@@ -4,6 +4,13 @@ export default defineNuxtConfig({
   compatibilityDate: '2026-11-15',
   devtools: { enabled: false },
   modules: ['@nuxtjs/tailwindcss'],
+  // @nuxtjs/tailwindcss v6 injects `tailwindcss/nesting` by default.
+  // Tailwind CSS v4 no longer exports that plugin; disable the stale entry.
+  postcss: {
+    plugins: {
+      'tailwindcss/nesting': false,
+    },
+  },
   css: ['~/assets/css/main.css'],
   runtimeConfig: {
     public: {

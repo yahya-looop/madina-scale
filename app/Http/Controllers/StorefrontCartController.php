@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\FeatureFlagService;
 use App\Services\PricingEngine;
 use App\Services\SalesOrderService;
+use App\Services\StorefrontInventoryAvailability;
 use App\Services\CourierRateService;
 use App\Services\Payments\StorefrontPaymentService;
 use Illuminate\Http\JsonResponse;
@@ -76,7 +77,7 @@ class StorefrontCartController extends Controller
         return response()->json(['data' => $quote]);
     }
 
-    public function checkout(Request $request, SalesOrderService $orders, CourierRateService $courierRates): JsonResponse
+    public function checkout(Request $request, SalesOrderService $orders, CourierRateService $courierRates, StorefrontInventoryAvailability $inventoryAvailability): JsonResponse
     {
         $this->ensureStorefrontEnabled($request);
         $phoneInput = (string) $request->input('customer_phone', '');
@@ -110,6 +111,19 @@ class StorefrontCartController extends Controller
             }
             throw ValidationException::withMessages(['cart' => 'আপনার কার্টে কোনো পণ্য নেই।']);
         }
+
+        $cartVariants = ProductVariant::query()
+            ->whereIn('id', collect($cart)->pluck('variant_id'))
+            ->where('status', 'active')
+            ->get()
+            ->keyBy('id');
+        foreach ($cart as $item) {
+            $variant = $cartVariants->get((int) $item['variant_id']);
+            if ($variant) {
+                $inventoryAvailability->assertPurchasable($variant, (int) $item['quantity']);
+            }
+        }
+
         $missingWeightItems = collect($cart)->filter(fn (array $item): bool => (int) ($item['shipping_weight_grams'] ?? 0) <= 0);
         if ($missingWeightItems->isNotEmpty()) {
             throw ValidationException::withMessages([

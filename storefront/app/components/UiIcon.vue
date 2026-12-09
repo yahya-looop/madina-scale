@@ -11,7 +11,9 @@ withDefaults(defineProps<{
   <svg :width="size" :height="size" viewBox="0 0 24 24" fill="none"
     stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
     aria-hidden="true" focusable="false">
-    <template v-if="name === 'search'"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></template>
+    <template v-if="name === 'check'"><path d="m5 12 4 4L19 6" /></template>
+    <template v-else-if="name === 'credit-card'"><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M2 10h20" /><path d="M6 15h4" /></template>
+    <template v-else-if="name === 'search'"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></template>
     <template v-else-if="name === 'shopping-cart'"><circle cx="9" cy="21" r="1" /><circle cx="20" cy="21" r="1" /><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" /></template>
     <template v-else-if="name === 'menu'"><path d="M4 6h16M4 12h16M4 18h16" /></template>
     <template v-else-if="name === 'x'"><path d="m18 6-12 12M6 6l12 12" /></template>

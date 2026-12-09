@@ -1,3 +1,5 @@
+> **Historical note (superseded):** This audit predates the G-0/G-1/G-2 implementation and the later payment-method cleanup. Its initial findings about missing SSLCommerz integration describe the earlier snapshot, not the current code. Use `G0-G3-IMPLEMENTATION-RUNBOOK.md` and `G0-G1-G2-PATCH-NOTES.md` for the current implementation scope.
+
 # MADINA Scale — G-0 / G-1 / G-2 Source Audit
 **Audit basis:** latest user-uploaded `madina-scale.zip` in this conversation.  
 **Scope:** Laravel backend + Nuxt storefront; source inspection only. No live merchant credentials, production endpoints, or hosted environment were available to this audit.

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\CourierProvider;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderRiskAssessment;
 use App\Models\SalesOrderShipment;
@@ -182,12 +183,17 @@ class OrderOperationsController extends Controller
 
     public function courierWebhook(Request $request, string $provider): JsonResponse
     {
-        $secret = (string) config('order_integrations.webhook_secret', '');
+        abort_unless(in_array($provider, ['steadfast', 'redx', 'pathao', 'carrybee', 'custom'], true), 404);
+
+        $managedProvider = CourierProvider::query()->where('code', $provider)->first();
+        $managedCredentials = is_array($managedProvider?->credentials) ? $managedProvider->credentials : [];
+        $secret = $provider === 'steadfast' && filled($managedCredentials['webhook_token'] ?? null)
+            ? (string) $managedCredentials['webhook_token']
+            : (string) config('order_integrations.webhook_secret', '');
         $provided = (string) $request->bearerToken();
         if ($secret === '' || ! hash_equals($secret, $provided)) {
             abort(401);
         }
-        abort_unless(in_array($provider, ['steadfast', 'redx', 'pathao', 'carrybee', 'custom'], true), 404);
 
         $request->merge(['status' => $request->input('status', $request->input('delivery_status'))]);
         $data = $request->validate([

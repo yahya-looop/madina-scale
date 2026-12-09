@@ -13,6 +13,8 @@ type ProductVariant = {
   has_flash_sale?: boolean;
   has_wholesale_pricing?: boolean;
   is_default?: boolean;
+  in_stock?: boolean | null;
+  stock_status?: 'in_stock' | 'out_of_stock' | 'untracked';
   attributes?: ProductAttribute[];
 };
 type ProductImage = { url: string; alt?: string | null };
@@ -38,6 +40,8 @@ type Product = {
   has_wholesale_pricing?: boolean;
   variant_count?: number;
   default_variant_id: number | null;
+  in_stock?: boolean | null;
+  stock_status?: 'in_stock' | 'out_of_stock' | 'untracked';
   variants?: ProductVariant[];
 };
 type ProductCardItem = {
@@ -132,6 +136,7 @@ watch(
   product,
   (item) => {
     selectedVariantId.value =
+      item?.variants?.find((variant) => variant.in_stock === true)?.id ??
       item?.variants?.find((variant) => variant.is_default)?.id ??
       item?.variants?.[0]?.id ??
       null;
@@ -216,7 +221,7 @@ const detailRows = computed(() => {
 });
 const variantAttributes = computed(() => selectedVariant.value?.attributes ?? []);
 async function addToCart(goToCart = false) {
-  if (!selectedVariant.value || adding.value || buyNowLoading.value) return;
+  if (!selectedVariant.value || selectedVariant.value.in_stock === false || adding.value || buyNowLoading.value) return;
   adding.value = true;
   added.value = false;
   try {
@@ -230,7 +235,7 @@ async function addToCart(goToCart = false) {
   }
 }
 async function buyNow() {
-  if (!selectedVariant.value || adding.value || buyNowLoading.value) return;
+  if (!selectedVariant.value || selectedVariant.value.in_stock === false || adding.value || buyNowLoading.value) return;
   buyNowLoading.value = true;
   added.value = false;
   try {
@@ -462,6 +467,16 @@ useSeoMeta({
               </button>
             </div>
           </div>
+          <p
+            v-if="selectedVariant?.stock_status === 'in_stock'"
+            class="mt-3 text-sm font-semibold text-emerald-700"
+            role="status"
+          >In stock and available to order</p>
+          <p
+            v-else-if="selectedVariant?.stock_status === 'out_of_stock'"
+            class="mt-3 text-sm font-semibold text-rose-700"
+            role="status"
+          >Currently out of stock</p>
           <div v-if="variantAttributes.length" class="product-selected-attributes">
             <div
               v-for="attribute in variantAttributes"
@@ -502,7 +517,7 @@ useSeoMeta({
             <button
               type="button"
               class="product-add-button"
-              :disabled="!selectedVariant || adding || buyNowLoading"
+              :disabled="!selectedVariant || selectedVariant.in_stock === false || adding || buyNowLoading"
               @click="addToCart()"
             >
               <UiIcon name="shopping-cart" :size="18" />
@@ -512,7 +527,7 @@ useSeoMeta({
           <button
             type="button"
             class="product-buy-now"
-            :disabled="!selectedVariant || adding || buyNowLoading"
+            :disabled="!selectedVariant || selectedVariant.in_stock === false || adding || buyNowLoading"
             @click="buyNow"
           >
             {{ buyNowLoading ? "Preparing checkout…" : "Buy now" }}
@@ -524,6 +539,9 @@ useSeoMeta({
           <p v-if="cartError" class="product-cart-error" role="alert">{{ cartError }}</p>
           <p v-if="!selectedVariant" class="product-cart-error" role="status">
             This product currently has no purchasable option.
+          </p>
+          <p v-else-if="selectedVariant.in_stock === false" class="product-cart-error" role="status">
+            This option is out of stock. Please select another available option if one exists.
           </p>
           <section class="product-assurance" aria-label="Shopping information">
             <div class="product-assurance__heading">

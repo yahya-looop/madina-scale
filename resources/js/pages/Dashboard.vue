@@ -5,6 +5,7 @@ import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
 import KpiCard from '@/components/dashboard/KpiCard.vue';
 import DonutChart from '@/components/dashboard/DonutChart.vue';
+import type { Kpi } from '@/config/dashboard';
 
 interface User {
     id: number;
@@ -34,13 +35,14 @@ interface Props {
 const props = defineProps<Props>();
 const dashboardData = computed(() => props.dashboard);
 const money = (value: number) => '৳ ' + Number(value || 0).toLocaleString('en-BD', { maximumFractionDigits: 2 });
-const dashboardKpis = computed(() => { const m = dashboardData.value.summary; return [
+const dashboardKpis = computed<Kpi[]>(() => { const m = dashboardData.value.summary; return [
  { label: 'Total Revenue', value: money(m.revenue), change: m.revenue_change === null ? 'New' : `${Math.abs(m.revenue_change)}%`, positive: m.revenue_change === null || m.revenue_change >= 0, icon: 'revenue', tone: 'green', spark: [] },
  { label: 'Total Orders', value: Number(m.orders).toLocaleString('en-BD'), change: m.orders_change === null ? 'New' : `${Math.abs(m.orders_change)}%`, positive: m.orders_change === null || m.orders_change >= 0, icon: 'orders', tone: 'blue', spark: [] },
  { label: 'Customers', value: Number(m.customers).toLocaleString('en-BD'), change: m.customers_change === null ? 'New' : `${Math.abs(m.customers_change)}%`, positive: m.customers_change === null || m.customers_change >= 0, icon: 'customers', tone: 'purple', spark: [] },
  { label: 'Average Order Value', value: money(m.average_order_value), change: m.aov_change === null ? 'New' : `${Math.abs(m.aov_change)}%`, positive: m.aov_change === null || m.aov_change >= 0, icon: 'conversion', tone: 'orange', spark: [] },
 ]; });
 const orderStatus = computed(() => { const total = dashboardData.value.order_status.reduce((n: number, x: any) => n + x.value, 0); return dashboardData.value.order_status.map((x: any) => ({...x, percent: total ? `${(x.value / total * 100).toFixed(1)}%` : '0.0%'})); });
+const orderStatusSegments = computed(() => orderStatus.value.map((item: { value: number; tone: string }) => ({ value: Number(item.value), tone: item.tone })));
 const orderStatusTotal = computed(() => orderStatus.value.reduce((sum: number, item: any) => sum + Number(item.value || 0), 0));
 const inventoryStatus = computed(() => { const i = dashboardData.value.inventory; const rows = [{label:'In Stock',value:Math.max(0,i.stock_records-i.low_stock-i.out_of_stock),tone:'success'},{label:'Low Stock',value:i.low_stock,tone:'warning'},{label:'Out of Stock',value:i.out_of_stock,tone:'danger'}]; const total=rows.reduce((n,x)=>n+x.value,0); return rows.map(x=>({...x,percent:total?`${(x.value/total*100).toFixed(1)}%`:'0.0%'})); });
 const topProducts = computed(() => dashboardData.value.top_products.map((x: any) => [x.name, Number(x.sold).toLocaleString('en-BD'), money(x.revenue), '—']));
@@ -121,6 +123,7 @@ const chartSeries = computed(() => {
 });
 
 const selectedChartIndex = ref<number | null>(null);
+function selectChartIndex(index: string | number): void { selectedChartIndex.value = Number(index); }
 const chartMax = computed(() => Math.max(1, ...chartSeries.value.map((point: any) => point.value)));
 const chartBars = computed(() => chartSeries.value.map((point: any) => point.value === 0 ? 0 : Math.max(2, (point.value / chartMax.value) * 100)));
 const chartLinePoints = computed(() => {
@@ -218,7 +221,7 @@ async function toggleTask(task: any): Promise<void> {
             body: JSON.stringify({ status: nextStatus }),
         });
         if (!response.ok) throw new Error('Task could not be updated.');
-        router.reload({ only: ['dashboard'], preserveState: true, preserveScroll: true });
+        router.reload({ only: ['dashboard'] });
     } catch (error) { console.error(error); }
 }
 function runQuickAction(action: any): void {
@@ -229,7 +232,7 @@ function openCalendar(): void { window.dispatchEvent(new Event('workspace:open-c
 function openAnalytics(): void { window.location.href = '/backend/analytics'; }
 function openSettings(): void { window.location.href = '/backend/settings/system'; }
 function focusQuickActions(): void { document.querySelector('#dashboard-quick-actions')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
-function refreshDashboard(): void { router.reload({ only: ['dashboard'], preserveState: true, preserveScroll: true }); }
+function refreshDashboard(): void { router.reload({ only: ['dashboard'] }); }
 onMounted(() => { dashboardRefreshTimer = setInterval(refreshDashboard, 60000); });
 onBeforeUnmount(() => { if (dashboardRefreshTimer) clearInterval(dashboardRefreshTimer); });
 
@@ -401,9 +404,9 @@ function viewStore(): void {
                                         :style="{ height: `${bar}%` }"
                                         :title="`${chartSeries[index].date}: ${chartValue(chartSeries[index].value)}`"
                                         :class="{ 'is-selected': selectedChartIndex === index || (selectedChartIndex === null && index === chartSeries.length - 1) }"
-                                        @mouseenter="selectedChartIndex = index"
-                                        @focus="selectedChartIndex = index"
-                                        @click="selectedChartIndex = index"
+                                        @mouseenter="selectChartIndex(index)"
+                                        @focus="selectChartIndex(index)"
+                                        @click="selectChartIndex(index)"
                                         tabindex="0"
                                         role="button"
                                         :aria-label="`${chartSeries[index].date}: ${chartValue(chartSeries[index].value)} ${chartMetricLabel}`"
@@ -444,10 +447,7 @@ function viewStore(): void {
                             :total="orderStatusTotal.toLocaleString('en-BD')"
                             center-label="All Orders"
                             :segments="
-                                orderStatus.map((item) => ({
-                                    value: item.value,
-                                    tone: item.tone,
-                                }))
+                                orderStatusSegments
                             "
                         />
 
@@ -495,7 +495,7 @@ function viewStore(): void {
                                 >
                                     <td>
                                         <span class="rank">{{
-                                            index + 1
+                                            Number(index) + 1
                                         }}</span>
                                     </td>
                                     <td>

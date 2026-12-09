@@ -5,3 +5,4 @@ export type UiIconName =
   | 'mail' | 'message-circle' | 'phone' | 'user-round' | 'send' | 'info'
   | 'badge-percent' | 'handshake' | 'briefcase-business' | 'building-2'
   | 'file-check' | 'circle-help' | 'history' | 'refresh-ccw' | 'boxes'
+  | 'check' | 'credit-card'

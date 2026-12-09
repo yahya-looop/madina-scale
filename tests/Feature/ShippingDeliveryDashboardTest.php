@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\CourierProvider;
 use App\Models\Module;
 use App\Models\Permission;
 use App\Models\Role;
@@ -10,6 +11,8 @@ use App\Models\SalesOrderShipment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 class ShippingDeliveryDashboardTest extends TestCase
@@ -95,4 +98,84 @@ class ShippingDeliveryDashboardTest extends TestCase
         ])->assertStatus(422);
         $this->assertDatabaseMissing('sales_order_shipment_events', ['sales_order_shipment_id' => $shipment->id, 'provider' => 'manual']);
     }
+
+    public function test_steadfast_booking_uses_encrypted_admin_managed_credentials(): void
+    {
+        ['user' => $user, 'order' => $order] = $this->fixture();
+        CourierProvider::query()->updateOrCreate(['code' => 'steadfast'], [
+            'name' => 'Steadfast',
+            'is_enabled' => true,
+            'priority' => 10,
+            'environment' => 'production',
+            'capabilities' => ['booking', 'tracking', 'cod', 'webhook'],
+            'service_zones' => ['inside_dhaka', 'outside_dhaka', 'remote_special'],
+            'credentials' => [
+                'api_key' => 'admin-managed-api-key',
+                'secret_key' => 'admin-managed-secret-key',
+                'base_url' => 'https://portal.packzy.com/api/v1',
+            ],
+            'settings' => [],
+        ]);
+
+        Http::fake([
+            'portal.packzy.com/api/v1/create_order' => Http::response([
+                'status' => 200,
+                'consignment' => [
+                    'consignment_id' => 987654,
+                    'tracking_code' => 'STF-ADMIN-CONFIG-001',
+                ],
+            ], 200),
+        ]);
+
+        $shipment = app(\App\Services\CourierIntegrationService::class)->book($order, 'steadfast', [
+            'idempotency_key' => 'steadfast-admin-config-'.Str::uuid(),
+            'recipient_name' => $order->customer_name,
+            'recipient_phone' => $order->customer_phone,
+            'recipient_address' => 'House 1, Road 2, Dhaka',
+            'cod_amount' => 100,
+        ], $user->id);
+
+        $this->assertSame('booked', $shipment->status);
+        $this->assertSame('STF-ADMIN-CONFIG-001', $shipment->tracking_code);
+        Http::assertSent(fn ($request): bool =>
+            $request->hasHeader('Api-Key', 'admin-managed-api-key')
+            && $request->hasHeader('Secret-Key', 'admin-managed-secret-key')
+        );
+    }
+
+
+    public function test_steadfast_sandbox_never_falls_back_to_the_production_host(): void
+    {
+        ['user' => $user, 'order' => $order] = $this->fixture();
+        CourierProvider::query()->updateOrCreate(['code' => 'steadfast'], [
+            'name' => 'Steadfast',
+            'is_enabled' => true,
+            'priority' => 10,
+            'environment' => 'sandbox',
+            'capabilities' => ['booking', 'tracking', 'cod'],
+            'service_zones' => ['inside_dhaka'],
+            'credentials' => [
+                'api_key' => 'sandbox-api-key',
+                'secret_key' => 'sandbox-secret-key',
+            ],
+            'settings' => [],
+        ]);
+
+        Http::fake();
+
+        try {
+            app(\App\Services\CourierIntegrationService::class)->book($order, 'steadfast', [
+                'idempotency_key' => 'steadfast-sandbox-'.Str::uuid(),
+                'recipient_name' => $order->customer_name,
+                'recipient_phone' => $order->customer_phone,
+                'recipient_address' => 'House 1, Road 2, Dhaka',
+                'cod_amount' => 100,
+            ], $user->id);
+            $this->fail('A sandbox provider without an explicit sandbox host must not book against the production host.');
+        } catch (ValidationException) {
+            Http::assertNothingSent();
+        }
+    }
+
+
 }
