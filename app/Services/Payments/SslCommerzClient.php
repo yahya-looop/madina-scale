@@ -2,22 +2,58 @@
 
 namespace App\Services\Payments;
 
+use App\Models\PaymentGatewayConfig;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use RuntimeException;
 
 class SslCommerzClient
 {
     public function configured(): bool
     {
-        return filled(config('sslcommerz.store_id'))
-            && filled(config('sslcommerz.store_password'))
-            && in_array(config('sslcommerz.mode'), ['sandbox', 'live'], true);
+        $settings = $this->settings();
+
+        return ($settings['is_enabled'] ?? true) === true
+            && filled($settings['store_id'] ?? null)
+            && filled($settings['store_password'] ?? null)
+            && in_array($settings['mode'] ?? null, ['sandbox', 'live'], true);
     }
 
-    private function host(): string
+    /**
+     * Admin-managed credentials are authoritative once saved. The legacy
+     * environment configuration remains a fallback for existing installations
+     * that have not yet migrated their merchant credentials into the Admin API.
+     *
+     * @return array<string, mixed>
+     */
+    private function settings(): array
     {
-        return config('sslcommerz.mode') === 'live'
+        $managed = Schema::hasTable('payment_gateway_configs')
+            ? PaymentGatewayConfig::query()->where('provider', 'sslcommerz')->first()
+            : null;
+        if ($managed) {
+            $credentials = is_array($managed->credentials) ? $managed->credentials : [];
+
+            return [
+                'is_enabled' => (bool) $managed->is_enabled,
+                'store_id' => $credentials['store_id'] ?? null,
+                'store_password' => $credentials['store_password'] ?? null,
+                'mode' => $managed->environment,
+            ];
+        }
+
+        return [
+            'is_enabled' => true,
+            'store_id' => config('sslcommerz.store_id'),
+            'store_password' => config('sslcommerz.store_password'),
+            'mode' => config('sslcommerz.mode', 'sandbox'),
+        ];
+    }
+
+    private function host(?string $mode = null): string
+    {
+        return ($mode ?? $this->settings()['mode'] ?? 'sandbox') === 'live'
             ? 'https://securepay.sslcommerz.com'
             : 'https://sandbox.sslcommerz.com';
     }
@@ -28,10 +64,13 @@ class SslCommerzClient
      */
     public function createSession(array $payload): array
     {
+        $settings = $this->settings();
+        $this->assertConfigured($settings);
+
         return $this->post('/gwprocess/v4/api.php', $payload + [
-            'store_id' => config('sslcommerz.store_id'),
-            'store_passwd' => config('sslcommerz.store_password'),
-        ]);
+            'store_id' => $settings['store_id'],
+            'store_passwd' => $settings['store_password'],
+        ], (string) $settings['mode']);
     }
 
     /**
@@ -39,12 +78,15 @@ class SslCommerzClient
      */
     public function validate(string $validationId): array
     {
+        $settings = $this->settings();
+        $this->assertConfigured($settings);
+
         return $this->get('/validator/api/validationserverAPI.php', [
             'val_id' => $validationId,
-            'store_id' => config('sslcommerz.store_id'),
-            'store_passwd' => config('sslcommerz.store_password'),
+            'store_id' => $settings['store_id'],
+            'store_passwd' => $settings['store_password'],
             'format' => 'json',
-        ]);
+        ], (string) $settings['mode']);
     }
 
     /**
@@ -55,12 +97,15 @@ class SslCommerzClient
      */
     public function transactionStatus(string $transactionId): array
     {
+        $settings = $this->settings();
+        $this->assertConfigured($settings);
+
         return $this->get('/validator/api/merchantTransIDvalidationAPI.php', [
             'tran_id' => $transactionId,
-            'store_id' => config('sslcommerz.store_id'),
-            'store_passwd' => config('sslcommerz.store_password'),
+            'store_id' => $settings['store_id'],
+            'store_passwd' => $settings['store_password'],
             'format' => 'json',
-        ]);
+        ], (string) $settings['mode']);
     }
 
     /**
@@ -70,15 +115,18 @@ class SslCommerzClient
      */
     public function initiateRefund(string $bankTransactionId, string $amount, string $remarks, string $reference): array
     {
+        $settings = $this->settings();
+        $this->assertConfigured($settings);
+
         return $this->get('/validator/api/merchantTransIDvalidationAPI.php', [
             'bank_tran_id' => $bankTransactionId,
             'refund_amount' => $amount,
             'refund_remarks' => $remarks,
             'refe_id' => $reference,
-            'store_id' => config('sslcommerz.store_id'),
-            'store_passwd' => config('sslcommerz.store_password'),
+            'store_id' => $settings['store_id'],
+            'store_passwd' => $settings['store_password'],
             'format' => 'json',
-        ]);
+        ], (string) $settings['mode']);
     }
 
     /**
@@ -86,26 +134,42 @@ class SslCommerzClient
      */
     public function refundStatus(string $refundReference): array
     {
+        $settings = $this->settings();
+        $this->assertConfigured($settings);
+
         return $this->get('/validator/api/merchantTransIDvalidationAPI.php', [
             'refund_ref_id' => $refundReference,
-            'store_id' => config('sslcommerz.store_id'),
-            'store_passwd' => config('sslcommerz.store_password'),
+            'store_id' => $settings['store_id'],
+            'store_passwd' => $settings['store_password'],
             'format' => 'json',
-        ]);
+        ], (string) $settings['mode']);
+    }
+
+    /** @param array<string, mixed> $settings */
+    private function assertConfigured(array $settings): void
+    {
+        if (
+            ($settings['is_enabled'] ?? true) !== true
+            || blank($settings['store_id'] ?? null)
+            || blank($settings['store_password'] ?? null)
+            || ! in_array($settings['mode'] ?? null, ['sandbox', 'live'], true)
+        ) {
+            throw new RuntimeException('SSLCommerz is not enabled or its merchant credentials are incomplete.');
+        }
     }
 
     /**
      * @param array<string, mixed> $payload
      * @return array<string, mixed>
      */
-    private function post(string $path, array $payload): array
+    private function post(string $path, array $payload, string $mode): array
     {
         try {
             $response = Http::asForm()
                 ->acceptJson()
                 ->connectTimeout(10)
                 ->timeout(config('sslcommerz.timeout', 30))
-                ->post($this->host().$path, $payload);
+                ->post($this->host($mode).$path, $payload);
         } catch (ConnectionException $exception) {
             throw new RuntimeException('Could not connect to the payment gateway. Please retry or choose another payment method.', 0, $exception);
         }
@@ -126,13 +190,13 @@ class SslCommerzClient
      * @param array<string, string> $query
      * @return array<string, mixed>
      */
-    private function get(string $path, array $query): array
+    private function get(string $path, array $query, string $mode): array
     {
         try {
             $response = Http::acceptJson()
                 ->connectTimeout(10)
                 ->timeout(config('sslcommerz.timeout', 30))
-                ->get($this->host().$path, $query);
+                ->get($this->host($mode).$path, $query);
         } catch (ConnectionException $exception) {
             throw new RuntimeException('Could not connect to the payment gateway for verification.', 0, $exception);
         }

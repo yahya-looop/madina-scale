@@ -27,7 +27,7 @@ class SslCommerzSettlementCsvParser
         }
 
         try {
-            $header = fgetcsv($handle);
+            $header = fgetcsv($handle, null, ',', '"', '');
             if (! is_array($header)) {
                 throw ValidationException::withMessages(['file' => 'The settlement CSV is empty.']);
             }
@@ -43,7 +43,7 @@ class SslCommerzSettlementCsvParser
             $rows = [];
             $references = [];
             $lineNumber = 1;
-            while (($values = fgetcsv($handle)) !== false) {
+            while (($values = fgetcsv($handle, null, ',', '"', '')) !== false) {
                 $lineNumber++;
                 if ($values === [null] || $values === []) {
                     continue;

@@ -33,6 +33,33 @@ initial storefront shipping tariffs only when those keys do not already exist.
 
 ## SSLCommerz merchant configuration
 
+After migration `2026_12_09_000001_create_payment_gateway_configs_table.php`,
+the Admin-managed merchant configuration API is available to staff with
+`system.payments.view` / `system.payments.update` permissions:
+
+- `GET /api/v1/backend/payments/gateway-config/sslcommerz`
+- `PUT /api/v1/backend/payments/gateway-config/sslcommerz`
+
+The update payload accepts `is_enabled`, `environment` (`sandbox` or `live`),
+`store_id`, and `store_password`. The Store ID and Store Password are stored
+using Laravel's encrypted array cast. The API returns only credential-presence
+flags and a masked Store ID; it never returns the password. Omitting a password
+on an update preserves the previously saved value. A saved Admin-managed record
+is authoritative, including when disabled. Legacy `.env` values are used only
+until the first Admin-managed record is saved.
+
+Example request (send over HTTPS and never place the password in frontend
+source or logs):
+
+```json
+{
+  "is_enabled": true,
+  "environment": "sandbox",
+  "store_id": "YOUR_STORE_ID",
+  "store_password": "YOUR_STORE_PASSWORD"
+}
+```
+
 The following callback URLs are registered with the gateway automatically
 from `APP_URL`:
 

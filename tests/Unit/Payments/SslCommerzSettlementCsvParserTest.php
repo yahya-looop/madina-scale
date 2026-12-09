@@ -1,8 +1,11 @@
+
 <?php
 
 use App\Services\Payments\SslCommerzSettlementCsvParser;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Validation\ValidationException;
+
+uses(Tests\TestCase::class);
 
 beforeEach(function (): void {
     $this->parser = new SslCommerzSettlementCsvParser();
@@ -14,7 +17,11 @@ it('parses payment and refund rows with exact net calculations', function (): vo
         'payment,MS20261209ABC,1000.00,25.00,0.00,975.00',
         'refund,MSRF20261209XYZ,0.00,0.00,100.00,-100.00',
     ]);
-    $file = UploadedFile::fake()->createWithContent('ssl-settlement.csv', $csv);
+
+    $file = UploadedFile::fake()->createWithContent(
+        'ssl-settlement.csv',
+        $csv
+    );
 
     $rows = $this->parser->parse($file);
 
@@ -25,13 +32,16 @@ it('parses payment and refund rows with exact net calculations', function (): vo
         ->and($rows[1]['net_amount'])->toBe('-100.00');
 });
 
-
 it('includes a refund processing fee in the negative settlement net', function (): void {
     $csv = implode("\n", [
         'type,reference,gross_amount,fee_amount,refund_amount,net_amount',
         'refund,MSRF-FEE,0.00,5.00,100.00,-105.00',
     ]);
-    $file = UploadedFile::fake()->createWithContent('ssl-settlement.csv', $csv);
+
+    $file = UploadedFile::fake()->createWithContent(
+        'ssl-settlement.csv',
+        $csv
+    );
 
     $rows = $this->parser->parse($file);
 
@@ -42,10 +52,11 @@ it('includes a refund processing fee in the negative settlement net', function (
 it('rejects a statement with unexpected headers', function (): void {
     $file = UploadedFile::fake()->createWithContent(
         'ssl-settlement.csv',
-        "transaction_id,amount\nMS123,100.00",
+        "transaction_id,amount\nMS123,100.00"
     );
 
-    expect(fn () => $this->parser->parse($file))->toThrow(ValidationException::class);
+    expect(fn () => $this->parser->parse($file))
+        ->toThrow(ValidationException::class);
 });
 
 it('rejects duplicate statement references', function (): void {
@@ -54,9 +65,14 @@ it('rejects duplicate statement references', function (): void {
         'payment,MS-DUP,100.00,2.00,0.00,98.00',
         'payment,MS-DUP,100.00,2.00,0.00,98.00',
     ]);
-    $file = UploadedFile::fake()->createWithContent('ssl-settlement.csv', $csv);
 
-    expect(fn () => $this->parser->parse($file))->toThrow(ValidationException::class);
+    $file = UploadedFile::fake()->createWithContent(
+        'ssl-settlement.csv',
+        $csv
+    );
+
+    expect(fn () => $this->parser->parse($file))
+        ->toThrow(ValidationException::class);
 });
 
 it('rejects a row whose net amount does not match its gross, fee and refund values', function (): void {
@@ -64,9 +80,14 @@ it('rejects a row whose net amount does not match its gross, fee and refund valu
         'type,reference,gross_amount,fee_amount,refund_amount,net_amount',
         'payment,MS-NET,100.00,2.00,0.00,99.00',
     ]);
-    $file = UploadedFile::fake()->createWithContent('ssl-settlement.csv', $csv);
 
-    expect(fn () => $this->parser->parse($file))->toThrow(ValidationException::class);
+    $file = UploadedFile::fake()->createWithContent(
+        'ssl-settlement.csv',
+        $csv
+    );
+
+    expect(fn () => $this->parser->parse($file))
+        ->toThrow(ValidationException::class);
 });
 
 it('rejects malformed and negative gross or fee values', function (): void {
@@ -74,7 +95,12 @@ it('rejects malformed and negative gross or fee values', function (): void {
         'type,reference,gross_amount,fee_amount,refund_amount,net_amount',
         'payment,MS-BAD,-100.00,2.00,0.00,-102.00',
     ]);
-    $file = UploadedFile::fake()->createWithContent('ssl-settlement.csv', $csv);
 
-    expect(fn () => $this->parser->parse($file))->toThrow(ValidationException::class);
+    $file = UploadedFile::fake()->createWithContent(
+        'ssl-settlement.csv',
+        $csv
+    );
+
+    expect(fn () => $this->parser->parse($file))
+        ->toThrow(ValidationException::class);
 });

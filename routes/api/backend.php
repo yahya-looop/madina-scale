@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\MessagingController;
+use App\Http\Controllers\PaymentGatewayConfigController;
 use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\ApiProviderController;
 use App\Http\Controllers\AttributeController;
@@ -244,6 +245,8 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::put('/warranty-service/tickets/{ticket}', [WarrantyServiceController::class, 'updateTicket']);
     Route::post('/warranty-service/tickets/{ticket}/parts', [WarrantyServiceController::class, 'addPart'])->middleware('permission:system.warranty.process');
 
+    Route::get('/payments/gateway-config/sslcommerz', [PaymentGatewayConfigController::class, 'show'])->middleware('permission:system.payments.view');
+    Route::put('/payments/gateway-config/sslcommerz', [PaymentGatewayConfigController::class, 'update'])->middleware('permission:system.payments.update');
     Route::get('/payments', [PaymentController::class, 'index'])->middleware('permission:system.payments.view');
     Route::get('/payments/options', [PaymentController::class, 'options'])->middleware('permission:system.payments.view');
     Route::get('/payments/storefront-bank-transfers', [PaymentController::class, 'storefrontBankTransfers'])->middleware('permission:system.payments.view');

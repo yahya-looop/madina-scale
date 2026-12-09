@@ -8,6 +8,7 @@ use App\Models\Role;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderPhoneVerification;
 use App\Models\SalesOrderShipment;
+use App\Models\CourierProvider;
 use App\Models\User;
 use App\Services\OrderPhoneVerificationService;
 use App\Services\OrderRiskService;
@@ -163,6 +164,23 @@ class OrderRiskAndMessagingTest extends TestCase
             'status' => 'success',
             'consignment' => ['tracking_code' => 'TRACK-RETRY-1', 'consignment_id' => 'CONS-RETRY-1'],
         ], 200)]);
+
+        // The courier provider migration seeds a managed Steadfast row.
+        // Managed credentials are authoritative over legacy .env config.
+        CourierProvider::query()->updateOrCreate(
+            ['code' => 'steadfast'],
+            [
+                'name' => 'Steadfast',
+                'is_enabled' => true,
+                'environment' => 'production',
+                'credentials' => [
+                    'api_key' => 'test-key',
+                    'secret_key' => 'test-secret',
+                    'base_url' => 'https://courier.test/api',
+                ],
+                'settings' => [],
+            ],
+        );
 
         $order = $this->makeOrder('01711111111', 'confirmed');
         $user = $this->shipmentManager($order);
