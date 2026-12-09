@@ -36,8 +36,11 @@ class StorefrontPaymentService
             throw new RuntimeException('Online payment is not configured. Please choose Cash on Delivery or try again later.');
         }
 
-        if ($order->currency !== 'BDT' || bccomp((string) $order->grand_total, '1.00', 2) < 0) {
-            throw new RuntimeException('SSLCommerz checkout requires a supported BDT order total of at least ৳1.00.');
+        if (
+            $order->currency !== 'BDT'
+            || bccomp((string) $order->grand_total, '10.00', 2) < 0
+        ) {
+            throw new RuntimeException('SSLCommerz checkout requires a BDT payment amount of at least ৳10.00.');
         }
 
         $paidBefore = (string) DB::table('payment_allocations')
@@ -149,8 +152,41 @@ class StorefrontPaymentService
             $order->refresh();
         }
 
-        $paymentAmount = $collectingBalance ? $remainingBefore : $this->configuredAdvanceAmount($order);
+        // SSLCOMMERZ v4 permits BDT 10.00–500,000.00 per transaction.
+        // Collect a large remaining balance in multiple capped installments;
+        // never silently reduce the initially configured advance/full amount.
+        if ($collectingBalance && bccomp($remainingBefore, '500000.00', 2) > 0) {
+            // Leave at least the provider's minimum transaction amount for a
+            // later balance payment when the amount is only slightly above
+            // the per-transaction ceiling.
+            $largestSafeInstallment = bcsub($remainingBefore, '10.00', 2);
+            $paymentAmount = bccomp($largestSafeInstallment, '500000.00', 2) > 0
+                ? '500000.00'
+                : $largestSafeInstallment;
+        } else {
+            $paymentAmount = $collectingBalance
+                ? $remainingBefore
+                : $this->configuredAdvanceAmount($order);
+        }
+
+        if (
+            bccomp($paymentAmount, '10.00', 2) < 0
+            || bccomp($paymentAmount, '500000.00', 2) > 0
+        ) {
+            throw new RuntimeException(
+                'Each SSLCommerz payment must be between ৳10.00 and ৳500,000.00. Configure a smaller advance for larger orders or collect the remaining balance in separate payments.'
+            );
+        }
+
         $remainingDue = bcsub($remainingBefore, $paymentAmount, 2);
+        if (
+            bccomp($remainingDue, '0.00', 2) > 0
+            && bccomp($remainingDue, '10.00', 2) < 0
+        ) {
+            throw new RuntimeException(
+                'The configured advance would leave less than SSLCommerz’s ৳10.00 minimum balance. Adjust the advance amount so the remaining balance is either zero or at least ৳10.00.'
+            );
+        }
 
         $transactionId = 'MS'.now()->format('ymdHis').Str::upper(Str::random(10));
         try {
@@ -308,18 +344,9 @@ class StorefrontPaymentService
             && bccomp($verifiedAmount, (string) $attempt->amount, 2) === 0;
 
         if (! $matches) {
-            $attempt->forceFill([
-                'status' => 'verification_failed',
-                'gateway_status' => $gatewayStatus ?: 'INVALID',
-                'gateway_reference' => $verified['bank_tran_id'] ?? null,
-                'gateway_response' => [
-                    'status' => $gatewayStatus,
-                    'tran_id' => $verifiedTransaction,
-                    'amount' => $verifiedAmount,
-                    'currency' => $verifiedCurrency,
-                ],
-            ])->save();
-
+            // A malformed/forged callback must not mutate the payment attempt.
+            // In particular, it must never downgrade an already verified
+            // payment or block its settlement/refund workflow.
             return false;
         }
 
@@ -633,7 +660,19 @@ class StorefrontPaymentService
                 ->where('transaction_id', $transactionId)
                 ->lockForUpdate()
                 ->first();
-            if (! $attempt || in_array($attempt->status, ['verified', 'manual_review'], true)) {
+            if (
+                ! $attempt
+                || ! in_array($status, ['failed', 'cancelled'], true)
+                || in_array($attempt->status, [
+                    'verified',
+                    'manual_review',
+                    'partially_refunded',
+                    'refunded',
+                    'verification_failed',
+                    'failed',
+                    'cancelled',
+                ], true)
+            ) {
                 return;
             }
 

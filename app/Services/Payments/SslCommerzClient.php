@@ -100,12 +100,52 @@ class SslCommerzClient
         $settings = $this->settings();
         $this->assertConfigured($settings);
 
-        return $this->get('/validator/api/merchantTransIDvalidationAPI.php', [
+        $response = $this->get('/validator/api/merchantTransIDvalidationAPI.php', [
             'tran_id' => $transactionId,
             'store_id' => $settings['store_id'],
             'store_passwd' => $settings['store_password'],
             'format' => 'json',
         ], (string) $settings['mode']);
+
+        // The v4 transaction-ID query returns an `element` array, not a
+        // single top-level status/val_id pair. Normalize the matching result
+        // for the payment service, preferring any successful transaction
+        // over pending/failed rows returned for the same merchant reference.
+        $elements = $response['element'] ?? null;
+        if (! is_array($elements)) {
+            return $response;
+        }
+
+        $matching = array_values(array_filter(
+            $elements,
+            fn ($element): bool => is_array($element)
+                && hash_equals($transactionId, (string) ($element['tran_id'] ?? '')),
+        ));
+
+        if ($matching === []) {
+            return array_merge($response, [
+                'status' => 'NOT_FOUND',
+                'tran_id' => $transactionId,
+            ]);
+        }
+
+        $priority = [
+            'VALID' => 0,
+            'VALIDATED' => 0,
+            'PENDING' => 1,
+            'FAILED' => 2,
+        ];
+
+        usort(
+            $matching,
+            fn (array $left, array $right): int =>
+                ($priority[strtoupper((string) ($left['status'] ?? ''))] ?? 3)
+                <=> ($priority[strtoupper((string) ($right['status'] ?? ''))] ?? 3),
+        );
+
+        return array_merge($response, $matching[0], [
+            'no_of_trans_found' => count($matching),
+        ]);
     }
 
     /**
@@ -120,6 +160,9 @@ class SslCommerzClient
 
         return $this->get('/validator/api/merchantTransIDvalidationAPI.php', [
             'bank_tran_id' => $bankTransactionId,
+            // SSLCOMMERZ v4 requires a merchant-generated refund transaction
+            // ID (introduced in the provider's 2025 API update).
+            'refund_trans_id' => $reference,
             'refund_amount' => $amount,
             'refund_remarks' => $remarks,
             'refe_id' => $reference,

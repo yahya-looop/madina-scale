@@ -80,4 +80,72 @@ class SslCommerzClientTest extends TestCase
             && str_contains($request->url(), 'store_id=sandbox-store')
         );
     }
+
+
+    public function test_transaction_query_normalizes_the_v4_element_array_and_prefers_a_successful_transaction(): void
+    {
+        config()->set('sslcommerz.store_id', 'sandbox-store');
+        config()->set('sslcommerz.store_password', 'sandbox-secret');
+        config()->set('sslcommerz.mode', 'sandbox');
+        Http::fake([
+            'https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php*' => Http::response([
+                'APIConnect' => 'DONE',
+                'no_of_trans_found' => 2,
+                'element' => [
+                    [
+                        'tran_id' => 'MS-TEST-004',
+                        'status' => 'FAILED',
+                        'val_id' => '',
+                    ],
+                    [
+                        'tran_id' => 'MS-TEST-004',
+                        'status' => 'VALIDATED',
+                        'val_id' => 'validation-success',
+                        'amount' => '250.00',
+                        'currency_type' => 'BDT',
+                    ],
+                ],
+            ]),
+        ]);
+
+        $response = app(SslCommerzClient::class)->transactionStatus('MS-TEST-004');
+
+        $this->assertSame('VALIDATED', $response['status']);
+        $this->assertSame('validation-success', $response['val_id']);
+        $this->assertSame('MS-TEST-004', $response['tran_id']);
+        $this->assertSame(2, $response['no_of_trans_found']);
+    }
+
+    public function test_refund_initiation_sends_the_required_refund_transaction_id(): void
+    {
+        config()->set('sslcommerz.store_id', 'sandbox-store');
+        config()->set('sslcommerz.store_password', 'sandbox-secret');
+        config()->set('sslcommerz.mode', 'sandbox');
+        Http::fake([
+            'https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php*' => Http::response([
+                'APIConnect' => 'DONE',
+                'status' => 'success',
+                'refund_ref_id' => 'REFUND-PROVIDER-001',
+            ]),
+        ]);
+
+        $response = app(SslCommerzClient::class)->initiateRefund(
+            'BANK-TRANSACTION-001',
+            '50.00',
+            'Customer return',
+            'MSRF260101ABC12345',
+        );
+
+        $this->assertSame('success', $response['status']);
+        Http::assertSent(function (Request $request): bool {
+            parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+
+            return str_starts_with($request->url(), 'https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php')
+                && ($query['bank_tran_id'] ?? null) === 'BANK-TRANSACTION-001'
+                && ($query['refund_trans_id'] ?? null) === 'MSRF260101ABC12345'
+                && ($query['refund_amount'] ?? null) === '50.00'
+                && ($query['store_id'] ?? null) === 'sandbox-store';
+        });
+    }
+
 }

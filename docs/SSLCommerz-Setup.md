@@ -4,6 +4,8 @@ This integration uses the SSLCommerz hosted checkout API v4. The browser is
 redirected to the gateway; credentials and transaction verification remain in
 Laravel.
 
+Provider reference: https://developer.sslcommerz.com/doc/v4/ (session, transaction query, validation and refund API contracts).
+
 ## Environment
 
 Add these values to the Laravel server `.env` only:
@@ -97,6 +99,27 @@ Gateway payment attempts and refunds are visible through the staff API:
 `POST /api/v1/storefront/payments/sslcommerz/retry` and is bound to the last
 checkout order and phone in the current Laravel session.
 
+## Provider transaction limits and transaction queries
+
+SSLCOMMERZ v4 documents a BDT transaction range of **৳10.00 to ৳500,000.00**
+per payment attempt and a maximum 30-character merchant transaction ID.
+MADINA validates the amount before creating a payment attempt. A configured
+initial full/advance amount outside this range is rejected; a remaining
+balance above ৳500,000 is collected in separate payment attempts. A partial
+advance must not leave a positive balance below ৳10.00, because that balance
+cannot be collected through the provider.
+
+The transaction-ID query endpoint returns a list in `element[]`, not a
+single top-level transaction. The Laravel adapter selects a matching
+`tran_id` and prioritizes a successful `VALID` / `VALIDATED` result before
+pending or failed rows. This is required to resolve a delayed or ambiguous
+checkout attempt safely.
+
+Refund initiation sends both the local `refund_trans_id` (required by the
+provider's updated v4 refund API) and the reconciliation `refe_id`. Refund
+completion remains pending until the provider's refund-status query confirms
+the final result.
+
 ## Advance-payment policy
 
 The default is full prepayment:
@@ -146,7 +169,7 @@ Do not enable live mode until these checks pass in the actual merchant
 sandbox/account. SSLCommerz credentials are not included in the patch.
 
 
-## Settlement reconciliation (G-3)
+## Settlement reconciliation (G-4)
 
 The ERP Payments workspace includes an **SSLCommerz settlement reconciliation** section.
 
