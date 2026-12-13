@@ -66,7 +66,8 @@ class StorefrontCartController extends Controller
             : 0.0;
         $zone = $this->resolveDeliveryZone((string) ($data['district'] ?? ''), (string) ($data['area'] ?? ''));
 
-        $quote = $courierRates->quote($zone, $weight, $codAmount);
+        $location = Location::query()->active()->orderByDesc('is_primary')->orderBy('id')->first();
+        $quote = $courierRates->quote($zone, $weight, $codAmount, null, $location?->id);
         $quote = $this->applyStorefrontDeliveryCharge(
             $quote,
             $zone,
@@ -141,13 +142,13 @@ class StorefrontCartController extends Controller
         $codAmount = $data['payment_method'] === 'cash_on_delivery'
             ? (float) collect($cart)->sum(fn (array $item): float => (float) $item['price'] * (int) $item['quantity'])
             : 0.0;
-        $deliveryQuote = $courierRates->quote($deliveryZone, $parcelWeightGrams, $codAmount, $courierCode);
-        $deliveryQuote = $this->applyStorefrontDeliveryCharge($deliveryQuote, $deliveryZone, $data['payment_method']);
-        $assignedCourierCode = $courierCode ?: $deliveryQuote['recommended_provider_code'];
         $location = Location::query()->active()->orderByDesc('is_primary')->orderBy('id')->first();
         if (! $location) {
             throw ValidationException::withMessages(['cart' => 'এই মুহূর্তে অর্ডার নেওয়া সম্ভব হচ্ছে না। অনুগ্রহ করে পরে চেষ্টা করুন।']);
         }
+        $deliveryQuote = $courierRates->quote($deliveryZone, $parcelWeightGrams, $codAmount, $courierCode, (int) $location->id);
+        $deliveryQuote = $this->applyStorefrontDeliveryCharge($deliveryQuote, $deliveryZone, $data['payment_method']);
+        $assignedCourierCode = $courierCode ?: $deliveryQuote['recommended_provider_code'];
 
         $phone = preg_replace('/\D+/', '', $data['customer_phone']) ?? '';
         if (strlen($phone) === 13 && str_starts_with($phone, '880')) {

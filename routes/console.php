@@ -170,6 +170,7 @@ Artisan::command('inventory:dispatch-transfer-notifications {--limit=100}', func
 
 Schedule::command('inventory:expire-reservations')->everyMinute()->withoutOverlapping();
 Schedule::command('inventory:dispatch-transfer-notifications')->everyMinute()->withoutOverlapping();
+Schedule::command('couriers:sync-steadfast --limit=100')->everyTenMinutes()->withoutOverlapping();
 
 Artisan::command('media:audit', function (): void {
     $disk = Storage::disk('public');

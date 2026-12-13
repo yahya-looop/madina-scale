@@ -77,8 +77,50 @@ class PaymentGatewayConfigApiTest extends TestCase
             ->assertJsonMissingPath('data.store_password');
     }
 
+    public function test_live_sslcommerz_requires_public_https_origins(): void
+    {
+        config([
+            'app.url' => 'http://localhost:8001',
+            'sslcommerz.frontend_url' => 'http://localhost:8000',
+        ]);
+        $user = $this->paymentAdmin();
+
+        $this->actingAs($user)->putJson('/api/v1/backend/payments/gateway-config/sslcommerz', [
+            'is_enabled' => true,
+            'environment' => 'live',
+            'store_id' => 'madina-live-store',
+            'store_password' => 'live-secret',
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('environment');
+
+        $this->assertDatabaseMissing('payment_gateway_configs', ['provider' => 'sslcommerz']);
+    }
+
+    public function test_live_sslcommerz_can_be_enabled_with_public_https_origins(): void
+    {
+        config([
+            'app.url' => 'https://api.madina.example',
+            'sslcommerz.frontend_url' => 'https://shop.madina.example',
+        ]);
+        $user = $this->paymentAdmin();
+
+        $this->actingAs($user)->putJson('/api/v1/backend/payments/gateway-config/sslcommerz', [
+            'is_enabled' => true,
+            'environment' => 'live',
+            'store_id' => 'madina-live-store',
+            'store_password' => 'live-secret',
+        ])->assertOk()
+            ->assertJsonPath('data.environment', 'live')
+            ->assertJsonPath('data.is_enabled', true);
+    }
+
     public function test_sslcommerz_cannot_be_enabled_without_both_merchant_credentials(): void
     {
+        // Isolate credential validation from the separate Live HTTPS guard.
+        config([
+            'app.url' => 'https://api.madina.example',
+            'sslcommerz.frontend_url' => 'https://shop.madina.example',
+        ]);
         $user = $this->paymentAdmin();
 
         $this->actingAs($user)->putJson('/api/v1/backend/payments/gateway-config/sslcommerz', [

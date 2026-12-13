@@ -44,6 +44,7 @@ use App\Http\Controllers\SalesReturnController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\ShippingDeliveryController;
 use App\Http\Controllers\CourierProviderController;
+use App\Http\Controllers\CourierCodSettlementController;
 use App\Http\Controllers\UnitController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\WarrantyServiceController;
@@ -189,6 +190,10 @@ Route::middleware(['web', 'auth'])->group(function () {
         ->middleware('permission:system.orders.shipment.manage');
     Route::post('/orders/{order}/shipments/{shipment}/retry', [OrderOperationsController::class, 'retryShipment'])
         ->middleware('permission:system.orders.shipment.manage');
+    Route::post('/orders/{order}/shipments/manual', [OrderOperationsController::class, 'manualBookShipment'])
+        ->middleware('permission:system.orders.shipment.manage');
+    Route::post('/orders/{order}/shipments/{shipment}/return-request', [OrderOperationsController::class, 'requestShipmentReturn'])
+        ->middleware('permission:system.orders.shipment.manage');
 
     /*
     |--------------------------------------------------------------------------
@@ -293,10 +298,18 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::post('/shipping/courier-providers', [CourierProviderController::class, 'store'])->middleware('permission:system.shipping.update');
     Route::put('/shipping/courier-providers/{provider}', [CourierProviderController::class, 'update'])->middleware('permission:system.shipping.update');
     Route::post('/shipping/courier-providers/{provider}/test-connection', [CourierProviderController::class, 'testConnection'])->middleware('permission:system.shipping.update');
+    Route::put('/shipping/courier-providers/{provider}/locations/{location}', [CourierProviderController::class, 'updateLocationSettings'])->middleware('permission:system.shipping.update');
+    Route::delete('/shipping/courier-providers/{provider}/locations/{location}', [CourierProviderController::class, 'resetLocationSettings'])->middleware('permission:system.shipping.update');
     Route::delete('/shipping/courier-providers/{provider}', [CourierProviderController::class, 'destroy'])->middleware('permission:system.shipping.update');
     Route::get('/shipping/overview', [ShippingDeliveryController::class, 'index'])->middleware('permission:system.shipping.view');
     Route::get('/shipping/shipments/{shipment}/events', [ShippingDeliveryController::class, 'events'])->middleware('permission:system.shipping.view');
     Route::patch('/shipping/shipments/{shipment}/status', [ShippingDeliveryController::class, 'updateStatus'])->middleware('permission:system.shipping.delivery.manage');
+    Route::post('/shipping/shipments/{shipment}/sync-tracking', [ShippingDeliveryController::class, 'syncTracking'])->middleware('permission:system.shipping.delivery.manage');
+    Route::get('/shipping/cod-settlements', [CourierCodSettlementController::class, 'index'])->middleware('permission:system.shipping.view');
+    Route::get('/shipping/cod-settlements/{settlement}', [CourierCodSettlementController::class, 'show'])->middleware('permission:system.shipping.view');
+    Route::post('/shipping/cod-settlements/import', [CourierCodSettlementController::class, 'import'])->middleware('permission:system.shipping.delivery.manage');
+    Route::post('/shipping/cod-settlements/{settlement}/lines/{line}/match', [CourierCodSettlementController::class, 'matchLine'])->middleware('permission:system.shipping.delivery.manage');
+    Route::post('/shipping/cod-settlements/{settlement}/reconcile', [CourierCodSettlementController::class, 'reconcile'])->middleware('permission:system.shipping.delivery.manage');
 
     Route::get('/sales-returns', [SalesReturnController::class, 'index'])->middleware('permission:system.sales_returns.view');
     Route::get('/sales-returns/options', [SalesReturnController::class, 'options'])->middleware('permission:system.sales_returns.create');

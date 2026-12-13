@@ -250,6 +250,7 @@ class PaymentController extends Controller
                 'currency' => $attempt->currency,
                 'status' => $attempt->status,
                 'gateway_status' => $attempt->gateway_status,
+                'financial_transaction_id' => $attempt->financial_transaction_id,
                 'verified_at' => $attempt->verified_at?->toIso8601String(),
                 'order' => $attempt->order,
                 'refunds' => $attempt->refunds->map(fn ($refund): array => [

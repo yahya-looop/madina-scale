@@ -7,6 +7,17 @@ import Icon from '@/components/dashboard/Icon.vue';
 interface Props {
     userName?: string;
     userEmail?: string;
+    canManagePayments?: boolean;
+}
+interface GatewayConfig {
+    provider: string;
+    is_enabled: boolean;
+    environment: 'sandbox' | 'live';
+    has_store_id: boolean;
+    masked_store_id: string | null;
+    has_store_password: boolean;
+    source: 'admin_managed' | 'environment_fallback';
+    updated_at: string | null;
 }
 interface Location {
     id: number;
@@ -89,6 +100,8 @@ interface GatewayAttempt {
     gateway_reference: string | null;
     amount: string;
     status: string;
+    gateway_status?: string | null;
+    financial_transaction_id?: number | null;
     order: {
         order_number: string;
         customer_name: string;
@@ -113,6 +126,7 @@ interface Payment {
 const props = withDefaults(defineProps<Props>(), {
     userName: '',
     userEmail: '',
+    canManagePayments: false,
 });
 const loading = ref(false);
 const saving = ref(false);
@@ -121,6 +135,13 @@ const success = ref('');
 const payments = ref<Payment[]>([]);
 const bankTransfers = ref<BankTransfer[]>([]);
 const gatewayAttempts = ref<GatewayAttempt[]>([]);
+const gatewayConfig = ref<GatewayConfig | null>(null);
+const gatewayConfigForm = reactive({
+    is_enabled: false,
+    environment: 'sandbox' as 'sandbox' | 'live',
+    store_id: '',
+    store_password: '',
+});
 const bankReceiveAccountId = ref('');
 const locations = ref<Location[]>([]);
 const cashAccounts = ref<CashAccount[]>([]);
@@ -210,7 +231,7 @@ async function load(): Promise<void> {
         if (filterLocation.value)
             query.set('location_id', filterLocation.value);
         if (search.value.trim()) query.set('search', search.value.trim());
-        const [list, options, bankQueue, settlementList, settlementOptions, gatewayList] = await Promise.all([
+        const [list, options, bankQueue, settlementList, settlementOptions, gatewayList, gatewayConfigResponse] = await Promise.all([
             api<{ data: Payment[] }>(
                 `/api/v1/backend/payments?${query.toString()}`,
             ),
@@ -235,10 +256,14 @@ async function load(): Promise<void> {
             api<{ data: GatewayAttempt[]; meta: { current_page: number; last_page: number } }>(
                 '/api/v1/backend/payments/storefront-gateway?per_page=100',
             ),
+            api<{ data: GatewayConfig }>('/api/v1/backend/payments/gateway-config/sslcommerz'),
         ]);
         payments.value = list.data;
         bankTransfers.value = bankQueue.data;
         gatewayAttempts.value = gatewayList.data;
+        gatewayConfig.value = gatewayConfigResponse.data;
+        gatewayConfigForm.is_enabled = gatewayConfigResponse.data.is_enabled;
+        gatewayConfigForm.environment = gatewayConfigResponse.data.environment;
         locations.value = options.data.locations;
         cashAccounts.value = options.data.cash_accounts;
         if (!bankReceiveAccountId.value && cashAccounts.value.length) bankReceiveAccountId.value = String(cashAccounts.value[0].id);
@@ -364,6 +389,96 @@ async function receiveBankTransfer(order: BankTransfer): Promise<void> {
         await load();
     } catch (e) {
         error.value = e instanceof Error ? e.message : 'Unable to receive bank transfer.';
+    }
+}
+async function saveGatewayConfig(): Promise<void> {
+    if (!props.canManagePayments) return;
+    if (gatewayConfigForm.is_enabled && gatewayConfigForm.environment === 'live') {
+        if (!window.confirm('Enable LIVE SSLCommerz checkout? Real customer payments will be processed. Confirm that merchant approval and sandbox testing are complete.')) return;
+    }
+    saving.value = true;
+    error.value = '';
+    success.value = '';
+    try {
+        const response = await api<{ message: string; data: GatewayConfig }>(
+            '/api/v1/backend/payments/gateway-config/sslcommerz',
+            {
+                method: 'PUT',
+                body: JSON.stringify({
+                    is_enabled: gatewayConfigForm.is_enabled,
+                    environment: gatewayConfigForm.environment,
+                    store_id: gatewayConfigForm.store_id.trim() || null,
+                    store_password: gatewayConfigForm.store_password || null,
+                }),
+            },
+        );
+        gatewayConfig.value = response.data;
+        gatewayConfigForm.store_id = '';
+        gatewayConfigForm.store_password = '';
+        success.value = response.message;
+    } catch (e) {
+        error.value = e instanceof Error ? e.message : 'Unable to save SSLCommerz configuration.';
+    } finally {
+        saving.value = false;
+    }
+}
+async function approveGatewayRisk(attempt: GatewayAttempt): Promise<void> {
+    if (!attempt.financial_transaction_id) return;
+    if (!window.confirm(`Approve the verified SSLCommerz risk review for ${attempt.transaction_id}? The payment receipt is already posted.`)) return;
+    saving.value = true;
+    error.value = '';
+    success.value = '';
+    try {
+        await api(`/api/v1/backend/payments/storefront-gateway/${attempt.id}/approve-risk`, {
+            method: 'POST',
+            body: JSON.stringify({}),
+        });
+        success.value = `Risk review for ${attempt.transaction_id} approved.`;
+        await load();
+    } catch (e) {
+        error.value = e instanceof Error ? e.message : 'Unable to approve payment risk review.';
+    } finally {
+        saving.value = false;
+    }
+}
+async function refreshGatewayAttempt(attempt: GatewayAttempt): Promise<void> {
+    saving.value = true;
+    error.value = '';
+    success.value = '';
+    try {
+        await api(`/api/v1/backend/payments/storefront-gateway/${attempt.id}/refresh`, {
+            method: 'POST',
+            body: JSON.stringify({}),
+        });
+        success.value = `Payment ${attempt.transaction_id} checked against SSLCommerz.`;
+        await load();
+    } catch (e) {
+        error.value = e instanceof Error ? e.message : 'Unable to refresh payment status.';
+    } finally {
+        saving.value = false;
+    }
+}
+async function resolveGatewayAttempt(attempt: GatewayAttempt): Promise<void> {
+    const evidence = window.prompt(
+        'Enter the SSLCommerz merchant-portal evidence confirming that this payment was not processed (minimum 12 characters).',
+    );
+    if (!evidence || evidence.trim().length < 12) return;
+    if (!window.confirm(`Mark ${attempt.transaction_id} as failed after checking SSLCommerz and recording this evidence?`)) return;
+
+    saving.value = true;
+    error.value = '';
+    success.value = '';
+    try {
+        await api(`/api/v1/backend/payments/storefront-gateway/${attempt.id}/resolve`, {
+            method: 'POST',
+            body: JSON.stringify({ evidence: evidence.trim() }),
+        });
+        success.value = `Payment ${attempt.transaction_id} was manually reconciled as failed.`;
+        await load();
+    } catch (e) {
+        error.value = e instanceof Error ? e.message : 'Unable to reconcile payment.';
+    } finally {
+        saving.value = false;
     }
 }
 function canRequestRefund(attempt: GatewayAttempt): boolean {
@@ -657,6 +772,48 @@ onMounted(load);
                 </div>
             </div>
 
+            <section class="overflow-hidden rounded-2xl border border-violet-200 bg-white">
+                <div class="border-b border-violet-100 bg-violet-50/70 p-4">
+                    <h2 class="font-semibold text-slate-900">SSLCommerz gateway configuration</h2>
+                    <p class="mt-1 text-xs text-slate-600">Merchant credentials are encrypted at rest. The password is never displayed again or returned by the API.</p>
+                </div>
+                <div v-if="gatewayConfig" class="grid gap-4 p-4 lg:grid-cols-[1fr_1fr]">
+                    <div class="space-y-2 text-sm">
+                        <p><span class="text-slate-500">Configuration source:</span> <strong class="text-slate-800">{{ gatewayConfig.source === 'admin_managed' ? 'Admin managed' : 'Environment fallback' }}</strong></p>
+                        <p><span class="text-slate-500">Saved Store ID:</span> <strong class="font-mono text-slate-800">{{ gatewayConfig.masked_store_id || 'Not configured' }}</strong></p>
+                        <p><span class="text-slate-500">Store password:</span> <strong class="text-slate-800">{{ gatewayConfig.has_store_password ? 'Saved (hidden)' : 'Not configured' }}</strong></p>
+                        <p><span class="text-slate-500">Gateway status:</span> <strong :class="gatewayConfig.is_enabled ? 'text-emerald-700' : 'text-rose-700'">{{ gatewayConfig.is_enabled ? 'Enabled' : 'Disabled' }}</strong></p>
+                        <p class="text-xs text-slate-500">Live mode should only be enabled after successful sandbox verification and confirmation that the merchant account is approved.</p>
+                    </div>
+                    <form v-if="props.canManagePayments" class="grid gap-3" @submit.prevent="saveGatewayConfig">
+                        <label class="flex items-center gap-2 text-sm font-medium text-slate-700">
+                            <input v-model="gatewayConfigForm.is_enabled" type="checkbox" class="rounded border-slate-300" />
+                            Enable SSLCommerz checkout
+                        </label>
+                        <label class="grid gap-1 text-xs font-semibold text-slate-600">
+                            Environment
+                            <select v-model="gatewayConfigForm.environment" class="min-h-10 rounded-lg border border-slate-200 px-3 text-sm font-normal">
+                                <option value="sandbox">Sandbox</option>
+                                <option value="live">Live</option>
+                            </select>
+                        </label>
+                        <label class="grid gap-1 text-xs font-semibold text-slate-600">
+                            Store ID
+                            <input v-model="gatewayConfigForm.store_id" maxlength="120" autocomplete="off" placeholder="Leave blank to keep the saved Store ID" class="min-h-10 rounded-lg border border-slate-200 px-3 text-sm font-normal" />
+                        </label>
+                        <label class="grid gap-1 text-xs font-semibold text-slate-600">
+                            Store Password
+                            <input v-model="gatewayConfigForm.store_password" type="password" maxlength="255" autocomplete="new-password" placeholder="Leave blank to keep the saved password" class="min-h-10 rounded-lg border border-slate-200 px-3 text-sm font-normal" />
+                        </label>
+                        <div class="flex justify-end">
+                            <button type="submit" :disabled="saving" class="rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50">{{ saving ? 'Saving…' : 'Save gateway settings' }}</button>
+                        </div>
+                    </form>
+                    <p v-else class="text-xs text-slate-500">You have view-only access. Ask a user with Payments Update permission to change gateway settings.</p>
+                </div>
+                <div v-else class="p-4 text-sm text-slate-500">Gateway configuration is unavailable.</div>
+            </section>
+
             <section class="overflow-hidden rounded-2xl border border-amber-200 bg-white">
                 <div class="border-b border-amber-100 bg-amber-50/70 p-4">
                     <h2 class="font-semibold text-slate-900">SSLCommerz payment & refund monitoring</h2>
@@ -672,9 +829,13 @@ onMounted(load);
                                 <p class="font-semibold text-slate-900">{{ attempt.order?.order_number || attempt.transaction_id }}</p>
                                 <p class="mt-1 text-xs text-slate-500">{{ attempt.order?.customer_name || 'Customer' }} · {{ attempt.transaction_id }}</p>
                                 <p class="mt-1 text-xs text-slate-500">Gateway ref: {{ attempt.gateway_reference || 'Not available' }} · Payment: {{ money(attempt.amount) }}</p>
+                                <p v-if="attempt.gateway_status" class="mt-1 text-xs text-slate-500">Provider status: {{ attempt.gateway_status.replaceAll('_', ' ') }}</p>
                             </div>
                             <div class="flex flex-wrap items-center gap-2">
                                 <span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">{{ attempt.status.replaceAll('_', ' ') }}</span>
+                                <button v-if="props.canManagePayments && attempt.status === 'manual_review' && attempt.financial_transaction_id" :disabled="saving" class="rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50" @click="approveGatewayRisk(attempt)">Approve risk review</button>
+                                <button v-if="props.canManagePayments && ['initiating', 'pending', 'manual_review'].includes(attempt.status)" :disabled="saving" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50" @click="refreshGatewayAttempt(attempt)">Refresh payment</button>
+                                <button v-if="props.canManagePayments && !attempt.financial_transaction_id && ['initiating', 'pending', 'manual_review'].includes(attempt.status)" :disabled="saving" class="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-50" @click="resolveGatewayAttempt(attempt)">Resolve failed</button>
                                 <button v-if="canRequestRefund(attempt)" :disabled="saving" class="rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50" @click="openRefundRequest(attempt)">Request refund</button>
                             </div>
                         </div>
@@ -805,6 +966,48 @@ onMounted(load);
                         </tbody>
                     </table>
                 </div>
+            </section>
+
+            <section class="overflow-hidden rounded-2xl border border-violet-200 bg-white">
+                <div class="border-b border-violet-100 bg-violet-50/70 p-4">
+                    <h2 class="font-semibold text-slate-900">SSLCommerz gateway configuration</h2>
+                    <p class="mt-1 text-xs text-slate-600">Merchant credentials are encrypted at rest. The password is never displayed again or returned by the API.</p>
+                </div>
+                <div v-if="gatewayConfig" class="grid gap-4 p-4 lg:grid-cols-[1fr_1fr]">
+                    <div class="space-y-2 text-sm">
+                        <p><span class="text-slate-500">Configuration source:</span> <strong class="text-slate-800">{{ gatewayConfig.source === 'admin_managed' ? 'Admin managed' : 'Environment fallback' }}</strong></p>
+                        <p><span class="text-slate-500">Saved Store ID:</span> <strong class="font-mono text-slate-800">{{ gatewayConfig.masked_store_id || 'Not configured' }}</strong></p>
+                        <p><span class="text-slate-500">Store password:</span> <strong class="text-slate-800">{{ gatewayConfig.has_store_password ? 'Saved (hidden)' : 'Not configured' }}</strong></p>
+                        <p><span class="text-slate-500">Gateway status:</span> <strong :class="gatewayConfig.is_enabled ? 'text-emerald-700' : 'text-rose-700'">{{ gatewayConfig.is_enabled ? 'Enabled' : 'Disabled' }}</strong></p>
+                        <p class="text-xs text-slate-500">Live mode should only be enabled after successful sandbox verification and confirmation that the merchant account is approved.</p>
+                    </div>
+                    <form v-if="props.canManagePayments" class="grid gap-3" @submit.prevent="saveGatewayConfig">
+                        <label class="flex items-center gap-2 text-sm font-medium text-slate-700">
+                            <input v-model="gatewayConfigForm.is_enabled" type="checkbox" class="rounded border-slate-300" />
+                            Enable SSLCommerz checkout
+                        </label>
+                        <label class="grid gap-1 text-xs font-semibold text-slate-600">
+                            Environment
+                            <select v-model="gatewayConfigForm.environment" class="min-h-10 rounded-lg border border-slate-200 px-3 text-sm font-normal">
+                                <option value="sandbox">Sandbox</option>
+                                <option value="live">Live</option>
+                            </select>
+                        </label>
+                        <label class="grid gap-1 text-xs font-semibold text-slate-600">
+                            Store ID
+                            <input v-model="gatewayConfigForm.store_id" maxlength="120" autocomplete="off" placeholder="Leave blank to keep the saved Store ID" class="min-h-10 rounded-lg border border-slate-200 px-3 text-sm font-normal" />
+                        </label>
+                        <label class="grid gap-1 text-xs font-semibold text-slate-600">
+                            Store Password
+                            <input v-model="gatewayConfigForm.store_password" type="password" maxlength="255" autocomplete="new-password" placeholder="Leave blank to keep the saved password" class="min-h-10 rounded-lg border border-slate-200 px-3 text-sm font-normal" />
+                        </label>
+                        <div class="flex justify-end">
+                            <button type="submit" :disabled="saving" class="rounded-lg bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50">{{ saving ? 'Saving…' : 'Save gateway settings' }}</button>
+                        </div>
+                    </form>
+                    <p v-else class="text-xs text-slate-500">You have view-only access. Ask a user with Payments Update permission to change gateway settings.</p>
+                </div>
+                <div v-else class="p-4 text-sm text-slate-500">Gateway configuration is unavailable.</div>
             </section>
 
             <section class="overflow-hidden rounded-2xl border border-amber-200 bg-white">

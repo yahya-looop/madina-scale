@@ -14,6 +14,7 @@ use App\Services\OrderSmsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class OrderOperationsController extends Controller
@@ -133,6 +134,15 @@ class OrderOperationsController extends Controller
             ], 200);
         }
 
+        $activeShipment = SalesOrderShipment::query()->where('sales_order_id', $order->id)
+            ->whereNotIn('status', ['cancelled', 'returned'])->latest('id')->first();
+        if ($activeShipment) {
+            return response()->json([
+                'message' => 'This order already has a courier shipment. Reconcile or complete its cancellation/return before booking another consignment.',
+                'data' => $activeShipment,
+            ], 409);
+        }
+
         $shipment = $this->couriers->book($order, $data['provider'], $data, (int) $request->user()->id);
         if ($shipment->status !== 'booked') {
             return response()->json([
@@ -179,6 +189,103 @@ class OrderOperationsController extends Controller
 
         // Retry success is audited in shipment metadata; don't emit another booking SMS automatically.
         return response()->json(['message' => 'Courier retry succeeded. No additional booking SMS was sent.', 'data' => $retried], 200);
+    }
+
+    public function manualBookShipment(Request $request, SalesOrder $order): JsonResponse
+    {
+        $this->locationAccess->assertManage($request->user(), (int) $order->location_id);
+        $data = $request->validate([
+            'idempotency_key' => ['required','string','max:100'],
+            'tracking_code' => ['required','string','max:160'],
+            'recipient_name' => ['nullable','string','max:160'],
+            'recipient_phone' => ['nullable','string','max:40'],
+            'recipient_address' => ['required','string','max:500'],
+            'cod_amount' => ['required','numeric','min:0','max:'.max(0, (float) $order->grand_total)],
+            'reason' => ['required','string','min:10','max:1000'],
+        ]);
+        if (! in_array($order->status, ['confirmed','processing','partially_fulfilled','fulfilled'], true)) {
+            return response()->json(['message' => 'Confirm the order before creating a manual courier record.'], 422);
+        }
+        if (blank($data['recipient_phone'] ?? $order->customer_phone)) {
+            throw ValidationException::withMessages(['recipient_phone' => 'A recipient phone number is required for courier booking.']);
+        }
+        $booking = DB::transaction(function () use ($request, $order, $data): array {
+            $lockedOrder = SalesOrder::query()->lockForUpdate()->findOrFail($order->id);
+            $existing = SalesOrderShipment::query()->where('provider', 'manual')->where('idempotency_key', $data['idempotency_key'])->lockForUpdate()->first();
+            if ($existing) {
+                abort_unless((int) $existing->sales_order_id === (int) $order->id, 422, 'This idempotency key belongs to another order.');
+                return ['shipment' => $existing, 'created' => false];
+            }
+            $active = SalesOrderShipment::query()->where('sales_order_id', $lockedOrder->id)->whereNotIn('status', ['cancelled', 'returned'])->exists();
+            abort_if($active, 422, 'This order already has an active courier shipment. Reconcile it before creating a manual booking.');
+            $duplicateTracking = SalesOrderShipment::query()->where('provider', 'manual')->where('tracking_code', trim($data['tracking_code']))->exists();
+            abort_if($duplicateTracking, 422, 'This manual courier reference is already assigned to another shipment.');
+            $shipment = SalesOrderShipment::query()->create([
+                'sales_order_id' => $lockedOrder->id, 'provider' => 'manual', 'idempotency_key' => $data['idempotency_key'],
+                'tracking_code' => trim($data['tracking_code']), 'status' => 'booked',
+                'recipient_name' => $data['recipient_name'] ?? $lockedOrder->customer_name,
+                'recipient_phone' => $data['recipient_phone'] ?? $lockedOrder->customer_phone,
+                'recipient_address' => trim($data['recipient_address']), 'cod_amount' => $data['cod_amount'],
+                'booked_at' => now(), 'created_by' => $request->user()->id,
+                'metadata' => ['manual_booking' => ['reason' => trim($data['reason']), 'actor_id' => $request->user()->id, 'created_at' => now()->toIso8601String()]],
+            ]);
+            DB::table('sales_order_shipment_events')->insert([
+                'sales_order_shipment_id' => $shipment->id, 'provider' => 'manual',
+                'event_hash' => hash('sha256', 'manual-booking|'.$shipment->id.'|'.$data['idempotency_key']),
+                'previous_status' => null, 'received_status' => 'booked', 'outcome' => 'applied',
+                'payload' => json_encode(['reason' => trim($data['reason']), 'tracking_code' => trim($data['tracking_code']), 'actor_id' => $request->user()->id], JSON_THROW_ON_ERROR),
+                'received_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            return ['shipment' => $shipment, 'created' => true];
+        });
+        /** @var SalesOrderShipment $shipment */
+        $shipment = $booking['shipment'];
+        return response()->json(['message' => $booking['created'] ? 'Manual courier booking recorded with audit history.' : 'Existing manual courier booking returned; no duplicate record was created.', 'data' => $shipment], $booking['created'] ? 201 : 200);
+    }
+
+    public function requestShipmentReturn(Request $request, SalesOrder $order, SalesOrderShipment $shipment): JsonResponse
+    {
+        $this->locationAccess->assertManage($request->user(), (int) $order->location_id);
+        abort_unless((int) $shipment->sales_order_id === (int) $order->id, 404);
+        $data = $request->validate(['reason' => ['required','string','min:5','max:1000'], 'idempotency_key' => ['required','string','max:100']]);
+        $locked = DB::transaction(function () use ($shipment, $request, $data): SalesOrderShipment {
+            $locked = SalesOrderShipment::query()->lockForUpdate()->findOrFail($shipment->id);
+            $metadata = is_array($locked->metadata) ? $locked->metadata : [];
+            $existing = $metadata['return_request'] ?? null;
+            if (is_array($existing) && in_array(($existing['status'] ?? ''), ['requesting', 'submitted', 'manual_review'], true)) {
+                abort(409, 'A return request already exists or requires provider reconciliation.');
+            }
+            if (is_array($existing) && ($existing['idempotency_key'] ?? null) === $data['idempotency_key']) {
+                abort(409, 'This return request idempotency key has already been used.');
+            }
+            abort_unless($locked->provider === 'steadfast' && in_array($locked->status, ['booked','in_transit','delivery_failed','delivered'], true), 422, 'Only eligible Steadfast shipments can request a return.');
+            $metadata['return_request'] = ['idempotency_key' => $data['idempotency_key'], 'reason' => trim($data['reason']), 'status' => 'requesting', 'requested_by' => $request->user()->id, 'requested_at' => now()->toIso8601String()];
+            $locked->update(['metadata' => $metadata]);
+            return $locked->fresh();
+        });
+        try {
+            $providerResponse = $this->couriers->requestSteadfastReturn($locked, trim($data['reason']));
+            $metadata = is_array($locked->metadata) ? $locked->metadata : [];
+            $metadata['return_request']['status'] = 'submitted';
+            $metadata['return_request']['provider_response'] = $providerResponse;
+            $locked->update(['metadata' => $metadata]);
+            DB::table('sales_order_shipment_events')->insertOrIgnore([
+                'sales_order_shipment_id' => $locked->id, 'provider' => 'manual',
+                'event_hash' => hash('sha256', 'return-request|'.$locked->id.'|'.$data['idempotency_key']),
+                'previous_status' => $locked->status, 'received_status' => 'return_requested', 'outcome' => 'applied',
+                'payload' => json_encode(['reason' => trim($data['reason']), 'provider' => 'steadfast', 'provider_response' => $providerResponse, 'actor_id' => $request->user()->id], JSON_THROW_ON_ERROR),
+                'received_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        } catch (\Throwable $exception) {
+            $metadata = is_array($locked->fresh()->metadata) ? $locked->fresh()->metadata : [];
+            if (isset($metadata['return_request'])) {
+                $metadata['return_request']['status'] = 'manual_review';
+                $metadata['return_request']['error'] = 'Provider outcome requires reconciliation.';
+                $locked->update(['metadata' => $metadata]);
+            }
+            throw $exception;
+        }
+        return response()->json(['message' => 'Steadfast return request submitted. Shipment status will change only after provider confirmation.', 'data' => $locked->fresh()], 202);
     }
 
     public function courierWebhook(Request $request, string $provider): JsonResponse
@@ -228,7 +335,24 @@ class OrderOperationsController extends Controller
             'failed' => 'delivery_failed', 'delivery_failed' => 'delivery_failed',
         ];
         if (! isset($map[$normalized])) {
-            return response()->json(['message' => 'Unsupported courier status; no shipment changes were made.'], 422);
+            $unknownHash = isset($data['event_id']) && $data['event_id'] !== ''
+                ? hash('sha256', $provider.'|event|'.$data['event_id'])
+                : hash('sha256', $provider.'|unknown|'.($data['tracking_code'] ?? '').'|'.($data['consignment_id'] ?? '').'|'.$normalized.'|'.($data['delivered_at'] ?? ''));
+            DB::transaction(function () use ($shipment, $provider, $data, $normalized, $unknownHash): void {
+                $locked = SalesOrderShipment::query()->lockForUpdate()->findOrFail($shipment->id);
+                $now = now();
+                DB::table('sales_order_shipment_events')->insertOrIgnore([
+                    'sales_order_shipment_id' => $locked->id, 'provider' => $provider,
+                    'event_hash' => $unknownHash, 'event_id' => $data['event_id'] ?? null,
+                    'previous_status' => $locked->status, 'received_status' => 'exception',
+                    'outcome' => 'unsupported_status', 'payload' => json_encode($data, JSON_THROW_ON_ERROR),
+                    'received_at' => $now, 'created_at' => $now, 'updated_at' => $now,
+                ]);
+                $metadata = is_array($locked->metadata) ? $locked->metadata : [];
+                $metadata['webhook_exception'] = ['provider_status' => $normalized, 'received_at' => $now->toIso8601String()];
+                $locked->update(['metadata' => $metadata, 'last_error' => 'Unrecognized courier webhook status: '.mb_substr($normalized, 0, 120)]);
+            });
+            return response()->json(['message' => 'Unsupported courier status recorded as an exception; shipment status was not changed.'], 202);
         }
         $status = $map[$normalized];
         // A provider event ID identifies one immutable event. Do not let a replay

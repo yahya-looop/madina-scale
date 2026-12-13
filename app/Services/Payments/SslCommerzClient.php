@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use RuntimeException;
 
-class SslCommerzClient
+class SslCommerzClient implements PaymentGatewayClient
 {
     public function configured(): bool
     {

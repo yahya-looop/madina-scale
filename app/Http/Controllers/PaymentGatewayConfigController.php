@@ -59,6 +59,21 @@ class PaymentGatewayConfigController extends Controller
             'store_password' => ['nullable', 'string', 'max:255'],
         ]);
 
+        if ($data['is_enabled'] && $data['environment'] === 'live') {
+            $apiScheme = strtolower((string) parse_url((string) config('app.url'), PHP_URL_SCHEME));
+            $storefrontUrl = (string) config('sslcommerz.frontend_url', '');
+            if ($storefrontUrl === '') {
+                $storefrontUrl = (string) config('app.url');
+            }
+            $storefrontScheme = strtolower((string) parse_url($storefrontUrl, PHP_URL_SCHEME));
+
+            if ($apiScheme !== 'https' || $storefrontScheme !== 'https') {
+                throw ValidationException::withMessages([
+                    'environment' => 'Live SSLCommerz requires both APP_URL and STOREFRONT_URL to use public HTTPS origins.',
+                ]);
+            }
+        }
+
         $config = DB::transaction(function () use ($request, $data, $activityLog): PaymentGatewayConfig {
             if (DB::connection()->getDriverName() === 'pgsql') {
                 DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['payment-gateway-config:sslcommerz']);

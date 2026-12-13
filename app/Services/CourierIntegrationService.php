@@ -2,10 +2,13 @@
 
 namespace App\Services;
 
+use App\Exceptions\CourierBookingAmbiguousException;
 use App\Models\CourierProvider;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderShipment;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
@@ -22,29 +25,52 @@ class CourierIntegrationService
      */
     public function book(SalesOrder $order, string $provider, array $data, int $actorId): SalesOrderShipment
     {
-        $existing = SalesOrderShipment::query()->where('provider', $provider)->where('idempotency_key', $data['idempotency_key'] ?? null)->whereNotNull('idempotency_key')->first();
-        if ($existing) {
-            if ((int) $existing->sales_order_id !== (int) $order->id) {
-                throw ValidationException::withMessages(['idempotency_key' => 'This idempotency key has already been used for another order.']);
-            }
-
-            return $existing;
-        }
-        $config = $this->providerConfig($provider);
+        $config = $this->providerConfig($provider, (int) $order->location_id);
         if (! is_array($config) || empty($config['enabled'])) {
-            throw ValidationException::withMessages(['provider' => 'This courier is not enabled in configuration.']);
+            throw ValidationException::withMessages(['provider' => 'This courier is not enabled for the selected fulfillment location.']);
         }
+        $this->assertLocationServiceable($config, $order);
         if (empty($order->customer_phone)) {
             throw ValidationException::withMessages(['customer_phone' => 'A customer phone is required before booking a courier.']);
         }
-        $shipment = SalesOrderShipment::query()->create([
-            'sales_order_id' => $order->id, 'provider' => $provider, 'idempotency_key' => $data['idempotency_key'] ?? null, 'status' => 'booking',
-            'recipient_name' => $data['recipient_name'] ?? $order->customer_name,
-            'recipient_phone' => $data['recipient_phone'] ?? $order->customer_phone,
-            'recipient_address' => $data['recipient_address'],
-            'cod_amount' => $data['cod_amount'] ?? $order->grand_total,
-            'metadata' => ['requested_by' => $actorId], 'created_by' => $actorId,
-        ]);
+        $booking = DB::transaction(function () use ($order, $provider, $data, $actorId, $config): array {
+            $lockedOrder = SalesOrder::query()->lockForUpdate()->findOrFail($order->id);
+            $existing = SalesOrderShipment::query()->where('provider', $provider)
+                ->where('idempotency_key', $data['idempotency_key'] ?? null)
+                ->whereNotNull('idempotency_key')->lockForUpdate()->first();
+            if ($existing) {
+                if ((int) $existing->sales_order_id !== (int) $lockedOrder->id) {
+                    throw ValidationException::withMessages(['idempotency_key' => 'This idempotency key has already been used for another order.']);
+                }
+                return ['shipment' => $existing, 'created' => false];
+            }
+            $active = SalesOrderShipment::query()->where('sales_order_id', $lockedOrder->id)
+                ->whereNotIn('status', ['cancelled', 'returned'])->lockForUpdate()->first();
+            if ($active) {
+                throw ValidationException::withMessages(['shipment' => 'This order already has a courier shipment. Reconcile or complete its cancellation/return before booking another consignment.']);
+            }
+            $created = SalesOrderShipment::query()->create([
+                'sales_order_id' => $lockedOrder->id, 'provider' => $provider, 'idempotency_key' => $data['idempotency_key'] ?? null, 'status' => 'booking',
+                'recipient_name' => $data['recipient_name'] ?? $lockedOrder->customer_name,
+                'recipient_phone' => $data['recipient_phone'] ?? $lockedOrder->customer_phone,
+                'recipient_address' => $data['recipient_address'],
+                'cod_amount' => $data['cod_amount'] ?? $lockedOrder->grand_total,
+                'metadata' => [
+                    'requested_by' => $actorId,
+                    'pickup_snapshot' => array_filter([
+                        'address' => $config['pickup_address'] ?? null,
+                        'phone' => $config['pickup_phone'] ?? null,
+                        'location_id' => $lockedOrder->location_id,
+                    ], static fn ($value) => $value !== null && $value !== ''),
+                ], 'created_by' => $actorId,
+            ]);
+            return ['shipment' => $created, 'created' => true];
+        });
+        /** @var SalesOrderShipment $shipment */
+        $shipment = $booking['shipment'];
+        if (! $booking['created']) {
+            return $shipment;
+        }
         try {
             $response = match ($provider) {
                 'steadfast' => $this->bookSteadfast($config, $order, $shipment),
@@ -55,7 +81,18 @@ class CourierIntegrationService
             };
             $tracking = data_get($response, 'consignment.tracking_code') ?? data_get($response, 'tracking_code') ?? data_get($response, 'data.tracking_id') ?? data_get($response, 'tracking_id');
             $providerId = data_get($response, 'consignment.consignment_id') ?? data_get($response, 'data.consignment_id') ?? data_get($response, 'data.id') ?? data_get($response, 'id');
+            if ($provider === 'steadfast' && blank($tracking) && blank($providerId)) {
+                $metadata = is_array($shipment->metadata) ? $shipment->metadata : [];
+                $metadata['booking_outcome'] = ['status' => 'manual_review', 'reason' => 'Provider accepted response without a queryable consignment reference.', 'checked_at' => now()->toIso8601String()];
+                $shipment->update(['status' => 'booking', 'provider_response' => $response, 'metadata' => $metadata, 'last_error' => 'Steadfast response did not include a tracking code or consignment ID. Verify the merchant portal before retrying.']);
+                return $shipment->refresh();
+            }
             $shipment->update(['status' => 'booked', 'tracking_code' => $tracking ? (string) $tracking : null, 'provider_shipment_id' => $providerId ? (string) $providerId : null, 'provider_response' => $response, 'booked_at' => now(), 'last_error' => null]);
+        } catch (CourierBookingAmbiguousException|ConnectionException $exception) {
+            $metadata = is_array($shipment->metadata) ? $shipment->metadata : [];
+            $metadata['booking_outcome'] = ['status' => 'manual_review', 'reason' => 'Provider outcome could not be confirmed. Do not submit a second booking until the merchant portal is checked.', 'checked_at' => now()->toIso8601String()];
+            $shipment->update(['status' => 'booking', 'metadata' => $metadata, 'last_error' => mb_substr($exception->getMessage(), 0, 2000)]);
+            throw ValidationException::withMessages(['courier' => 'Courier booking outcome is ambiguous. The shipment is held for reconciliation; do not retry until the provider portal is checked.']);
         } catch (Throwable $exception) {
             $shipment->update(['status' => 'failed', 'last_error' => mb_substr($exception->getMessage(), 0, 2000)]);
             throw ValidationException::withMessages(['courier' => 'Courier booking failed. Review the shipment record and provider configuration before retrying.']);
@@ -98,10 +135,11 @@ class CourierIntegrationService
         $shipment->update(['metadata' => $metadata, 'last_error' => null]);
 
         try {
-            $config = $this->providerConfig($shipment->provider);
+            $config = $this->providerConfig($shipment->provider, (int) $shipment->order->location_id);
             if (! is_array($config) || empty($config['enabled'])) {
-                throw new \RuntimeException('This courier is not enabled in configuration.');
+                throw new \RuntimeException('This courier is not enabled for this fulfillment location.');
             }
+            $this->assertLocationServiceable($config, $shipment->order);
             if (empty($shipment->order->customer_phone)) {
                 throw new \RuntimeException('A customer phone is required before booking a courier.');
             }
@@ -144,15 +182,58 @@ class CourierIntegrationService
                 $freshAttempts[$attemptIndex]['error'] = mb_substr($exception->getMessage(), 0, 1000);
             }
             $freshMetadata['retry_attempts'] = $freshAttempts;
+            $ambiguous = $exception instanceof CourierBookingAmbiguousException || $exception instanceof ConnectionException;
+            if ($ambiguous) {
+                $freshMetadata['booking_outcome'] = ['status' => 'manual_review', 'reason' => 'Retry provider outcome could not be confirmed. Verify the merchant portal before another attempt.', 'checked_at' => now()->toIso8601String()];
+            }
             $shipment->update([
-                'status' => 'failed',
+                'status' => $ambiguous ? 'booking' : 'failed',
                 'metadata' => $freshMetadata,
                 'last_error' => mb_substr($exception->getMessage(), 0, 2000),
             ]);
-            throw ValidationException::withMessages(['courier' => 'Courier retry failed. Reconcile the provider record before another retry.']);
+            throw ValidationException::withMessages(['courier' => $ambiguous ? 'Courier retry outcome is ambiguous. The shipment is held for reconciliation; do not retry until the provider portal is checked.' : 'Courier retry failed. Reconcile the provider record before another retry.']);
         }
 
         return $shipment->refresh();
+    }
+
+
+    /** Request a Steadfast return; shipment state changes only after a verified provider update. */
+    public function requestSteadfastReturn(SalesOrderShipment $shipment, string $reason): array
+    {
+        if ($shipment->provider !== 'steadfast' || blank($shipment->provider_shipment_id)) {
+            throw ValidationException::withMessages(['shipment' => 'A Steadfast consignment ID is required for a return request.']);
+        }
+        $shipment->loadMissing('order');
+        $config = $this->providerConfig('steadfast');
+        if (! is_array($config) || blank($config['api_key'] ?? null) || blank($config['secret_key'] ?? null) || blank($config['base_url'] ?? null)) {
+            throw ValidationException::withMessages(['provider' => 'Steadfast API credentials and an approved API base URL are required before requesting a return.']);
+        }
+        $this->assertSteadfastBaseUrl((string) $config['base_url']);
+        $response = Http::connectTimeout(5)->timeout((int) ($config['timeout'] ?? 15))->withoutRedirecting()
+            ->acceptJson()->withHeaders(['Api-Key' => $config['api_key'], 'Secret-Key' => $config['secret_key']])
+            ->post(rtrim((string) $config['base_url'], '/').'/create_return_request', [
+                'consignment_id' => $shipment->provider_shipment_id,
+                'reason' => mb_substr(trim($reason), 0, 500),
+            ]);
+        if (! $response->successful()) {
+            throw ValidationException::withMessages(['return' => 'Steadfast did not accept the return request. Review the provider panel before retrying.']);
+        }
+        $payload = $response->json() ?? [];
+        if (data_get($payload, 'status') === 'error' || data_get($payload, 'status') === false) {
+            throw ValidationException::withMessages(['return' => 'Steadfast rejected the return request.']);
+        }
+        return $payload;
+    }
+
+    /** @param array<string, mixed> $config */
+    private function assertLocationServiceable(array $config, SalesOrder $order): void
+    {
+        $zones = is_array($config['service_zones'] ?? null) ? $config['service_zones'] : [];
+        $orderZone = $order->delivery_zone;
+        if (filled($orderZone) && $zones !== [] && ! in_array($orderZone, $zones, true)) {
+            throw ValidationException::withMessages(['provider' => 'This courier does not serve the selected delivery zone at this fulfillment location.']);
+        }
     }
 
     /**
@@ -162,7 +243,7 @@ class CourierIntegrationService
      *
      * @return array<string, mixed>|null
      */
-    private function providerConfig(string $provider): ?array
+    private function providerConfig(string $provider, ?int $locationId = null): ?array
     {
         $managed = CourierProvider::query()->where('code', $provider)->first();
         if (! $managed) {
@@ -181,7 +262,19 @@ class CourierIntegrationService
         $resolved = array_merge($defaults, $settings, $credentials, [
             'enabled' => (bool) $managed->is_enabled,
             'environment' => $managed->environment,
+            'service_zones' => $managed->service_zones ?? [],
         ]);
+        if ($locationId !== null) {
+            $locationSetting = $managed->locationSettings()->where('location_id', $locationId)->first();
+            if ($locationSetting) {
+                $resolved['enabled'] = $resolved['enabled'] && (bool) $locationSetting->is_enabled;
+                if (is_array($locationSetting->service_zones) && $locationSetting->service_zones !== []) {
+                    $resolved['service_zones'] = $locationSetting->service_zones;
+                }
+                $resolved['pickup_address'] = $locationSetting->pickup_address;
+                $resolved['pickup_phone'] = $locationSetting->pickup_phone;
+            }
+        }
 
         // Steadfast does not publish a generally available sandbox host.
         // Never silently send a provider marked "sandbox" to the production
@@ -204,12 +297,16 @@ class CourierIntegrationService
             throw new \RuntimeException('Steadfast API Key, Secret Key and an explicitly configured API base URL are required for this environment.');
         }
 
-        $response = Http::timeout((int) ($config['timeout'] ?? 15))->acceptJson()->withHeaders(['Api-Key' => $config['api_key'], 'Secret-Key' => $config['secret_key']])->post(rtrim($config['base_url'], '/').'/create_order', [
+        $this->assertSteadfastBaseUrl((string) $config['base_url']);
+        $response = Http::connectTimeout(5)->timeout((int) ($config['timeout'] ?? 15))->withoutRedirecting()->acceptJson()->withHeaders(['Api-Key' => $config['api_key'], 'Secret-Key' => $config['secret_key']])->post(rtrim($config['base_url'], '/').'/create_order', [
             'invoice' => $order->order_number, 'recipient_name' => $shipment->recipient_name,
             'recipient_phone' => $this->bdPhone($shipment->recipient_phone), 'recipient_address' => mb_substr($shipment->recipient_address, 0, 250),
             'cod_amount' => (float) $shipment->cod_amount, 'note' => 'Madina Scale order '.$order->order_number,
         ]);
         if (! $response->successful()) {
+            if ($response->status() >= 500 || in_array($response->status(), [408, 409, 425], true)) {
+                throw new CourierBookingAmbiguousException('Steadfast returned HTTP '.$response->status().'; the consignment outcome may require merchant-portal verification.');
+            }
             throw new \RuntimeException('Steadfast returned HTTP '.$response->status());
         }
         $body = $response->json() ?? [];
@@ -290,6 +387,16 @@ class CourierIntegrationService
         }
 
         return $response->json() ?? [];
+    }
+
+    private function assertSteadfastBaseUrl(string $baseUrl): void
+    {
+        $host = strtolower((string) parse_url($baseUrl, PHP_URL_HOST));
+        $trusted = $host === 'portal.packzy.com' || str_ends_with($host, '.packzy.com')
+            || $host === 'steadfast.com.bd' || str_ends_with($host, '.steadfast.com.bd');
+        if (! str_starts_with($baseUrl, 'https://') || ! $trusted) {
+            throw new \RuntimeException('Steadfast API base URL must use HTTPS on an approved Steadfast domain.');
+        }
     }
 
     private function bdPhone(string $phone): string

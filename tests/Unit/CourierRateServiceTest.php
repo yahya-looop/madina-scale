@@ -3,6 +3,8 @@
 namespace Tests\Unit;
 
 use App\Models\CourierProvider;
+use App\Models\CourierProviderLocationSetting;
+use App\Models\Location;
 use App\Services\CourierRateService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
@@ -76,6 +78,28 @@ class CourierRateServiceTest extends TestCase
         $this->assertNull($quote['recommended_provider_code']);
         $this->assertSame('0.00', $quote['charge']);
     }
+
+    public function test_location_override_can_disable_a_courier_without_disabling_it_globally(): void
+    {
+        $provider = $this->provider('steadfast', 'Steadfast', 10, 75);
+        $location = Location::query()->create([
+            'name' => 'Dhaka Main', 'code' => 'DHK-MAIN-'.strtoupper(substr(md5((string) microtime(true)), 0, 5)),
+            'type' => 'warehouse', 'is_active' => true, 'is_primary' => true,
+        ]);
+        CourierProviderLocationSetting::query()->create([
+            'courier_provider_id' => $provider->id, 'location_id' => $location->id,
+            'is_enabled' => false, 'service_zones' => ['inside_dhaka'],
+        ]);
+
+        $quote = app(CourierRateService::class)->quote('inside_dhaka', 500, 0, null, $location->id);
+
+        $this->assertNull($quote['recommended_provider_code']);
+        $steadfastQuote = collect($quote['quotes'])->firstWhere('provider_code', 'steadfast');
+        $this->assertNotNull($steadfastQuote);
+        $this->assertFalse($steadfastQuote['is_available']);
+        $this->assertSame('This courier is disabled for the selected fulfillment location.', $steadfastQuote['unavailable_reason']);
+    }
+
 
     private function provider(
         string $code,

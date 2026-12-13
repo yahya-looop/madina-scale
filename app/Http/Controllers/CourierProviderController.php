@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\CourierProvider;
+use App\Models\CourierProviderLocationSetting;
+use App\Models\Location;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -28,13 +30,8 @@ class CourierProviderController extends Controller
     public function index(Request $request): JsonResponse
     {
         abort_unless($request->user()->can('system.shipping.view'), 403);
-        $providers = CourierProvider::query()->with(['rates'=>fn($q)=>$q->orderBy('sort_order')->orderBy('id')])->orderBy('priority')->orderBy('name')->get();
-        return response()->json(['data'=>$providers->map(fn($p)=>[
-            'id'=>$p->id,'code'=>$p->code,'name'=>$p->name,'description'=>$p->description,'logo_url'=>$p->logo_url,
-            'is_enabled'=>$p->is_enabled,'priority'=>$p->priority,'environment'=>$p->environment,'capabilities'=>$p->capabilities ?? [],
-            'service_zones'=>$p->service_zones ?? self::ZONES,'has_credentials'=>$p->code === 'steadfast' ? (filled(data_get($p->credentials, 'api_key')) && filled(data_get($p->credentials, 'secret_key'))) : !empty($p->credentials),'health_status'=>$p->health_status,
-            'last_health_check_at'=>$p->last_health_check_at,'rates'=>$p->rates,
-        ]),'zones'=>self::ZONES]);
+        $providers = CourierProvider::query()->with(['rates'=>fn($q)=>$q->orderBy('sort_order')->orderBy('id'), 'locationSettings.location'])->orderBy('priority')->orderBy('name')->get();
+        return response()->json(['data'=>$providers->map(fn($provider) => $this->providerPayload($provider)),'zones'=>self::ZONES,'available_locations'=>Location::query()->active()->orderBy('name')->get(['id','name','code'])]);
     }
 
     public function store(Request $request): JsonResponse
@@ -55,9 +52,9 @@ class CourierProviderController extends Controller
             $provider=CourierProvider::create(collect($data)->except('rates')->all());
             foreach($data['rates']??[] as $rate) $provider->rates()->create($rate);
             DB::table('courier_provider_audits')->insert(['courier_provider_id'=>$provider->id,'actor_id'=>auth()->id(),'action'=>'created','changes'=>json_encode(['code'=>$provider->code,'is_enabled'=>$provider->is_enabled,'priority'=>$provider->priority]),'created_at'=>now()]);
-            return $provider->load('rates');
+            return $provider->load(['rates', 'locationSettings.location']);
         });
-        return response()->json(['message'=>'Courier provider created.','data'=>$provider],201);
+        return response()->json(['message'=>'Courier provider created.','data'=>$this->providerPayload($provider)],201);
     }
 
     public function update(Request $request, CourierProvider $provider): JsonResponse
@@ -75,12 +72,21 @@ class CourierProviderController extends Controller
         ]);
         DB::transaction(function() use($provider,$data){
             $rates=$data['rates']??null; unset($data['rates']);
-            if(array_key_exists('credentials',$data) && empty($data['credentials'])) unset($data['credentials']);
+            if (array_key_exists('credentials', $data)) {
+                $existingCredentials = is_array($provider->credentials) ? $provider->credentials : [];
+                $incomingCredentials = is_array($data['credentials']) ? $data['credentials'] : [];
+                $incomingCredentials = array_filter($incomingCredentials, static fn ($value): bool => $value !== null && $value !== '');
+                $data['credentials'] = array_merge($existingCredentials, $incomingCredentials);
+                if ($data['credentials'] === []) unset($data['credentials']);
+            }
+            if (array_key_exists('settings', $data) && is_array($data['settings'])) {
+                $data['settings'] = array_merge(is_array($provider->settings) ? $provider->settings : [], $data['settings']);
+            }
             $provider->update($data);
             if($rates!==null){$provider->rates()->delete(); foreach($rates as $rate)$provider->rates()->create($rate);}
-            DB::table('courier_provider_audits')->insert(['courier_provider_id'=>$provider->id,'actor_id'=>auth()->id(),'action'=>'updated','changes'=>json_encode(collect($data)->except(['credentials'])->all()),'created_at'=>now()]);
+            DB::table('courier_provider_audits')->insert(['courier_provider_id'=>$provider->id,'actor_id'=>auth()->id(),'action'=>'updated','changes'=>json_encode(array_merge(collect($data)->except(['credentials'])->all(), ['credentials_updated' => array_key_exists('credentials', $data)])),'created_at'=>now()]);
         });
-        return response()->json(['message'=>'Courier provider updated.','data'=>$provider->fresh()->load('rates')]);
+        return response()->json(['message'=>'Courier provider updated.','data'=>$this->providerPayload($provider->fresh()->load(['rates', 'locationSettings.location']))]);
     }
 
 
@@ -170,6 +176,80 @@ class CourierProviderController extends Controller
                 'data' => ['health_status' => 'unreachable', 'checked_at' => now()->toIso8601String()],
             ], 422);
         }
+    }
+
+    public function updateLocationSettings(Request $request, CourierProvider $provider, Location $location): JsonResponse
+    {
+        abort_unless($request->user()->can('system.shipping.update'), 403);
+        abort_unless($location->is_active, 422, 'Courier settings can only be assigned to an active location.');
+        $data = $request->validate([
+            'is_enabled' => ['required','boolean'],
+            'service_zones' => ['nullable','array'],
+            'service_zones.*' => [Rule::in(self::ZONES)],
+            'pickup_address' => ['nullable','string','max:500'],
+            'pickup_phone' => ['nullable','string','max:40'],
+        ]);
+        $setting = CourierProviderLocationSetting::query()->updateOrCreate(
+            ['courier_provider_id' => $provider->id, 'location_id' => $location->id],
+            [
+                'is_enabled' => $data['is_enabled'],
+                'service_zones' => $data['service_zones'] ?? [],
+                'pickup_address' => $data['pickup_address'] ?? null,
+                'pickup_phone' => $data['pickup_phone'] ?? null,
+            ],
+        );
+        DB::table('courier_provider_audits')->insert([
+            'courier_provider_id' => $provider->id, 'actor_id' => $request->user()->id,
+            'action' => 'location_settings_updated',
+            'changes' => json_encode(['location_id' => $location->id, 'is_enabled' => $setting->is_enabled, 'service_zones' => $setting->service_zones], JSON_THROW_ON_ERROR),
+            'created_at' => now(),
+        ]);
+        return response()->json(['message' => 'Courier availability saved for '.$location->name.'.', 'data' => [
+            'id' => $setting->id, 'location_id' => $location->id, 'location_name' => $location->name,
+            'is_enabled' => $setting->is_enabled, 'service_zones' => $setting->service_zones,
+            'pickup_address' => $setting->pickup_address, 'pickup_phone' => $setting->pickup_phone,
+        ]]);
+    }
+
+    public function resetLocationSettings(Request $request, CourierProvider $provider, Location $location): JsonResponse
+    {
+        abort_unless($request->user()->can('system.shipping.update'), 403);
+        $deleted = CourierProviderLocationSetting::query()->where('courier_provider_id', $provider->id)->where('location_id', $location->id)->delete();
+        DB::table('courier_provider_audits')->insert([
+            'courier_provider_id' => $provider->id, 'actor_id' => $request->user()->id,
+            'action' => 'location_settings_reset',
+            'changes' => json_encode(['location_id' => $location->id, 'deleted' => (bool) $deleted], JSON_THROW_ON_ERROR),
+            'created_at' => now(),
+        ]);
+        return response()->json(['message' => 'Location override removed; global courier settings now apply.']);
+    }
+
+    /** Never serialize encrypted provider credentials back to the browser. */
+    private function providerPayload(CourierProvider $provider): array
+    {
+        $credentials = is_array($provider->credentials) ? $provider->credentials : [];
+        $hasCredentials = $provider->code === 'steadfast'
+            ? filled($credentials['api_key'] ?? null) && filled($credentials['secret_key'] ?? null)
+            : $credentials !== [];
+        return [
+            'id' => $provider->id, 'code' => $provider->code, 'name' => $provider->name,
+            'description' => $provider->description, 'logo_url' => $provider->logo_url,
+            'is_enabled' => $provider->is_enabled, 'priority' => $provider->priority,
+            'environment' => $provider->environment, 'capabilities' => $provider->capabilities ?? [],
+            'service_zones' => $provider->service_zones ?? self::ZONES,
+            'has_credentials' => $hasCredentials,
+            'has_webhook_token' => filled($credentials['webhook_token'] ?? null),
+            'has_base_url' => filled($credentials['base_url'] ?? data_get($provider->settings, 'base_url')),
+            'health_status' => $provider->health_status,
+            'last_health_check_at' => $provider->last_health_check_at,
+            'rates' => $provider->rates,
+            'location_settings' => $provider->locationSettings->map(fn ($setting) => [
+                'id' => $setting->id, 'location_id' => $setting->location_id,
+                'location_name' => $setting->location?->name, 'is_enabled' => $setting->is_enabled,
+                'service_zones' => $setting->service_zones ?? [], 'pickup_address' => $setting->pickup_address,
+                'pickup_phone' => $setting->pickup_phone,
+            ])->values(),
+        ];
     }
 
     public function destroy(Request $request, CourierProvider $provider): JsonResponse

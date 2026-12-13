@@ -1,0 +1,2 @@
+tracking_code,invoice_reference,gross_cod,delivery_charge,cod_fee,return_charge,adjustment,net_payable
+STF-TRACKING-001,ORDER-0001,1000.00,70.00,10.00,0.00,0.00,920.00

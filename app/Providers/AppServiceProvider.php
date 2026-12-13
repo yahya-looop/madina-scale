@@ -6,6 +6,8 @@ use App\Models\Permission;
 use App\Models\User;
 use App\Models\SalesOrder;
 use App\Services\AuthorizationService;
+use App\Services\Payments\PaymentGatewayClient;
+use App\Services\Payments\SslCommerzClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -21,7 +23,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->bind(PaymentGatewayClient::class, SslCommerzClient::class);
     }
 
     /**

@@ -157,10 +157,10 @@ class OrderRiskAndMessagingTest extends TestCase
     public function test_failed_shipment_can_be_retried_after_explicit_reconciliation_and_is_audited_without_sms(): void
     {
         config(['order_integrations.couriers.steadfast' => [
-            'enabled' => true, 'base_url' => 'https://courier.test/api', 'api_key' => 'test-key',
+            'enabled' => true, 'base_url' => 'https://portal.packzy.com/api/v1', 'api_key' => 'test-key',
             'secret_key' => 'test-secret', 'timeout' => 5,
         ]]);
-        Http::fake(['courier.test/*' => Http::response([
+        Http::fake(['portal.packzy.com/*' => Http::response([
             'status' => 'success',
             'consignment' => ['tracking_code' => 'TRACK-RETRY-1', 'consignment_id' => 'CONS-RETRY-1'],
         ], 200)]);
@@ -176,7 +176,7 @@ class OrderRiskAndMessagingTest extends TestCase
                 'credentials' => [
                     'api_key' => 'test-key',
                     'secret_key' => 'test-secret',
-                    'base_url' => 'https://courier.test/api',
+                    'base_url' => 'https://portal.packzy.com/api/v1',
                 ],
                 'settings' => [],
             ],

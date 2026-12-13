@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\SalesOrderShipment;
+use App\Services\Couriers\SteadfastTrackingService;
+use App\Services\OrderSmsService;
 use App\Services\LocationInventoryAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -59,7 +61,7 @@ class ShippingDeliveryController extends Controller
         if ($request->filled('location_id')) {
             $base->whereHas('order', fn ($q) => $q->where('location_id', (int) $request->integer('location_id')));
         }
-        $counts = (clone $base)->selectRaw("count(*) as total, count(*) filter (where status in ('queued','booking','booked')) as pending, count(*) filter (where status = 'in_transit') as in_transit, count(*) filter (where status = 'delivered') as delivered, count(*) filter (where status in ('delivery_failed','failed')) as exceptions, count(*) filter (where status = 'returned') as returned")->first();
+        $counts = (clone $base)->selectRaw("count(*) as total, count(*) filter (where status in ('queued','booking','booked')) as pending, count(*) filter (where status = 'in_transit') as in_transit, count(*) filter (where status = 'delivered') as delivered, count(*) filter (where status in ('delivery_failed','failed') or last_error is not null) as exceptions, count(*) filter (where status = 'returned') as returned")->first();
 
         return response()->json([
             'data' => $query->latest('id')->paginate(min(100, max(10, $request->integer('per_page', 25)))),
@@ -79,6 +81,24 @@ class ShippingDeliveryController extends Controller
         });
 
         return response()->json(['data' => $events]);
+    }
+
+    public function syncTracking(Request $request, SalesOrderShipment $shipment, SteadfastTrackingService $tracking, OrderSmsService $sms): JsonResponse
+    {
+        $this->locations->assertManage($request->user(), (int) $shipment->order()->value('location_id'));
+        try {
+            $result = $tracking->sync($shipment);
+        } catch (\Throwable $exception) {
+            report($exception);
+            return response()->json(['message' => 'Tracking could not be refreshed. Check the Steadfast configuration and shipment reference.'], 422);
+        }
+        if ($result['changed'] && $result['shipment']->status === 'delivered' && $result['shipment']->order?->customer_phone) {
+            $sms->sendOrderEvent($result['shipment']->order, 'delivered');
+        }
+        $message = ! empty($result['unknown_status'])
+            ? 'Steadfast returned an unrecognized status. It was added to shipment exceptions without changing the canonical status.'
+            : ($result['changed'] ? 'Tracking status refreshed.' : 'Tracking checked; no status change was required.');
+        return response()->json(['message' => $message, 'data' => $result['shipment'], 'changed' => $result['changed']]);
     }
 
     public function updateStatus(Request $request, SalesOrderShipment $shipment): JsonResponse

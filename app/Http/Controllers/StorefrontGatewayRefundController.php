@@ -23,8 +23,10 @@ class StorefrontGatewayRefundController extends Controller
         return DB::transaction(function () use ($request, $attempt): JsonResponse {
             $locked = StorefrontPaymentAttempt::query()->lockForUpdate()->findOrFail($attempt->id);
             $order = $locked->order()->lockForUpdate()->firstOrFail();
-            if ($locked->status !== 'manual_review') {
-                throw ValidationException::withMessages(['payment' => 'Only payments in manual review can be approved.']);
+            if ($locked->status !== 'manual_review' || ! $locked->financial_transaction_id) {
+                throw ValidationException::withMessages([
+                    'payment' => 'Only a provider-verified, risk-flagged payment with a posted receipt can be approved.',
+                ]);
             }
 
             $locked->forceFill(['status' => 'verified'])->save();
@@ -46,6 +48,70 @@ class StorefrontGatewayRefundController extends Controller
                 'data' => ['attempt' => $locked->fresh(), 'order' => $order->fresh()],
             ]);
         }, 3);
+    }
+
+    public function refreshAttempt(
+        Request $request,
+        StorefrontPaymentAttempt $attempt,
+        StorefrontPaymentService $payments,
+    ): JsonResponse {
+        $attempt->load('order');
+        $this->locationAccess->assertManage($request->user(), (int) $attempt->order->location_id);
+
+        try {
+            $updated = $payments->refreshAttempt($attempt);
+        } catch (\Throwable $exception) {
+            throw ValidationException::withMessages([
+                'payment' => 'SSLCommerz could not confirm the latest transaction status. The payment remains unresolved; try again later.',
+            ]);
+        }
+
+        return response()->json([
+            'message' => 'SSLCommerz payment status checked.',
+            'data' => $updated,
+        ]);
+    }
+
+    public function resolveAttempt(
+        Request $request,
+        StorefrontPaymentAttempt $attempt,
+        StorefrontPaymentService $payments,
+        \App\Services\ActivityLogService $activityLog,
+    ): JsonResponse {
+        $data = $request->validate([
+            'evidence' => ['required', 'string', 'min:12', 'max:1000'],
+        ]);
+
+        $attempt->load('order');
+        $this->locationAccess->assertManage($request->user(), (int) $attempt->order->location_id);
+
+        try {
+            $updated = $payments->resolveAttemptManuallyFailed(
+                $attempt,
+                $data['evidence'],
+                (int) $request->user()->id,
+            );
+        } catch (\RuntimeException $exception) {
+            throw ValidationException::withMessages(['payment' => $exception->getMessage()]);
+        }
+
+        $activityLog->recordForUser(
+            user: $request->user(),
+            action: 'payment.sslcommerz_attempt_manually_resolved',
+            module: 'payments',
+            description: 'An unresolved SSLCommerz payment attempt was manually confirmed as failed.',
+            oldValues: ['status' => $attempt->status],
+            newValues: [
+                'status' => $updated->status,
+                'transaction_id' => $updated->transaction_id,
+                'evidence' => $data['evidence'],
+            ],
+        );
+
+        return response()->json([
+            'message' => 'The unresolved payment was marked failed after provider status and merchant-portal evidence were checked.',
+            'data' => $updated,
+        ]);
     }
 
     public function store(Request $request, StorefrontPaymentAttempt $attempt, StorefrontPaymentService $payments): JsonResponse

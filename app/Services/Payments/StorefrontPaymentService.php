@@ -16,7 +16,7 @@ use RuntimeException;
 class StorefrontPaymentService
 {
     public function __construct(
-        private readonly SslCommerzClient $client,
+        private readonly PaymentGatewayClient $client,
         private readonly FinancialLedgerService $ledger,
     ) {}
 
@@ -210,7 +210,8 @@ class StorefrontPaymentService
         }
         $callback = url('/api/v1/webhooks/payments/sslcommerz');
 
-        $response = $this->client->createSession([
+        try {
+            $response = $this->client->createSession([
             'total_amount' => $paymentAmount,
             'currency' => 'BDT',
             'tran_id' => $transactionId,
@@ -232,22 +233,45 @@ class StorefrontPaymentService
             'product_category' => 'ecommerce',
             'product_profile' => 'general',
             'value_a' => (string) $order->id,
-        ]);
+            ]);
+        } catch (\Throwable $exception) {
+            $attempt->forceFill([
+                'status' => 'manual_review',
+                'gateway_status' => 'SESSION_OUTCOME_UNKNOWN',
+                'gateway_response' => [
+                    'outcome' => 'unknown',
+                    'message' => 'The session request outcome could not be confirmed. Verify the merchant transaction in SSLCommerz before retrying.',
+                    'exception_class' => $exception::class,
+                ],
+            ])->save();
+
+            throw new RuntimeException(
+                'SSLCommerz session outcome is unknown. Your order is protected from duplicate payment; ask Payments to reconcile transaction '.$transactionId.'.',
+                0,
+                $exception,
+            );
+        }
 
         $gatewayUrl = $response['GatewayPageURL'] ?? null;
         if (($response['status'] ?? null) !== 'SUCCESS' || ! is_string($gatewayUrl) || ! filter_var($gatewayUrl, FILTER_VALIDATE_URL)) {
+            $explicitFailure = strtoupper((string) ($response['status'] ?? '')) === 'FAILED';
             $attempt->forceFill([
-                'status' => 'failed',
-                'active_order_id' => null,
-                'gateway_status' => 'SESSION_FAILED',
+                'status' => $explicitFailure ? 'failed' : 'manual_review',
+                'active_order_id' => $explicitFailure ? null : $order->id,
+                'gateway_status' => $explicitFailure ? 'SESSION_FAILED' : 'SESSION_RESPONSE_UNCONFIRMED',
                 'gateway_response' => [
                     'status' => $response['status'] ?? null,
                     'failedreason' => $response['failedreason'] ?? null,
+                    'outcome' => $explicitFailure ? 'failed' : 'unknown',
                 ],
             ])->save();
-            $this->restoreOrderAfterUnsuccessfulPayment($order, 'failed');
 
-            throw new RuntimeException('SSLCommerz could not start the payment session. Your order remains unpaid; please contact support with the order reference.');
+            if ($explicitFailure) {
+                $this->restoreOrderAfterUnsuccessfulPayment($order, 'failed');
+                throw new RuntimeException('SSLCommerz rejected the payment session. Your order remains unpaid; please retry or choose Cash on Delivery.');
+            }
+
+            throw new RuntimeException('SSLCommerz returned an incomplete session response. The payment is held for reconciliation; do not start another payment yet.');
         }
 
         $attempt->forceFill([
@@ -327,8 +351,13 @@ class StorefrontPaymentService
         }
 
         // Already processed callbacks are harmless and cannot create another receipt.
-        if (in_array($attempt->status, ['verified', 'manual_review', 'partially_refunded', 'refunded'], true)) {
-            return in_array($attempt->status, ['verified', 'partially_refunded', 'refunded'], true);
+        if (in_array($attempt->status, ['verified', 'partially_refunded', 'refunded'], true)) {
+            return true;
+        }
+        if ($attempt->status === 'manual_review' && $attempt->financial_transaction_id !== null) {
+            // A risk-flagged payment already has a verified receipt; it stays
+            // in manual review until an authorized operator approves it.
+            return false;
         }
 
         $verified = $this->client->validate($validationId);
@@ -381,8 +410,11 @@ class StorefrontPaymentService
                 ])->save();
             }
 
-            if (in_array($lockedAttempt->status, ['verified', 'manual_review', 'partially_refunded', 'refunded'], true)) {
-                return in_array($lockedAttempt->status, ['verified', 'partially_refunded', 'refunded'], true);
+            if (in_array($lockedAttempt->status, ['verified', 'partially_refunded', 'refunded'], true)) {
+                return true;
+            }
+            if ($lockedAttempt->status === 'manual_review' && $lockedAttempt->financial_transaction_id !== null) {
+                return false;
             }
 
             $clearingAccount = FinancialAccount::query()
@@ -835,6 +867,155 @@ class StorefrontPaymentService
         $order->forceFill($updates)->save();
     }
 
+    /**
+     * Browser fail/cancel returns are not trusted as payment evidence.
+     * Resolve the merchant transaction directly with SSLCommerz before
+     * changing the attempt or restoring the order's normal delivery charge.
+     */
+    public function resolveGatewayReturn(string $transactionId): string
+    {
+        $transactionId = trim($transactionId);
+        if ($transactionId === '') {
+            return 'pending';
+        }
+
+        $attempt = StorefrontPaymentAttempt::query()
+            ->where('transaction_id', $transactionId)
+            ->first();
+
+        if (! $attempt) {
+            return 'pending';
+        }
+
+        if (
+            in_array($attempt->status, ['verified', 'partially_refunded', 'refunded'], true)
+            || ($attempt->status === 'manual_review' && $attempt->financial_transaction_id !== null)
+        ) {
+            return $attempt->status;
+        }
+
+        $query = $this->client->transactionStatus($transactionId);
+        $gatewayStatus = strtoupper(trim((string) ($query['status'] ?? '')));
+
+        if (in_array($gatewayStatus, ['VALID', 'VALIDATED'], true) && filled($query['val_id'] ?? null)) {
+            $this->verifyCallback([
+                'tran_id' => $transactionId,
+                'val_id' => (string) $query['val_id'],
+            ]);
+
+            return (string) ($attempt->fresh()?->status ?? 'pending');
+        }
+
+        if (in_array($gatewayStatus, ['FAILED', 'CANCELLED'], true)) {
+            $this->markUnsuccessful($transactionId, strtolower($gatewayStatus));
+
+            return (string) (StorefrontPaymentAttempt::query()
+                ->where('transaction_id', $transactionId)
+                ->value('status') ?? 'pending');
+        }
+
+        // PENDING, PROCESSING, NOT_FOUND and unknown provider responses are
+        // deliberately non-terminal. A later IPN or status refresh may win.
+        return (string) ($attempt->fresh()?->status ?? 'pending');
+    }
+
+    public function refreshAttempt(StorefrontPaymentAttempt $attempt): StorefrontPaymentAttempt
+    {
+        $attempt = StorefrontPaymentAttempt::query()->findOrFail($attempt->id);
+        if (in_array($attempt->status, ['verified', 'failed', 'cancelled', 'partially_refunded', 'refunded', 'verification_failed'], true)) {
+            return $attempt;
+        }
+
+        $query = $this->client->transactionStatus($attempt->transaction_id);
+        $gatewayStatus = strtoupper(trim((string) ($query['status'] ?? '')));
+
+        if (in_array($gatewayStatus, ['VALID', 'VALIDATED'], true) && filled($query['val_id'] ?? null)) {
+            $this->verifyCallback([
+                'tran_id' => $attempt->transaction_id,
+                'val_id' => (string) $query['val_id'],
+            ]);
+
+            return $attempt->fresh();
+        }
+
+        if (in_array($gatewayStatus, ['FAILED', 'CANCELLED'], true)) {
+            $this->markUnsuccessful($attempt->transaction_id, strtolower($gatewayStatus));
+
+            return $attempt->fresh();
+        }
+
+        if (in_array($gatewayStatus, ['PENDING', 'PROCESSING'], true) && $attempt->status === 'initiating') {
+            $attempt->forceFill([
+                'status' => 'pending',
+                'gateway_status' => $gatewayStatus,
+            ])->save();
+        }
+
+        return $attempt->fresh();
+    }
+
+    public function resolveAttemptManuallyFailed(
+        StorefrontPaymentAttempt $attempt,
+        string $evidence,
+        int $actorId,
+    ): StorefrontPaymentAttempt {
+        if (mb_strlen(trim($evidence)) < 12) {
+            throw new RuntimeException('Provide a meaningful SSLCommerz merchant-portal reference or reconciliation note.');
+        }
+
+        $fresh = $attempt->fresh();
+        if (! $fresh || ! in_array($fresh->status, ['initiating', 'pending', 'manual_review'], true) || $fresh->financial_transaction_id) {
+            throw new RuntimeException('Only an unresolved payment without a posted receipt can be manually marked failed.');
+        }
+
+        // A current provider result takes precedence over manual input.
+        $query = $this->client->transactionStatus($fresh->transaction_id);
+        $gatewayStatus = strtoupper(trim((string) ($query['status'] ?? '')));
+
+        if (in_array($gatewayStatus, ['VALID', 'VALIDATED'], true) && filled($query['val_id'] ?? null)) {
+            $this->verifyCallback([
+                'tran_id' => $fresh->transaction_id,
+                'val_id' => (string) $query['val_id'],
+            ]);
+
+            throw new RuntimeException('SSLCommerz reports a valid payment. The payment has been verified; it cannot be marked failed.');
+        }
+
+        if (! in_array($gatewayStatus, ['NOT_FOUND', 'FAILED', 'CANCELLED'], true)) {
+            throw new RuntimeException('SSLCommerz has not confirmed a failed or missing transaction. Keep this payment unresolved and refresh it later.');
+        }
+
+        return DB::transaction(function () use ($fresh, $evidence, $actorId, $gatewayStatus): StorefrontPaymentAttempt {
+            $locked = StorefrontPaymentAttempt::query()->lockForUpdate()->findOrFail($fresh->id);
+            if (! in_array($locked->status, ['initiating', 'pending', 'manual_review'], true) || $locked->financial_transaction_id) {
+                throw new RuntimeException('The payment changed while it was being reconciled. Refresh the payment list.');
+            }
+
+            $response = is_array($locked->gateway_response) ? $locked->gateway_response : [];
+            $response['manual_resolution'] = [
+                'outcome' => 'failed',
+                'provider_status_at_resolution' => $gatewayStatus,
+                'evidence' => trim($evidence),
+                'resolved_by' => $actorId,
+                'resolved_at' => now()->toIso8601String(),
+            ];
+
+            $locked->forceFill([
+                'status' => 'failed',
+                'active_order_id' => null,
+                'gateway_status' => 'MANUALLY_CONFIRMED_FAILED',
+                'gateway_response' => $response,
+            ])->save();
+
+            $order = SalesOrder::query()->lockForUpdate()->findOrFail($locked->sales_order_id);
+            if ($order->payment_status !== 'paid') {
+                $this->restoreOrderAfterUnsuccessfulPayment($order, 'failed');
+            }
+
+            return $locked->fresh();
+        }, 3);
+    }
+
     public function markUnsuccessful(string $transactionId, string $status): void
     {
         DB::transaction(function () use ($transactionId, $status): void {
@@ -845,9 +1026,9 @@ class StorefrontPaymentService
             if (
                 ! $attempt
                 || ! in_array($status, ['failed', 'cancelled'], true)
+                || ($attempt->status === 'manual_review' && $attempt->financial_transaction_id !== null)
                 || in_array($attempt->status, [
                     'verified',
-                    'manual_review',
                     'partially_refunded',
                     'refunded',
                     'verification_failed',

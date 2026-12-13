@@ -3,6 +3,7 @@
 namespace Tests\Feature\Payments;
 
 use App\Models\FinancialTransaction;
+use App\Models\Customer;
 use App\Models\SalesOrder;
 use App\Models\StorefrontPaymentRefund;
 use App\Models\StorefrontPaymentAttempt;
@@ -460,11 +461,158 @@ class StorefrontPaymentLifecycleTest extends TestCase
         $this->assertSame('pending', $order->fresh()->payment_status);
     }
 
+    public function test_delayed_success_callback_can_verify_a_session_timeout_attempt_without_a_receipt(): void
+    {
+        Http::fake([
+            'https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php*' => Http::response([
+                'status' => 'VALID',
+                'tran_id' => 'MS-PAY-DELAYEDSUCCESS',
+                'currency_type' => 'BDT',
+                'amount' => '100.00',
+                'bank_tran_id' => 'BANK-DELAYED-SUCCESS-01',
+                'store_amount' => '98.00',
+                'risk_level' => '0',
+            ]),
+        ]);
+        config([
+            'sslcommerz.store_id' => 'sandbox-store',
+            'sslcommerz.store_password' => 'sandbox-secret',
+            'sslcommerz.mode' => 'sandbox',
+        ]);
+
+        $customer = Customer::query()->create([
+            'customer_code' => 'PAYCUS-'.Str::upper(Str::random(8)),
+            'name' => 'Delayed Payment Customer',
+            'status' => 'active',
+        ]);
+        $order = $this->makeOrder();
+        $order->forceFill(['customer_id' => $customer->id])->save();
+        $attempt = $this->makeAttempt($order, 'manual_review', 'DELAYEDSUCCESS');
+        $attempt->forceFill(['active_order_id' => $order->id])->save();
+
+        $accepted = app(StorefrontPaymentService::class)->verifyCallback([
+            'tran_id' => $attempt->transaction_id,
+            'val_id' => 'VALIDATION-DELAYED-SUCCESS',
+        ]);
+
+        $attempt->refresh();
+        $order->refresh();
+
+        $this->assertTrue($accepted);
+        $this->assertSame('verified', $attempt->status);
+        $this->assertNotNull($attempt->financial_transaction_id);
+        $this->assertSame('paid', $order->payment_status);
+        $this->assertDatabaseHas('payment_allocations', [
+            'financial_transaction_id' => $attempt->financial_transaction_id,
+            'sales_order_id' => $order->id,
+            'amount' => '100.00',
+        ]);
+    }
+
+    public function test_unverified_browser_fail_return_does_not_mark_payment_failed(): void
+    {
+        config([
+            'sslcommerz.store_id' => 'sandbox-store',
+            'sslcommerz.store_password' => 'sandbox-secret',
+            'sslcommerz.mode' => 'sandbox',
+        ]);
+
+        Http::fake([
+            'https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php*' => Http::response([
+                'status' => 'PENDING',
+                'tran_id' => 'MS-PAY-UNVERIFIEDRETURN',
+            ]),
+        ]);
+
+        $order = $this->makeOrder();
+        $attempt = $this->makeAttempt($order, 'pending', 'UNVERIFIEDRETURN');
+
+        $response = $this->post('/api/v1/webhooks/payments/sslcommerz/fail', [
+            'tran_id' => $attempt->transaction_id,
+        ]);
+
+        $response->assertRedirect();
+        $this->assertSame('pending', $attempt->fresh()->status);
+        $this->assertSame('pending', $order->fresh()->payment_status);
+        $this->assertNull($attempt->fresh()->financial_transaction_id);
+    }
+
+    public function test_provider_confirmed_cancel_return_marks_attempt_cancelled(): void
+    {
+        config([
+            'sslcommerz.store_id' => 'sandbox-store',
+            'sslcommerz.store_password' => 'sandbox-secret',
+            'sslcommerz.mode' => 'sandbox',
+        ]);
+
+        Http::fake([
+            'https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php*' => Http::response([
+                'status' => 'CANCELLED',
+                'tran_id' => 'MS-PAY-CONFIRMEDCANCEL',
+            ]),
+        ]);
+
+        $order = $this->makeOrder();
+        $attempt = $this->makeAttempt($order, 'pending', 'CONFIRMEDCANCEL');
+
+        $this->post('/api/v1/webhooks/payments/sslcommerz/cancel', [
+            'tran_id' => $attempt->transaction_id,
+        ])->assertRedirect();
+
+        $this->assertSame('cancelled', $attempt->fresh()->status);
+        $this->assertSame('cancelled', $order->fresh()->payment_status);
+    }
+
+    public function test_ambiguous_session_creation_can_be_reconciled_without_opening_a_duplicate_payment(): void
+    {
+        config([
+            'sslcommerz.store_id' => 'sandbox-store',
+            'sslcommerz.store_password' => 'sandbox-secret',
+            'sslcommerz.mode' => 'sandbox',
+        ]);
+
+        $requestCount = 0;
+        Http::fake(function () use (&$requestCount) {
+            if ($requestCount++ === 0) {
+                throw new ConnectionException('simulated session timeout');
+            }
+
+            return Http::response([
+                'status' => 'NOT_FOUND',
+                'no_of_trans_found' => 0,
+            ]);
+        });
+
+        $order = $this->makeOrder();
+        try {
+            app(StorefrontPaymentService::class)->initiate($order);
+            $this->fail('Expected the session timeout to be treated as an unknown outcome.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString('outcome is unknown', $exception->getMessage());
+        }
+
+        $attempt = StorefrontPaymentAttempt::query()->where('sales_order_id', $order->id)->firstOrFail();
+        $this->assertSame('manual_review', $attempt->status);
+        $this->assertSame('SESSION_OUTCOME_UNKNOWN', $attempt->gateway_status);
+        $this->assertSame($order->id, $attempt->active_order_id);
+
+        $resolved = app(StorefrontPaymentService::class)->resolveAttemptManuallyFailed(
+            $attempt,
+            'SSLCommerz portal confirms transaction MS was not created; case PORTAL-2026-101.',
+            $this->refundActor->id,
+        );
+
+        $this->assertSame('failed', $resolved->status);
+        $this->assertNull($resolved->active_order_id);
+        $this->assertSame('MANUALLY_CONFIRMED_FAILED', $resolved->gateway_status);
+        $this->assertSame('failed', $order->fresh()->payment_status);
+        $this->assertSame($this->refundActor->id, $resolved->gateway_response['manual_resolution']['resolved_by']);
+    }
+
     public function test_fail_or_cancel_callback_cannot_downgrade_terminal_payment_attempts(): void
     {
         $terminalStatuses = [
             'verified',
-            'manual_review',
             'partially_refunded',
             'refunded',
             'verification_failed',
@@ -496,6 +644,39 @@ class StorefrontPaymentLifecycleTest extends TestCase
                 "A cancel callback must not downgrade a {$status} payment attempt.",
             );
         }
+    }
+
+    public function test_risk_review_payment_with_a_posted_receipt_cannot_be_marked_failed_by_a_return(): void
+    {
+        $customer = Customer::query()->create([
+            'customer_code' => 'PAYCUS-'.Str::upper(Str::random(8)),
+            'name' => 'Risk Review Customer',
+            'status' => 'active',
+        ]);
+        $order = $this->makeOrder();
+        $order->forceFill(['customer_id' => $customer->id])->save();
+        $clearing = \App\Models\FinancialAccount::query()->where('code', '1030')->firstOrFail();
+
+        $receipt = app(FinancialLedgerService::class)->recordTransaction([
+            'idempotency_key' => 'SSL-RISK-RECEIPT-'.Str::upper(Str::random(8)),
+            'transaction_date' => now()->toDateString(),
+            'amount' => '100.00',
+            'payment_method' => 'card',
+            'cash_account_id' => $clearing->id,
+            'customer_id' => $customer->id,
+            'reference' => 'BANK-RISK-REVIEW-01',
+            'description' => 'Verified risk-reviewed payment',
+            'location_id' => $order->location_id,
+            'type' => 'customer_receipt',
+        ], null);
+
+        $attempt = $this->makeAttempt($order, 'manual_review', 'RISKRECEIPT');
+        $attempt->forceFill(['financial_transaction_id' => $receipt->id])->save();
+
+        app(StorefrontPaymentService::class)->markUnsuccessful($attempt->transaction_id, 'failed');
+
+        $this->assertSame('manual_review', $attempt->fresh()->status);
+        $this->assertSame($receipt->id, $attempt->fresh()->financial_transaction_id);
     }
 
     public function test_sslcommerz_rejects_order_totals_below_the_provider_minimum(): void

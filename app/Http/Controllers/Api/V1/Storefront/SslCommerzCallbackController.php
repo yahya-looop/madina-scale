@@ -30,19 +30,42 @@ class SslCommerzCallbackController extends Controller
             ->first();
 
         $status = $verified ? 'paid' : ($attempt?->order?->payment_status ?? 'pending');
+        $status = match ($attempt?->status) {
+            'verified' => 'paid',
+            'manual_review' => 'manual_review',
+            'failed' => 'failed',
+            'cancelled' => 'cancelled',
+            default => $attempt?->order?->payment_status ?? 'pending',
+        };
+
         return redirect()->away($this->frontendUrl('/order-success?order='.urlencode((string) ($attempt?->order?->order_number ?? '')).'&payment='.urlencode($status).'&method=sslcommerz'));
     }
 
     public function fail(Request $request, StorefrontPaymentService $payments): RedirectResponse
     {
-        $payments->markUnsuccessful((string) $request->input('tran_id'), 'failed');
-        return $this->returnToStorefront($request, 'failed');
+        return $this->resolveUnsuccessfulReturn($request, $payments);
     }
 
     public function cancel(Request $request, StorefrontPaymentService $payments): RedirectResponse
     {
-        $payments->markUnsuccessful((string) $request->input('tran_id'), 'cancelled');
-        return $this->returnToStorefront($request, 'cancelled');
+        return $this->resolveUnsuccessfulReturn($request, $payments);
+    }
+
+    private function resolveUnsuccessfulReturn(Request $request, StorefrontPaymentService $payments): RedirectResponse
+    {
+        $transactionId = (string) $request->input('tran_id');
+        try {
+            $payments->resolveGatewayReturn($transactionId);
+        } catch (\Throwable $exception) {
+            Log::warning('SSLCommerz fail/cancel return could not be verified.', [
+                'transaction_id' => $transactionId,
+                'exception' => $exception::class,
+            ]);
+        }
+
+        // Always derive the customer-facing state from our persisted order,
+        // never from the browser's fail/cancel URL or query parameters.
+        return $this->returnToStorefront($request);
     }
 
     public function ipn(Request $request, StorefrontPaymentService $payments): JsonResponse
@@ -70,12 +93,20 @@ class SslCommerzCallbackController extends Controller
         return response()->json(['received' => true]);
     }
 
-    private function returnToStorefront(Request $request, string $status): RedirectResponse
+    private function returnToStorefront(Request $request): RedirectResponse
     {
         $attempt = StorefrontPaymentAttempt::query()
-            ->with('order:id,order_number')
+            ->with('order:id,order_number,payment_status')
             ->where('transaction_id', (string) $request->input('tran_id'))
             ->first();
+
+        $status = match ($attempt?->status) {
+            'verified' => 'paid',
+            'manual_review' => 'manual_review',
+            'failed' => 'failed',
+            'cancelled' => 'cancelled',
+            default => $attempt?->order?->payment_status ?? 'pending',
+        };
 
         return redirect()->away($this->frontendUrl('/order-success?order='.urlencode((string) ($attempt?->order?->order_number ?? '')).'&payment='.urlencode($status).'&method=sslcommerz'));
     }

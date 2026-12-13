@@ -9,9 +9,10 @@ use Illuminate\Validation\ValidationException;
 class CourierRateService
 {
     /** @return array<string, mixed> */
-    public function quote(string $zone, int $weightGrams, float $codAmount = 0, ?string $preferredCode = null): array
+    public function quote(string $zone, int $weightGrams, float $codAmount = 0, ?string $preferredCode = null, ?int $locationId = null): array
     {
         $providers = CourierProvider::query()
+            ->with(['locationSettings' => fn ($query) => $locationId === null ? $query->whereRaw('1 = 0') : $query->where('location_id', $locationId)])
             ->with(['rates' => fn ($query) => $query
                 ->where('zone_code', $zone)
                 ->where('is_enabled', true)
@@ -26,7 +27,12 @@ class CourierRateService
 
         $quotes = [];
         foreach ($providers as $provider) {
-            $servesZone = in_array($zone, $provider->service_zones ?? [], true);
+            $locationSetting = $provider->locationSettings->first();
+            $providerEnabledForLocation = ! $locationSetting || (bool) $locationSetting->is_enabled;
+            $serviceZones = $locationSetting && is_array($locationSetting->service_zones) && $locationSetting->service_zones !== []
+                ? $locationSetting->service_zones
+                : ($provider->service_zones ?? []);
+            $servesZone = $providerEnabledForLocation && in_array($zone, $serviceZones, true);
             $rule = $servesZone ? $provider->rates->first() : null;
             if (! $servesZone || ! $rule) {
                 $quotes[] = [
@@ -36,9 +42,11 @@ class CourierRateService
                     'priority' => (int) $provider->priority,
                     'rate_rule_id' => null,
                     'is_available' => false,
-                    'unavailable_reason' => $servesZone
-                        ? 'No matching rate configured for this zone and parcel weight.'
-                        : 'This courier does not serve the selected delivery zone.',
+                    'unavailable_reason' => ! $providerEnabledForLocation
+                        ? 'This courier is disabled for the selected fulfillment location.'
+                        : ($servesZone
+                            ? 'No matching rate configured for this zone and parcel weight.'
+                            : 'This courier does not serve the selected delivery zone at this location.'),
                     'is_demo' => false,
                     'is_live_quote' => false,
                 ];

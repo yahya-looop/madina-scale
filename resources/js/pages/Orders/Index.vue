@@ -174,6 +174,9 @@ const fulfillmentNotes = ref('');
 const courierProvider = ref('steadfast');
 const courierAddress = ref('');
 const courierCod = ref('');
+const manualCourierMode = ref(false);
+const manualTrackingCode = ref('');
+const manualCourierReason = ref('');
 const smsEvent = ref('confirmed');
 const smsDraft = ref('');
 const smsPreview = computed(() => {
@@ -546,6 +549,7 @@ async function openDetail(order: Order) {
         courierAddress.value =
             payload.data.shipments?.[0]?.recipient_address || '';
         courierCod.value = String(payload.data.grand_total ?? '0');
+        manualCourierMode.value = false; manualTrackingCode.value = ''; manualCourierReason.value = '';
         smsEvent.value =
             payload.data.status === 'fulfilled'
                 ? 'delivered'
@@ -735,6 +739,41 @@ async function bookCourier() {
     } finally {
         saving.value = false;
     }
+}
+async function manualBookCourier() {
+    const order = detail.value;
+    if (!order || saving.value) return;
+    if (manualTrackingCode.value.trim().length < 4 || courierAddress.value.trim().length < 8 || manualCourierReason.value.trim().length < 10) {
+        error.value = 'Enter a tracking/reference code, complete address and a reason of at least 10 characters.';
+        return;
+    }
+    saving.value = true; error.value = '';
+    try {
+        const payload = await api(`/api/v1/backend/orders/${order.id}/shipments/manual`, {
+            method: 'POST', body: JSON.stringify({
+                idempotency_key: crypto.randomUUID(), tracking_code: manualTrackingCode.value.trim(),
+                recipient_address: courierAddress.value.trim(), cod_amount: Number(courierCod.value || 0),
+                reason: manualCourierReason.value.trim(),
+            }),
+        });
+        notice.value = payload.message; manualTrackingCode.value = ''; manualCourierReason.value = ''; manualCourierMode.value = false;
+        await openDetail(order);
+    } catch (e) { error.value = e instanceof Error ? e.message : 'Unable to record manual courier booking.'; }
+    finally { saving.value = false; }
+}
+async function requestCourierReturn(shipment: Shipment) {
+    const order = detail.value;
+    if (!order || saving.value) return;
+    const reason = window.prompt('Why is a return requested?');
+    if (!reason || reason.trim().length < 5) return;
+    saving.value = true; error.value = '';
+    try {
+        const payload = await api(`/api/v1/backend/orders/${order.id}/shipments/${shipment.id}/return-request`, {
+            method: 'POST', body: JSON.stringify({ reason: reason.trim(), idempotency_key: crypto.randomUUID() }),
+        });
+        notice.value = payload.message; await openDetail(order);
+    } catch (e) { error.value = e instanceof Error ? e.message : 'Unable to submit courier return request.'; }
+    finally { saving.value = false; }
 }
 async function sendOrderSms() {
     const order = detail.value;
@@ -3084,7 +3123,17 @@ onMounted(async () => {
                                                 required</span
                                             >
                                         </div>
+                                        <button type="button" class="orders-secondary" @click="manualCourierMode = !manualCourierMode">
+                                            {{ manualCourierMode ? 'Back to API booking' : 'Use manual courier booking' }}
+                                        </button>
+                                        <div v-if="manualCourierMode" class="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                                            <label><span>Manual tracking / consignment reference</span><input v-model="manualTrackingCode" maxlength="160" placeholder="Courier reference number" /></label>
+                                            <label><span>Manual booking reason</span><textarea v-model="manualCourierReason" rows="2" maxlength="1000" placeholder="Provider portal booking, courier unavailable, etc." /></label>
+                                            <button class="orders-primary" :disabled="saving || !detail.customer_phone || manualTrackingCode.trim().length < 4 || manualCourierReason.trim().length < 10 || courierAddress.trim().length < 8" @click="manualBookCourier">Record manual booking</button>
+                                            <small>Manual booking is audited and does not call a courier API. Verify the consignment in the courier portal first.</small>
+                                        </div>
                                         <button
+                                            v-if="!manualCourierMode"
                                             class="orders-primary"
                                             :disabled="
                                                 saving ||
@@ -3157,6 +3206,12 @@ onMounted(async () => {
                                                     </dd>
                                                 </div>
                                             </dl>
+                                            <button
+                                                v-if="shipment.provider === 'steadfast' && ['booked','in_transit','delivery_failed','delivered'].includes(shipment.status)"
+                                                class="orders-secondary mt-2"
+                                                :disabled="saving"
+                                                @click="requestCourierReturn(shipment)"
+                                            >Request Steadfast return</button>
                                             <p
                                                 v-if="shipment.last_error"
                                                 class="orders-shipment-error"

@@ -15,6 +15,7 @@ interface Shipment {
     tracking_code?: string | null;
     provider_shipment_id?: string | null;
     status: string;
+    last_error?: string | null;
     recipient_name: string;
     recipient_phone: string;
     recipient_address: string;
@@ -227,6 +228,16 @@ async function saveStatus() {
         saving.value = false;
     }
 }
+async function syncTracking(s: Shipment) {
+    error.value = ''; success.value = '';
+    try {
+        const response = await api<{ message: string }>(`/api/v1/backend/shipping/shipments/${s.id}/sync-tracking`, { method: 'POST', body: JSON.stringify({}) });
+        success.value = response.message;
+        await load();
+    } catch (e) {
+        error.value = e instanceof Error ? e.message : 'Unable to refresh courier tracking.';
+    }
+}
 async function showEvents(s: Shipment) {
     selected.value = s;
     try {
@@ -273,12 +284,13 @@ onMounted(load);
                         </div>
                     </div>
                 </div>
-                <button
-                    class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    @click="load"
-                >
-                    Refresh
-                </button>
+                <div class="flex flex-wrap gap-2">
+                    <a href="/backend/shipping-delivery/cod-settlements" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">COD Settlements</a>
+                    <button
+                        class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        @click="load"
+                    >Refresh</button>
+                </div>
             </div>
             <div
                 v-if="error"
@@ -341,6 +353,7 @@ onMounted(load);
                                 'pathao',
                                 'carrybee',
                                 'custom',
+                                'manual',
                             ]"
                             :key="p"
                             :value="p"
@@ -422,6 +435,7 @@ onMounted(load);
                                             'Tracking pending'
                                         }}
                                     </p>
+                                    <p v-if="s.last_error" class="mt-1 max-w-[240px] text-xs text-rose-600">{{ s.last_error }}</p>
                                 </td>
                                 <td class="px-4 py-4">
                                     <p>{{ s.recipient_name }}</p>
@@ -446,12 +460,14 @@ onMounted(load);
                                         >
                                             History</button
                                         ><button
+                                            v-if="canManageShipment(s) && s.provider === 'steadfast' && ['booked','in_transit','delivery_failed','partially_delivered'].includes(s.status)"
+                                            class="rounded-lg border border-indigo-300 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                                            @click="syncTracking(s)"
+                                        >Refresh tracking</button><button
                                             v-if="canManageShipment(s)"
                                             class="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
                                             @click="openStatus(s)"
-                                        >
-                                            Update
-                                        </button>
+                                        >Update</button>
                                     </div>
                                 </td>
                             </tr>

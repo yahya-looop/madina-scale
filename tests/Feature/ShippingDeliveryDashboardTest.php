@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\CourierProvider;
+use App\Models\CourierCodSettlement;
+use App\Models\CourierCodSettlementLine;
 use App\Models\Module;
 use App\Models\Permission;
 use App\Models\Role;
@@ -12,6 +14,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -30,8 +33,20 @@ class ShippingDeliveryDashboardTest extends TestCase
         $permissions = collect(['system.shipping.view', 'system.shipping.delivery.manage'])->map(fn ($slug) => Permission::firstOrCreate(['slug' => $slug], [
             'module_id' => $module->id, 'name' => $slug, 'description' => 'Shipping test permission.',
         ]));
+        // Shipment booking routes are protected by the dedicated Orders permission,
+        // not by the Shipping dashboard permissions. Keep the fixture aligned with
+        // the production authorization contract while location access remains a
+        // separate manage-level requirement inside the controller.
+        $ordersModule = Module::firstOrCreate(['slug' => 'orders'], [
+            'name' => 'Orders', 'description' => 'Order management.',
+            'sort_order' => 30, 'is_system' => true, 'is_active' => true,
+        ]);
+        $shipmentPermission = Permission::firstOrCreate(['slug' => 'system.orders.shipment.manage'], [
+            'module_id' => $ordersModule->id, 'name' => 'Manage order shipments',
+            'description' => 'Allows courier shipment management.',
+        ]);
         $role = Role::create(['name' => 'Shipping Test '.Str::random(8), 'slug' => 'shipping-test-'.Str::lower(Str::random(10)), 'description' => null, 'is_system' => false, 'is_active' => true]);
-        $role->permissions()->attach($permissions->pluck('id'));
+        $role->permissions()->attach($permissions->pluck('id')->push($shipmentPermission->id));
         $user->roles()->attach($role->id);
         $user->locations()->attach($location->id, ['access_level' => $accessLevel]);
         $order = SalesOrder::query()->create([
@@ -101,7 +116,8 @@ class ShippingDeliveryDashboardTest extends TestCase
 
     public function test_steadfast_booking_uses_encrypted_admin_managed_credentials(): void
     {
-        ['user' => $user, 'order' => $order] = $this->fixture();
+        ['user' => $user, 'order' => $order, 'shipment' => $previousShipment] = $this->fixture();
+        $previousShipment->update(['status' => 'returned']);
         CourierProvider::query()->updateOrCreate(['code' => 'steadfast'], [
             'name' => 'Steadfast',
             'is_enabled' => true,
@@ -146,7 +162,8 @@ class ShippingDeliveryDashboardTest extends TestCase
 
     public function test_steadfast_sandbox_never_falls_back_to_the_production_host(): void
     {
-        ['user' => $user, 'order' => $order] = $this->fixture();
+        ['user' => $user, 'order' => $order, 'shipment' => $previousShipment] = $this->fixture();
+        $previousShipment->update(['status' => 'returned']);
         CourierProvider::query()->updateOrCreate(['code' => 'steadfast'], [
             'name' => 'Steadfast',
             'is_enabled' => true,
@@ -177,5 +194,169 @@ class ShippingDeliveryDashboardTest extends TestCase
         }
     }
 
+
+
+    public function test_steadfast_tracking_refresh_updates_canonical_status_and_records_poll_event(): void
+    {
+        ['user' => $user, 'shipment' => $shipment] = $this->fixture();
+        CourierProvider::query()->updateOrCreate(['code' => 'steadfast'], [
+            'name' => 'Steadfast', 'is_enabled' => true, 'priority' => 10, 'environment' => 'production',
+            'capabilities' => ['booking', 'tracking', 'cod'], 'service_zones' => ['inside_dhaka'],
+            'credentials' => ['api_key' => 'test-key', 'secret_key' => 'test-secret', 'base_url' => 'https://portal.packzy.com/api/v1'],
+            'settings' => [],
+        ]);
+        Http::fake(['portal.packzy.com/api/v1/status_by_trackingcode/*' => Http::response(['status' => 'delivered'], 200)]);
+
+        $this->actingAs($user)->postJson('/api/v1/backend/shipping/shipments/'.$shipment->id.'/sync-tracking')
+            ->assertOk()->assertJsonPath('data.status', 'delivered')->assertJsonPath('changed', true);
+
+        $this->assertDatabaseHas('sales_order_shipments', ['id' => $shipment->id, 'status' => 'delivered']);
+        $this->assertDatabaseHas('sales_order_shipment_events', [
+            'sales_order_shipment_id' => $shipment->id, 'provider' => 'steadfast',
+            'previous_status' => 'booked', 'received_status' => 'delivered', 'outcome' => 'applied',
+        ]);
+    }
+
+    public function test_steadfast_cod_statement_import_matches_shipment_and_reconciles_actual_payout(): void
+    {
+        ['user' => $user, 'shipment' => $shipment] = $this->fixture();
+        CourierProvider::query()->updateOrCreate(['code' => 'steadfast'], [
+            'name' => 'Steadfast', 'is_enabled' => true, 'priority' => 10, 'environment' => 'production',
+            'capabilities' => ['booking', 'tracking', 'cod'], 'service_zones' => ['inside_dhaka'],
+            'credentials' => [], 'settings' => [],
+        ]);
+        $csv = "tracking_code,invoice_reference,gross_cod,delivery_charge,cod_fee,return_charge,adjustment,net_payable\n"
+            .$shipment->tracking_code.',SHIPMENT-INV,100.00,10.00,1.00,0.00,0.00,89.00'."\n";
+        $file = UploadedFile::fake()->createWithContent('steadfast-statement.csv', $csv);
+
+        $response = $this->actingAs($user)->post('/api/v1/backend/shipping/cod-settlements/import', [
+            'statement' => $file, 'statement_reference' => 'STF-STATEMENT-'.Str::upper(Str::random(8)),
+            'payout_reference' => 'BANK-REF-001', 'payout_date' => now()->toDateString(),
+        ]);
+        $response->assertCreated()->assertJsonPath('data.imported_rows', 1)->assertJsonPath('data.matched_rows', 1);
+        $settlementId = (int) $response->json('data.settlement.id');
+        $this->assertDatabaseHas('courier_cod_settlement_lines', [
+            'courier_cod_settlement_id' => $settlementId, 'sales_order_shipment_id' => $shipment->id, 'match_status' => 'matched',
+        ]);
+
+        $this->actingAs($user)->postJson('/api/v1/backend/shipping/cod-settlements/'.$settlementId.'/reconcile', [
+            'received_amount' => '89.00', 'received_at' => now()->toIso8601String(),
+            'payout_reference' => 'BANK-REF-001', 'notes' => 'Bank payout matched with courier statement.',
+        ])->assertOk()->assertJsonPath('data.status', 'reconciled');
+
+        $this->assertDatabaseHas('courier_cod_settlements', ['id' => $settlementId, 'status' => 'reconciled', 'received_amount' => '89.00']);
+    }
+
+    public function test_steadfast_cod_statement_rejects_duplicate_tracking_rows(): void
+    {
+        ['user' => $user, 'shipment' => $shipment] = $this->fixture();
+        $line = $shipment->tracking_code.',INV-1,100,10,1,0,0,89';
+        $csv = "tracking_code,invoice_reference,gross_cod,delivery_charge,cod_fee,return_charge,adjustment,net_payable\n{$line}\n{$line}\n";
+        $file = UploadedFile::fake()->createWithContent('duplicate-statement.csv', $csv);
+        $this->actingAs($user)->post('/api/v1/backend/shipping/cod-settlements/import', [
+            'statement' => $file, 'statement_reference' => 'STF-DUP-'.Str::upper(Str::random(8)),
+        ])->assertUnprocessable()->assertJsonValidationErrors('statement');
+        $this->assertDatabaseCount('courier_cod_settlements', 0);
+    }
+
+
+    public function test_courier_provider_api_never_returns_encrypted_credentials_on_update(): void
+    {
+        ['user' => $user] = $this->fixture();
+        $module = Module::firstOrCreate(['slug' => 'shipping'], [
+            'name' => 'Shipping & Delivery', 'description' => 'Shipping tests.', 'sort_order' => 80,
+            'is_system' => true, 'is_active' => true,
+        ]);
+        $permission = Permission::firstOrCreate(['slug' => 'system.shipping.update'], [
+            'module_id' => $module->id, 'name' => 'Update shipping', 'description' => 'Update courier provider configuration.',
+        ]);
+        $user->roles()->first()->permissions()->attach($permission->id);
+        $provider = CourierProvider::query()->where('code', 'steadfast')->firstOrFail();
+
+        $this->actingAs($user)->putJson('/api/v1/backend/shipping/courier-providers/'.$provider->id, [
+            'credentials' => [
+                'api_key' => 'do-not-return-api-key', 'secret_key' => 'do-not-return-secret',
+                'webhook_token' => 'do-not-return-webhook-token', 'base_url' => 'https://portal.packzy.com/api/v1',
+            ],
+        ])->assertOk()->assertJsonPath('data.has_credentials', true)
+            ->assertJsonMissing(['api_key' => 'do-not-return-api-key'])
+            ->assertJsonMissing(['secret_key' => 'do-not-return-secret'])
+            ->assertJsonMissing(['webhook_token' => 'do-not-return-webhook-token']);
+    }
+
+    public function test_new_courier_booking_is_blocked_when_order_already_has_active_shipment(): void
+    {
+        ['user' => $user, 'order' => $order, 'shipment' => $shipment] = $this->fixture();
+        CourierProvider::query()->updateOrCreate(['code' => 'steadfast'], [
+            'name' => 'Steadfast', 'is_enabled' => true, 'priority' => 10, 'environment' => 'production',
+            'capabilities' => ['booking', 'tracking', 'cod'], 'service_zones' => ['inside_dhaka'],
+            'credentials' => ['api_key' => 'test-key', 'secret_key' => 'test-secret', 'base_url' => 'https://portal.packzy.com/api/v1'],
+            'settings' => [],
+        ]);
+        Http::fake();
+        $this->actingAs($user)->postJson('/api/v1/backend/orders/'.$order->id.'/shipments', [
+            'provider' => 'steadfast', 'idempotency_key' => 'different-key-'.Str::uuid(),
+            'recipient_address' => 'House 1, Road 2, Dhaka', 'cod_amount' => 100,
+        ])->assertStatus(409);
+        Http::assertNothingSent();
+        $this->assertDatabaseHas('sales_order_shipments', ['id' => $shipment->id, 'status' => 'booked']);
+    }
+
+
+    public function test_ambiguous_steadfast_booking_is_held_for_review_and_blocks_second_consignment(): void
+    {
+        ['user' => $user, 'order' => $order, 'shipment' => $previousShipment] = $this->fixture();
+        $previousShipment->update(['status' => 'returned']);
+        CourierProvider::query()->updateOrCreate(['code' => 'steadfast'], [
+            'name' => 'Steadfast', 'is_enabled' => true, 'priority' => 10, 'environment' => 'production',
+            'capabilities' => ['booking', 'tracking', 'cod'], 'service_zones' => ['inside_dhaka'],
+            'credentials' => ['api_key' => 'test-key', 'secret_key' => 'test-secret', 'base_url' => 'https://portal.packzy.com/api/v1'],
+            'settings' => [],
+        ]);
+        // Use Laravel's rejected transport promise so the HTTP client records the
+        // attempted request before surfacing a connection timeout. Throwing from
+        // the fake callback bypasses the transport recorder and falsely reports
+        // that no request was sent.
+        Http::fake(Http::failedConnection('Simulated timeout after request dispatch.'));
+
+        $this->actingAs($user)->postJson('/api/v1/backend/orders/'.$order->id.'/shipments', [
+            'provider' => 'steadfast', 'idempotency_key' => 'ambiguous-'.Str::uuid(),
+            'recipient_address' => 'House 1, Road 2, Dhaka', 'cod_amount' => 100,
+        ])->assertUnprocessable();
+
+        $this->assertDatabaseHas('sales_order_shipments', ['sales_order_id' => $order->id, 'provider' => 'steadfast', 'status' => 'booking']);
+        $this->actingAs($user)->postJson('/api/v1/backend/orders/'.$order->id.'/shipments', [
+            'provider' => 'steadfast', 'idempotency_key' => 'second-attempt-'.Str::uuid(),
+            'recipient_address' => 'House 1, Road 2, Dhaka', 'cod_amount' => 100,
+        ])->assertStatus(409);
+        Http::assertSentCount(1);
+    }
+
+
+    public function test_courier_provider_location_override_is_saved_with_an_audit_record(): void
+    {
+        ['user' => $user, 'location' => $location] = $this->fixture();
+        $module = Module::firstOrCreate(['slug' => 'shipping'], [
+            'name' => 'Shipping & Delivery', 'description' => 'Shipping tests.', 'sort_order' => 80,
+            'is_system' => true, 'is_active' => true,
+        ]);
+        $permission = Permission::firstOrCreate(['slug' => 'system.shipping.update'], [
+            'module_id' => $module->id, 'name' => 'Update shipping', 'description' => 'Update shipping configuration.',
+        ]);
+        $user->roles()->first()->permissions()->attach($permission->id);
+        $provider = CourierProvider::query()->where('code', 'steadfast')->firstOrFail();
+
+        $this->actingAs($user)->putJson('/api/v1/backend/shipping/courier-providers/'.$provider->id.'/locations/'.$location->id, [
+            'is_enabled' => false, 'service_zones' => ['inside_dhaka'],
+            'pickup_address' => 'Warehouse 1, Dhaka', 'pickup_phone' => '01700000000',
+        ])->assertOk()->assertJsonPath('data.is_enabled', false);
+
+        $this->assertDatabaseHas('courier_provider_location_settings', [
+            'courier_provider_id' => $provider->id, 'location_id' => $location->id, 'is_enabled' => false,
+        ]);
+        $this->assertDatabaseHas('courier_provider_audits', [
+            'courier_provider_id' => $provider->id, 'actor_id' => $user->id, 'action' => 'location_settings_updated',
+        ]);
+    }
 
 }

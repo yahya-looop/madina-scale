@@ -13,4 +13,5 @@ class CourierProvider extends Model
         return ['is_enabled'=>'boolean','priority'=>'integer','capabilities'=>'array','service_zones'=>'array','credentials'=>'encrypted:array','settings'=>'array','last_health_check_at'=>'datetime'];
     }
     public function rates(): HasMany { return $this->hasMany(CourierRateRule::class, 'courier_provider_id'); }
+    public function locationSettings(): HasMany { return $this->hasMany(CourierProviderLocationSetting::class, 'courier_provider_id'); }
 }
