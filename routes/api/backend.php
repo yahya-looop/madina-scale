@@ -309,7 +309,7 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::get('/shipping/cod-settlements/{settlement}', [CourierCodSettlementController::class, 'show'])->middleware('permission:system.shipping.view');
     Route::post('/shipping/cod-settlements/import', [CourierCodSettlementController::class, 'import'])->middleware('permission:system.shipping.delivery.manage');
     Route::post('/shipping/cod-settlements/{settlement}/lines/{line}/match', [CourierCodSettlementController::class, 'matchLine'])->middleware('permission:system.shipping.delivery.manage');
-    Route::post('/shipping/cod-settlements/{settlement}/reconcile', [CourierCodSettlementController::class, 'reconcile'])->middleware('permission:system.shipping.delivery.manage');
+    Route::post('/shipping/cod-settlements/{settlement}/reconcile', [CourierCodSettlementController::class, 'reconcile'])->middleware(['permission:system.shipping.delivery.manage', 'permission:system.finance.journals.post']);
 
     Route::get('/sales-returns', [SalesReturnController::class, 'index'])->middleware('permission:system.sales_returns.view');
     Route::get('/sales-returns/options', [SalesReturnController::class, 'options'])->middleware('permission:system.sales_returns.create');

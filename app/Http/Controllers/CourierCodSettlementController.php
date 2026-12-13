@@ -155,6 +155,9 @@ class CourierCodSettlementController extends Controller
     public function reconcile(Request $request, CourierCodSettlement $settlement, CourierCodSettlementPostingService $posting): JsonResponse
     {
         abort_unless($request->user()->can('system.shipping.delivery.manage'), 403);
+        // Reconciliation automatically posts an exact payout to the general ledger.
+        // Require finance posting authority at the API boundary as well as in the UI.
+        abort_unless($request->user()->can('system.finance.journals.post'), 403);
         $data = $request->validate([
             'received_amount' => ['required','numeric','min:0','max:999999999999.99'],
             'received_at' => ['required','date'], 'payout_reference' => ['nullable','string','max:160'],

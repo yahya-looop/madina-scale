@@ -289,6 +289,64 @@ class ShippingDeliveryDashboardTest extends TestCase
             'id' => CourierCodSettlement::query()->findOrFail($settlementId)->journal_entry_id,
             'source' => 'courier_cod_settlement', 'status' => 'posted',
         ]);
+
+        // A repeated reconcile request must not create another ledger journal.
+        $this->assertDatabaseCount('courier_cod_settlement_journals', 1);
+        $this->actingAs($user)->postJson('/api/v1/backend/shipping/cod-settlements/'.$settlementId.'/reconcile', [
+            'received_amount' => '89.00', 'received_at' => now()->toIso8601String(),
+            'payout_reference' => 'BANK-REF-001', 'bank_account_id' => $bankAccount->id,
+            'notes' => 'Repeated request must not duplicate accounting entries.',
+        ])->assertUnprocessable();
+        $this->assertDatabaseCount('courier_cod_settlement_journals', 1);
+        $this->assertDatabaseCount('journal_entries', 2); // revenue recognition + one COD settlement journal
+
+        $settlementJournal = JournalEntry::query()->where('source', 'courier_cod_settlement')->firstOrFail();
+        $this->assertSame(
+            0,
+            bccomp(
+                (string) $settlementJournal->lines()->sum('debit'),
+                (string) $settlementJournal->lines()->sum('credit'),
+                2,
+            ),
+            'The courier COD settlement journal must balance debits and credits.',
+        );
+    }
+
+
+    public function test_cod_settlement_reconciliation_requires_finance_journal_post_permission(): void
+    {
+        ['user' => $user] = $this->fixture();
+
+        $financePermission = Permission::query()
+            ->where('slug', 'system.finance.journals.post')
+            ->firstOrFail();
+
+        // Keep Shipping delivery management, but remove Finance journal posting.
+        $user->roles()->firstOrFail()->permissions()->detach($financePermission->id);
+
+        $settlement = CourierCodSettlement::query()->create([
+            'provider' => 'steadfast',
+            'statement_reference' => 'STF-AUTH-'.Str::upper(Str::random(8)),
+            'net_payable' => '89.00',
+            'status' => 'imported',
+            'imported_by' => $user->id,
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/api/v1/backend/shipping/cod-settlements/'.$settlement->id.'/reconcile', [
+                'received_amount' => '89.00',
+                'received_at' => now()->toIso8601String(),
+                'bank_account_id' => 1,
+                'notes' => 'Attempt reconciliation without finance posting permission.',
+            ])
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('courier_cod_settlements', [
+            'id' => $settlement->id,
+            'status' => 'imported',
+            'received_amount' => null,
+            'journal_entry_id' => null,
+        ]);
     }
 
     public function test_steadfast_cod_statement_rejects_duplicate_tracking_rows(): void
