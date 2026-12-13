@@ -53,19 +53,26 @@ class StorefrontGatewayRefundController extends Controller
         $data = $request->validate([
             'amount' => ['required', 'numeric', 'gt:0', 'decimal:0,2'],
             'remarks' => ['required', 'string', 'max:255'],
+            'idempotency_key' => ['required', 'string', 'min:12', 'max:100'],
         ]);
 
         $attempt->load('order');
         $this->locationAccess->assertManage($request->user(), (int) $attempt->order->location_id);
 
         try {
-            $refund = $payments->requestRefund($attempt, (string) $data['amount'], $data['remarks'], $request->user()->id);
+            $refund = $payments->requestRefund($attempt, (string) $data['amount'], $data['remarks'], $request->user()->id, $data['idempotency_key']);
         } catch (\RuntimeException $exception) {
             throw ValidationException::withMessages(['refund' => $exception->getMessage()]);
         }
 
+        $message = match ($refund->status) {
+            'manual_review' => 'The refund outcome could not be confirmed. The amount remains reserved. Check the SSLCommerz merchant portal before creating another refund request.',
+            'failed' => 'SSLCommerz explicitly rejected the refund request. The failed request has been recorded.',
+            default => 'Refund request submitted to SSLCommerz. It is not considered completed until its status is verified.',
+        };
+
         return response()->json([
-            'message' => 'Refund request submitted to SSLCommerz. It is not considered completed until its status is verified.',
+            'message' => $message,
             'data' => $refund,
         ], 201);
     }
@@ -79,4 +86,40 @@ class StorefrontGatewayRefundController extends Controller
 
         return response()->json(['data' => $updated]);
     }
+
+    public function resolve(Request $request, StorefrontPaymentRefund $refund, StorefrontPaymentService $payments): JsonResponse
+    {
+        $data = $request->validate([
+            'outcome' => ['required', 'in:failed,refunded'],
+            'evidence' => ['required', 'string', 'min:12', 'max:1000'],
+            'provider_reference' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        if ($data['outcome'] === 'refunded' && blank($data['provider_reference'] ?? null)) {
+            throw ValidationException::withMessages([
+                'provider_reference' => 'A confirmed SSLCommerz refund reference is required for a completed refund.',
+            ]);
+        }
+
+        $refund->load('attempt.order');
+        $this->locationAccess->assertManage($request->user(), (int) $refund->attempt->order->location_id);
+
+        try {
+            $updated = $payments->resolveRefundManually(
+                $refund,
+                $data['outcome'],
+                $data['evidence'],
+                (int) $request->user()->id,
+                $data['provider_reference'] ?? null,
+            );
+        } catch (\RuntimeException $exception) {
+            throw ValidationException::withMessages(['refund' => $exception->getMessage()]);
+        }
+
+        return response()->json([
+            'message' => 'The unresolved SSLCommerz refund has been manually reconciled and the evidence has been recorded.',
+            'data' => $updated,
+        ]);
+    }
+
 }

@@ -476,10 +476,10 @@ class StorefrontPaymentService
     }
 
 
-    public function requestRefund(StorefrontPaymentAttempt $attempt, string $amount, string $remarks, ?int $actorId): StorefrontPaymentRefund
+    public function requestRefund(StorefrontPaymentAttempt $attempt, string $amount, string $remarks, ?int $actorId, ?string $idempotencyKey = null): StorefrontPaymentRefund
     {
-        if (! in_array($attempt->status, ['verified', 'manual_review', 'partially_refunded'], true) || ! $attempt->gateway_reference) {
-            throw new RuntimeException('Only a verified or manually reviewed SSLCommerz payment with a bank transaction reference can be refunded.');
+        if (! is_numeric($amount)) {
+            throw new RuntimeException('Refund amount must be a valid number.');
         }
 
         $refundAmount = bcadd($amount, '0', 2);
@@ -487,39 +487,139 @@ class StorefrontPaymentService
             throw new RuntimeException('Refund amount must be greater than zero.');
         }
 
-        $refund = DB::transaction(function () use ($attempt, $refundAmount, $remarks, $actorId): StorefrontPaymentRefund {
+        // Reserve the amount before making the network request. The attempt lock
+        // serializes concurrent refund requests, and unresolved requests remain
+        // reserved until an operator/provider outcome is confirmed.
+        $requestKey = trim((string) ($idempotencyKey ?: 'SRF-'.Str::uuid()));
+        if (mb_strlen($requestKey) > 100) {
+            throw new RuntimeException('Refund idempotency key is too long.');
+        }
+
+        [$refund, $bankTransactionId, $shouldInitiate] = DB::transaction(function () use ($attempt, $refundAmount, $remarks, $actorId, $requestKey): array {
             $locked = StorefrontPaymentAttempt::query()->lockForUpdate()->findOrFail($attempt->id);
-            $alreadyRefunded = (string) StorefrontPaymentRefund::query()
-                ->where('payment_attempt_id', $locked->id)
-                ->whereIn('status', ['initiating', 'pending', 'refunded'])
-                ->sum('amount');
-            $remaining = bcsub((string) $locked->amount, $alreadyRefunded, 2);
-            if (bccomp($refundAmount, $remaining, 2) > 0) {
-                throw new RuntimeException('Refund amount exceeds the remaining refundable balance.');
+
+            $existing = StorefrontPaymentRefund::query()
+                ->where('request_key', $requestKey)
+                ->lockForUpdate()
+                ->first();
+            if ($existing) {
+                if (
+                    (int) $existing->payment_attempt_id !== (int) $locked->id
+                    || bccomp((string) $existing->amount, $refundAmount, 2) !== 0
+                    || $existing->remarks !== mb_substr(trim($remarks), 0, 255)
+                ) {
+                    throw new RuntimeException('This refund idempotency key was already used with a different request.');
+                }
+
+                return [$existing, (string) $locked->gateway_reference, false];
             }
 
-            return StorefrontPaymentRefund::query()->create([
+            if (! in_array($locked->status, ['verified', 'manual_review', 'partially_refunded'], true) || blank($locked->gateway_reference)) {
+                throw new RuntimeException('Only a verified or manually reviewed SSLCommerz payment with a bank transaction reference can be refunded.');
+            }
+
+            $hasUnresolvedRequest = StorefrontPaymentRefund::query()
+                ->where('payment_attempt_id', $locked->id)
+                ->whereIn('status', ['initiating', 'pending', 'manual_review'])
+                ->exists();
+            if ($hasUnresolvedRequest) {
+                throw new RuntimeException('An unresolved refund request already exists. Refresh or manually reconcile it before creating another refund.');
+            }
+
+            $reserved = (string) StorefrontPaymentRefund::query()
+                ->where('payment_attempt_id', $locked->id)
+                ->whereIn('status', ['initiating', 'pending', 'manual_review', 'refunded'])
+                ->sum('amount');
+            $remaining = bcsub((string) $locked->amount, $reserved, 2);
+
+            if (bccomp($refundAmount, $remaining, 2) > 0) {
+                throw new RuntimeException('Refund amount exceeds the remaining refundable balance. Unresolved refund requests remain reserved until reconciled.');
+            }
+
+            $created = StorefrontPaymentRefund::query()->create([
                 'payment_attempt_id' => $locked->id,
                 'refund_reference' => 'MSRF'.now()->format('ymdHis').Str::upper(Str::random(8)),
+                'request_key' => $requestKey,
                 'amount' => $refundAmount,
                 'remarks' => mb_substr(trim($remarks), 0, 255),
                 'status' => 'initiating',
                 'requested_by' => $actorId,
             ]);
+
+            return [$created, (string) $locked->gateway_reference, true];
         }, 3);
+
+        if (! $shouldInitiate) {
+            return $refund;
+        }
 
         try {
             $response = $this->client->initiateRefund(
-                (string) $attempt->gateway_reference,
+                $bankTransactionId,
                 $refundAmount,
                 $refund->remarks,
                 $refund->refund_reference,
             );
-            $success = in_array(strtolower((string) ($response['status'] ?? '')), ['success', 'processing', 'pending'], true)
-                || filled($response['refund_ref_id'] ?? null);
-            $refund->forceFill([
-                'status' => $success ? 'pending' : 'failed',
-                'provider_reference' => $response['refund_ref_id'] ?? null,
+
+            $providerStatus = strtolower(trim((string) ($response['status'] ?? '')));
+            $hasProviderReference = filled($response['refund_ref_id'] ?? null);
+            $mapped = match (true) {
+                in_array($providerStatus, ['success', 'processing', 'pending'], true) && $hasProviderReference => 'pending',
+                // Only an explicit provider failure releases the reservation.
+                in_array($providerStatus, ['failed', 'failure'], true) => 'failed',
+                // Without refund_ref_id, even an accepted request cannot be queried.
+                // Unknown/cancelled responses are not proof that no refund occurred.
+                default => 'manual_review',
+            };
+
+            return $this->persistRefundInitiationOutcome($refund, $mapped, $response);
+        } catch (\Throwable $exception) {
+            // A timeout/connection failure can happen after the provider has
+            // accepted the request. Never mark that outcome failed or release
+            // the reserved amount; SSLCommerz cannot query by our merchant
+            // refund_trans_id when refund_ref_id was not received.
+            return DB::transaction(function () use ($refund, $exception): StorefrontPaymentRefund {
+                $lockedRefund = StorefrontPaymentRefund::query()->lockForUpdate()->findOrFail($refund->id);
+
+                if ($lockedRefund->status !== 'refunded' && $lockedRefund->status !== 'failed') {
+                    $lockedRefund->forceFill([
+                        'status' => 'manual_review',
+                        'provider_response' => [
+                            'outcome' => 'unknown',
+                            'message' => 'The gateway response could not be confirmed. Check the SSLCommerz merchant portal before retrying.',
+                            'exception_class' => get_class($exception),
+                        ],
+                    ])->save();
+                }
+
+                return $lockedRefund->fresh();
+            }, 3);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $response
+     */
+    private function persistRefundInitiationOutcome(
+        StorefrontPaymentRefund $refund,
+        string $status,
+        array $response,
+    ): StorefrontPaymentRefund {
+        return DB::transaction(function () use ($refund, $status, $response): StorefrontPaymentRefund {
+            $lockedRefund = StorefrontPaymentRefund::query()->lockForUpdate()->findOrFail($refund->id);
+
+            // A concurrent status poll may already have confirmed the refund.
+            if ($lockedRefund->status === 'refunded') {
+                return $lockedRefund->fresh();
+            }
+
+            $lockedRefund->forceFill([
+                'status' => $lockedRefund->status === 'failed' && $status !== 'refunded'
+                    ? 'failed'
+                    : $status,
+                'provider_reference' => filled($response['refund_ref_id'] ?? null)
+                    ? (string) $response['refund_ref_id']
+                    : $lockedRefund->provider_reference,
                 'provider_response' => [
                     'status' => $response['status'] ?? null,
                     'refund_ref_id' => $response['refund_ref_id'] ?? null,
@@ -527,105 +627,187 @@ class StorefrontPaymentService
                     'error_reason' => $response['errorReason'] ?? $response['error_reason'] ?? null,
                 ],
             ])->save();
-        } catch (\Throwable $exception) {
-            $refund->forceFill(['status' => 'failed'])->save();
-            throw $exception;
-        }
 
-        return $refund->fresh();
+            return $lockedRefund->fresh();
+        }, 3);
     }
 
     public function refreshRefund(StorefrontPaymentRefund $refund): StorefrontPaymentRefund
     {
-        if (! $refund->provider_reference) {
+        if (in_array($refund->status, ['refunded', 'failed'], true) || ! $refund->provider_reference) {
             return $refund;
         }
 
         $response = $this->client->refundStatus($refund->provider_reference);
-        $status = strtolower((string) ($response['status'] ?? ''));
-        $mapped = match ($status) {
+        $providerStatus = strtolower(trim((string) ($response['status'] ?? '')));
+        $mapped = match ($providerStatus) {
             'success', 'refunded' => 'refunded',
+            'processing', 'pending' => 'pending',
             'failed', 'failure' => 'failed',
-            default => 'pending',
+            default => 'manual_review',
         };
 
         return DB::transaction(function () use ($refund, $response, $mapped): StorefrontPaymentRefund {
             $lockedRefund = StorefrontPaymentRefund::query()->lockForUpdate()->findOrFail($refund->id);
+
+            if (in_array($lockedRefund->status, ['refunded', 'failed'], true)) {
+                return $lockedRefund->fresh();
+            }
+
             $attempt = StorefrontPaymentAttempt::query()->lockForUpdate()->findOrFail($lockedRefund->payment_attempt_id);
             $order = SalesOrder::query()->lockForUpdate()->findOrFail($attempt->sales_order_id);
 
-            $wasRefunded = $lockedRefund->status === 'refunded';
-            if ($mapped === 'refunded' && ! $wasRefunded) {
-                $this->ledger->recordCustomerRefund([
-                    'idempotency_key' => 'SSL-REFUND-'.$lockedRefund->refund_reference,
-                    'transaction_date' => now()->toDateString(),
-                    'amount' => (string) $lockedRefund->amount,
-                    'customer_id' => (int) $order->customer_id,
-                    'reference' => $lockedRefund->refund_reference,
-                    'description' => 'Verified SSLCommerz refund for '.$order->order_number,
-                    'location_id' => (int) $order->location_id,
-                ]);
+            if ($mapped === 'refunded') {
+                $this->postVerifiedRefund($lockedRefund, $order);
             }
 
             $lockedRefund->forceFill([
                 'status' => $mapped,
+                'provider_reference' => filled($response['refund_ref_id'] ?? null)
+                    ? (string) $response['refund_ref_id']
+                    : $lockedRefund->provider_reference,
                 'provider_response' => [
                     'status' => $response['status'] ?? null,
                     'refund_ref_id' => $response['refund_ref_id'] ?? null,
                     'bank_tran_id' => $response['bank_tran_id'] ?? null,
                 ],
-                'processed_at' => $mapped === 'refunded' ? now() : $lockedRefund->processed_at,
+                'processed_at' => $mapped === 'refunded' ? ($lockedRefund->processed_at ?? now()) : $lockedRefund->processed_at,
             ])->save();
 
             if ($mapped === 'refunded') {
-                $totalRefunded = (string) StorefrontPaymentRefund::query()
-                    ->where('payment_attempt_id', $attempt->id)
-                    ->where('status', 'refunded')
-                    ->sum('amount');
-                $fullyRefunded = bccomp($totalRefunded, (string) $attempt->amount, 2) >= 0;
-
-                $attempt->forceFill([
-                    'status' => $fullyRefunded ? 'refunded' : 'partially_refunded',
-                ])->save();
-
-                $details = $order->payment_details ?? [];
-                if (! $wasRefunded) {
-                    $details['total_refunded'] = bcadd((string) ($details['total_refunded'] ?? '0.00'), (string) $lockedRefund->amount, 2);
-                }
-
-                $receiptId = $attempt->financial_transaction_id;
-                if ($receiptId) {
-                    $remainingPaid = bcsub((string) $attempt->amount, $totalRefunded, 2);
-                    DB::table('payment_allocations')
-                        ->where('financial_transaction_id', $receiptId)
-                        ->where('sales_order_id', $order->id)
-                        ->update(['amount' => $remainingPaid, 'updated_at' => now()]);
-                }
-
-                $paidAfterRefund = (string) DB::table('payment_allocations')
-                    ->where('sales_order_id', $order->id)
-                    ->sum('amount');
-                $orderFullyPaid = bccomp($paidAfterRefund, (string) $order->grand_total, 2) >= 0;
-                $hasRefunds = StorefrontPaymentRefund::query()
-                    ->whereHas('attempt', fn ($query) => $query->where('sales_order_id', $order->id))
-                    ->where('status', 'refunded')
-                    ->exists();
-                $orderPaymentStatus = $orderFullyPaid
-                    ? 'paid'
-                    : (bccomp($paidAfterRefund, '0.00', 2) > 0
-                        ? ($hasRefunds ? 'partially_refunded' : 'partially_paid')
-                        : 'refunded');
-                $details['remaining_due'] = $orderFullyPaid
-                    ? '0.00'
-                    : bcsub((string) $order->grand_total, $paidAfterRefund, 2);
-                $order->forceFill([
-                    'payment_status' => $orderPaymentStatus,
-                    'payment_details' => $details,
-                ])->save();
+                $this->synchronizeRefundedPayment($attempt, $order);
             }
 
             return $lockedRefund->fresh();
         }, 3);
+    }
+
+    /**
+     * Resolve an ambiguous refund only after an operator has checked the
+     * SSLCommerz merchant portal and supplied auditable evidence.
+     */
+    public function resolveRefundManually(
+        StorefrontPaymentRefund $refund,
+        string $outcome,
+        string $evidence,
+        int $actorId,
+        ?string $providerReference = null,
+    ): StorefrontPaymentRefund {
+        if (! in_array($outcome, ['failed', 'refunded'], true)) {
+            throw new RuntimeException('Manual refund resolution must be failed or refunded.');
+        }
+        if (mb_strlen(trim($evidence)) < 12) {
+            throw new RuntimeException('Provide a meaningful merchant-portal reference or reconciliation note.');
+        }
+        if ($outcome === 'refunded' && blank($providerReference)) {
+            throw new RuntimeException('A confirmed SSLCommerz refund reference is required when resolving a refund as refunded.');
+        }
+
+        return DB::transaction(function () use ($refund, $outcome, $evidence, $actorId, $providerReference): StorefrontPaymentRefund {
+            $lockedRefund = StorefrontPaymentRefund::query()->lockForUpdate()->findOrFail($refund->id);
+            if (! in_array($lockedRefund->status, ['initiating', 'pending', 'manual_review'], true)) {
+                throw new RuntimeException('Only unresolved refund requests can be manually reconciled.');
+            }
+
+            $attempt = StorefrontPaymentAttempt::query()->lockForUpdate()->findOrFail($lockedRefund->payment_attempt_id);
+            $order = SalesOrder::query()->lockForUpdate()->findOrFail($attempt->sales_order_id);
+            $resolvedAt = now();
+
+            if ($outcome === 'refunded') {
+                $this->postVerifiedRefund($lockedRefund, $order);
+            }
+
+            $response = is_array($lockedRefund->provider_response) ? $lockedRefund->provider_response : [];
+            $response['manual_resolution'] = [
+                'outcome' => $outcome,
+                'evidence' => trim($evidence),
+                'resolved_by' => $actorId,
+                'resolved_at' => $resolvedAt->toIso8601String(),
+            ];
+
+            $lockedRefund->forceFill([
+                'status' => $outcome,
+                'provider_reference' => filled($providerReference) ? trim($providerReference) : $lockedRefund->provider_reference,
+                'provider_response' => $response,
+                'resolution_type' => 'manual',
+                'resolution_evidence' => trim($evidence),
+                'resolved_by' => $actorId,
+                'resolved_at' => $resolvedAt,
+                'processed_at' => $outcome === 'refunded' ? $resolvedAt : $lockedRefund->processed_at,
+            ])->save();
+
+            if ($outcome === 'refunded') {
+                $this->synchronizeRefundedPayment($attempt, $order);
+            }
+
+            return $lockedRefund->fresh();
+        }, 3);
+    }
+
+    private function postVerifiedRefund(StorefrontPaymentRefund $refund, SalesOrder $order): void
+    {
+        $this->ledger->recordCustomerRefund([
+            'idempotency_key' => 'SSL-REFUND-'.$refund->refund_reference,
+            'transaction_date' => now()->toDateString(),
+            'amount' => (string) $refund->amount,
+            'customer_id' => (int) $order->customer_id,
+            'reference' => $refund->refund_reference,
+            'description' => 'Verified SSLCommerz refund for '.$order->order_number,
+            'location_id' => (int) $order->location_id,
+        ]);
+    }
+
+    private function synchronizeRefundedPayment(
+        StorefrontPaymentAttempt $attempt,
+        SalesOrder $order,
+    ): void {
+        $totalRefunded = (string) StorefrontPaymentRefund::query()
+            ->where('payment_attempt_id', $attempt->id)
+            ->where('status', 'refunded')
+            ->sum('amount');
+
+        if (bccomp($totalRefunded, (string) $attempt->amount, 2) > 0) {
+            throw new RuntimeException('Confirmed refunds exceed the original payment amount. Finance reconciliation is required.');
+        }
+
+        $fullyRefunded = bccomp($totalRefunded, (string) $attempt->amount, 2) >= 0;
+        $attempt->forceFill([
+            'status' => $fullyRefunded ? 'refunded' : 'partially_refunded',
+        ])->save();
+
+        $details = $order->payment_details ?? [];
+        $details['total_refunded'] = $totalRefunded;
+
+        if ($attempt->financial_transaction_id) {
+            $remainingPaid = bcsub((string) $attempt->amount, $totalRefunded, 2);
+            DB::table('payment_allocations')
+                ->where('financial_transaction_id', $attempt->financial_transaction_id)
+                ->where('sales_order_id', $order->id)
+                ->update(['amount' => $remainingPaid, 'updated_at' => now()]);
+        }
+
+        $paidAfterRefund = (string) DB::table('payment_allocations')
+            ->where('sales_order_id', $order->id)
+            ->sum('amount');
+        $orderFullyPaid = bccomp($paidAfterRefund, (string) $order->grand_total, 2) >= 0;
+        $hasRefunds = StorefrontPaymentRefund::query()
+            ->whereHas('attempt', fn ($query) => $query->where('sales_order_id', $order->id))
+            ->where('status', 'refunded')
+            ->exists();
+        $orderPaymentStatus = $orderFullyPaid
+            ? 'paid'
+            : (bccomp($paidAfterRefund, '0.00', 2) > 0
+                ? ($hasRefunds ? 'partially_refunded' : 'partially_paid')
+                : 'refunded');
+
+        $details['remaining_due'] = $orderFullyPaid
+            ? '0.00'
+            : bcsub((string) $order->grand_total, $paidAfterRefund, 2);
+
+        $order->forceFill([
+            'payment_status' => $orderPaymentStatus,
+            'payment_details' => $details,
+        ])->save();
     }
 
     private function restoreOrderAfterUnsuccessfulPayment(SalesOrder $order, string $status): void

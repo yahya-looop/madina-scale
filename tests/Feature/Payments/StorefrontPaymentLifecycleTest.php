@@ -2,11 +2,15 @@
 
 namespace Tests\Feature\Payments;
 
+use App\Models\FinancialTransaction;
 use App\Models\SalesOrder;
+use App\Models\StorefrontPaymentRefund;
 use App\Models\StorefrontPaymentAttempt;
 use App\Models\User;
+use App\Services\FinancialLedgerService;
 use App\Services\Payments\StorefrontPaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -14,6 +18,15 @@ use Tests\TestCase;
 class StorefrontPaymentLifecycleTest extends TestCase
 {
     use RefreshDatabase;
+
+    private User $refundActor;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->refundActor = User::factory()->create();
+    }
 
     private function makeOrder(string $grandTotal = '100.00'): SalesOrder
     {
@@ -48,6 +61,372 @@ class StorefrontPaymentLifecycleTest extends TestCase
             'currency' => 'BDT',
             'status' => $status,
         ]);
+    }
+
+
+    private function makeRefundableAttempt(string $suffix, string $status = 'verified'): StorefrontPaymentAttempt
+    {
+        $order = $this->makeOrder();
+        $attempt = $this->makeAttempt($order, $status, $suffix);
+        $attempt->forceFill(['gateway_reference' => 'BANK-TRAN-'.$suffix])->save();
+
+        return $attempt->fresh();
+    }
+
+    public function test_duplicate_refund_request_with_the_same_idempotency_key_does_not_call_sslcommerz_twice(): void
+    {
+        config([
+            'sslcommerz.store_id' => 'sandbox-store',
+            'sslcommerz.store_password' => 'sandbox-secret',
+            'sslcommerz.mode' => 'sandbox',
+        ]);
+        Http::fake([
+            'https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php*' => Http::response([
+                'status' => 'processing',
+                'refund_ref_id' => 'REFUND-PROVIDER-IDEMPOTENT',
+            ]),
+        ]);
+
+        $attempt = $this->makeRefundableAttempt('IDEMPOTENT01');
+        $service = app(StorefrontPaymentService::class);
+        $first = $service->requestRefund($attempt, '30.00', 'Duplicate click protection', $this->refundActor->id, 'REFUND-REQUEST-IDEMPOTENCY-01');
+        $replay = $service->requestRefund($attempt, '30.00', 'Duplicate click protection', $this->refundActor->id, 'REFUND-REQUEST-IDEMPOTENCY-01');
+
+        $this->assertSame($first->id, $replay->id);
+        $this->assertSame('pending', $replay->status);
+        $this->assertDatabaseCount('storefront_payment_refunds', 1);
+        Http::assertSentCount(1);
+    }
+
+    public function test_refund_idempotency_key_cannot_be_reused_with_a_changed_amount(): void
+    {
+        config([
+            'sslcommerz.store_id' => 'sandbox-store',
+            'sslcommerz.store_password' => 'sandbox-secret',
+            'sslcommerz.mode' => 'sandbox',
+        ]);
+        Http::fake([
+            'https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php*' => Http::response([
+                'status' => 'processing',
+                'refund_ref_id' => 'REFUND-PROVIDER-IDEMPOTENT-CHANGE',
+            ]),
+        ]);
+
+        $attempt = $this->makeRefundableAttempt('IDEMPOTENT02');
+        $service = app(StorefrontPaymentService::class);
+        $service->requestRefund($attempt, '30.00', 'Idempotency payload check', $this->refundActor->id, 'REFUND-REQUEST-IDEMPOTENCY-02');
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('already used with a different request');
+        $service->requestRefund($attempt, '31.00', 'Idempotency payload check', $this->refundActor->id, 'REFUND-REQUEST-IDEMPOTENCY-02');
+    }
+
+    public function test_refund_rechecks_payment_eligibility_after_locking_the_attempt(): void
+    {
+        $attempt = $this->makeRefundableAttempt('LOCKED01', 'verified');
+        StorefrontPaymentAttempt::query()->whereKey($attempt->id)->update(['status' => 'failed']);
+        Http::fake();
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Only a verified or manually reviewed SSLCommerz payment');
+        app(StorefrontPaymentService::class)->requestRefund(
+            $attempt,
+            '20.00',
+            'Stale model must not authorize a refund',
+            $this->refundActor->id,
+        );
+    }
+
+    public function test_refund_timeout_is_kept_in_manual_review_and_reserves_the_amount(): void
+    {
+        config([
+            'sslcommerz.store_id' => 'sandbox-store',
+            'sslcommerz.store_password' => 'sandbox-secret',
+            'sslcommerz.mode' => 'sandbox',
+        ]);
+        Http::fake(function (): never {
+            throw new ConnectionException('simulated gateway timeout');
+        });
+
+        $attempt = $this->makeRefundableAttempt('TIMEOUT01');
+        $refund = app(StorefrontPaymentService::class)->requestRefund(
+            $attempt,
+            '60.00',
+            'Customer return',
+            $this->refundActor->id,
+        );
+
+        $this->assertSame('manual_review', $refund->status);
+        $this->assertSame('unknown', $refund->provider_response['outcome'] ?? null);
+        $this->assertDatabaseHas('storefront_payment_refunds', [
+            'id' => $refund->id,
+            'status' => 'manual_review',
+            'amount' => '60.00',
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('An unresolved refund request already exists');
+        app(StorefrontPaymentService::class)->requestRefund(
+            $attempt,
+            '50.00',
+            'Second attempt must be blocked',
+            $this->refundActor->id,
+        );
+    }
+
+    public function test_only_an_explicit_provider_failure_releases_the_reserved_refund_amount(): void
+    {
+        config([
+            'sslcommerz.store_id' => 'sandbox-store',
+            'sslcommerz.store_password' => 'sandbox-secret',
+            'sslcommerz.mode' => 'sandbox',
+        ]);
+        Http::fake([
+            'https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php*' => Http::sequence()
+                ->push([
+                    'status' => 'failed',
+                    'errorReason' => 'Provider rejected refund',
+                ])
+                ->push([
+                    'status' => 'processing',
+                    'refund_ref_id' => 'REFUND-PROVIDER-RETRY',
+                ]),
+        ]);
+
+        $attempt = $this->makeRefundableAttempt('EXPLICITFAIL');
+        $failed = app(StorefrontPaymentService::class)->requestRefund(
+            $attempt,
+            '100.00',
+            'Rejected refund',
+            $this->refundActor->id,
+        );
+        $this->assertSame('failed', $failed->status);
+
+        Http::fake([
+            'https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php*' => Http::response([
+                'status' => 'processing',
+                'refund_ref_id' => 'REFUND-PROVIDER-RETRY',
+            ]),
+        ]);
+        $retry = app(StorefrontPaymentService::class)->requestRefund(
+            $attempt,
+            '100.00',
+            'Retry after confirmed rejection',
+            $this->refundActor->id,
+        );
+
+        $this->assertSame('pending', $retry->status);
+        $this->assertSame('REFUND-PROVIDER-RETRY', $retry->provider_reference);
+    }
+
+    public function test_manual_failure_reconciliation_releases_an_ambiguous_refund_reservation_with_evidence(): void
+    {
+        config([
+            'sslcommerz.store_id' => 'sandbox-store',
+            'sslcommerz.store_password' => 'sandbox-secret',
+            'sslcommerz.mode' => 'sandbox',
+        ]);
+        $requestCount = 0;
+        Http::fake(function () use (&$requestCount) {
+            if ($requestCount++ === 0) {
+                throw new ConnectionException('simulated gateway timeout');
+            }
+
+            return Http::response([
+                'status' => 'processing',
+                'refund_ref_id' => 'REFUND-AFTER-MANUAL-RECON',
+            ]);
+        });
+
+        $attempt = $this->makeRefundableAttempt('MANUALFAIL');
+        $service = app(StorefrontPaymentService::class);
+        $ambiguous = $service->requestRefund($attempt, '60.00', 'Unknown refund outcome', $this->refundActor->id);
+
+        $resolved = $service->resolveRefundManually(
+            $ambiguous,
+            'failed',
+            'Merchant portal confirms no refund was processed; case REF-1001.',
+            $this->refundActor->id,
+        );
+
+        $this->assertSame('failed', $resolved->status);
+        $this->assertSame('manual', $resolved->resolution_type);
+        $this->assertSame($this->refundActor->id, $resolved->resolved_by);
+        $this->assertNotNull($resolved->resolved_at);
+
+        Http::fake([
+            'https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php*' => Http::response([
+                'status' => 'processing',
+                'refund_ref_id' => 'REFUND-AFTER-MANUAL-RECON',
+            ]),
+        ]);
+        $newRequest = $service->requestRefund($attempt, '100.00', 'New request after confirmed failure', $this->refundActor->id);
+        $this->assertSame('pending', $newRequest->status);
+    }
+
+    public function test_manual_refunded_reconciliation_posts_finance_entry_and_records_evidence(): void
+    {
+        $attempt = $this->makeRefundableAttempt('MANUALREFUND', 'manual_review');
+        $actor = User::factory()->create();
+        $refund = StorefrontPaymentRefund::query()->create([
+            'payment_attempt_id' => $attempt->id,
+            'refund_reference' => 'MSRFMANUALREFUND01',
+            'amount' => '25.00',
+            'remarks' => 'Timed out initiation',
+            'status' => 'manual_review',
+        ]);
+
+        $ledger = \Mockery::mock(FinancialLedgerService::class);
+        $ledger->shouldReceive('recordCustomerRefund')
+            ->once()
+            ->withArgs(fn (array $payload): bool =>
+                $payload['idempotency_key'] === 'SSL-REFUND-MSRFMANUALREFUND01'
+                && $payload['amount'] === '25.00'
+            )
+            ->andReturn(new FinancialTransaction());
+        $this->app->instance(FinancialLedgerService::class, $ledger);
+
+        $resolved = app(StorefrontPaymentService::class)->resolveRefundManually(
+            $refund,
+            'refunded',
+            'Merchant portal confirms completed refund, refund ref R-20261212-1001.',
+            $actor->id,
+            'R-20261212-1001',
+        );
+
+        $this->assertSame('refunded', $resolved->status);
+        $this->assertSame('manual', $resolved->resolution_type);
+        $this->assertSame('R-20261212-1001', $resolved->provider_reference);
+        $this->assertSame($actor->id, $resolved->resolved_by);
+        $this->assertSame('partially_refunded', $attempt->fresh()->status);
+    }
+
+    public function test_unknown_or_cancelled_provider_refund_response_requires_manual_review(): void
+    {
+        config([
+            'sslcommerz.store_id' => 'sandbox-store',
+            'sslcommerz.store_password' => 'sandbox-secret',
+            'sslcommerz.mode' => 'sandbox',
+        ]);
+        Http::fake([
+            'https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php*' => Http::response([
+                'status' => 'cancelled',
+                'refund_ref_id' => 'REFUND-PROVIDER-CANCELLED',
+            ]),
+        ]);
+
+        $attempt = $this->makeRefundableAttempt('UNKNOWN01');
+        $refund = app(StorefrontPaymentService::class)->requestRefund(
+            $attempt,
+            '100.00',
+            'Ambiguous provider state',
+            $this->refundActor->id,
+        );
+
+        $this->assertSame('manual_review', $refund->status);
+        $this->assertSame('REFUND-PROVIDER-CANCELLED', $refund->provider_reference);
+    }
+
+    public function test_provider_acceptance_without_a_queryable_refund_reference_requires_manual_review(): void
+    {
+        config([
+            'sslcommerz.store_id' => 'sandbox-store',
+            'sslcommerz.store_password' => 'sandbox-secret',
+            'sslcommerz.mode' => 'sandbox',
+        ]);
+        Http::fake([
+            'https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php*' => Http::response([
+                'status' => 'success',
+            ]),
+        ]);
+
+        $attempt = $this->makeRefundableAttempt('NOREF01');
+        $refund = app(StorefrontPaymentService::class)->requestRefund(
+            $attempt,
+            '100.00',
+            'Accepted without provider reference',
+            $this->refundActor->id,
+        );
+
+        $this->assertSame('manual_review', $refund->status);
+        $this->assertNull($refund->provider_reference);
+    }
+
+    public function test_stale_provider_processing_response_cannot_downgrade_a_confirmed_refund(): void
+    {
+        config([
+            'sslcommerz.store_id' => 'sandbox-store',
+            'sslcommerz.store_password' => 'sandbox-secret',
+            'sslcommerz.mode' => 'sandbox',
+        ]);
+        Http::fake([
+            'https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php*' => Http::response([
+                'status' => 'processing',
+                'refund_ref_id' => 'REFUND-PROVIDER-STALE',
+            ]),
+        ]);
+
+        $attempt = $this->makeRefundableAttempt('STALE01', 'partially_refunded');
+        $refund = StorefrontPaymentRefund::query()->create([
+            'payment_attempt_id' => $attempt->id,
+            'refund_reference' => 'MSRFSTALE0001',
+            'amount' => '25.00',
+            'remarks' => 'Already confirmed',
+            'status' => 'refunded',
+            'provider_reference' => 'REFUND-PROVIDER-STALE',
+            'processed_at' => now(),
+        ]);
+
+        $updated = app(StorefrontPaymentService::class)->refreshRefund($refund);
+
+        $this->assertSame('refunded', $updated->status);
+        $this->assertSame('partially_refunded', $attempt->fresh()->status);
+        Http::assertNothingSent();
+    }
+
+    public function test_confirmed_refund_posts_the_finance_ledger_once_even_when_refresh_is_replayed(): void
+    {
+        config([
+            'sslcommerz.store_id' => 'sandbox-store',
+            'sslcommerz.store_password' => 'sandbox-secret',
+            'sslcommerz.mode' => 'sandbox',
+        ]);
+
+        $attempt = $this->makeRefundableAttempt('LEDGER01', 'verified');
+        $refund = StorefrontPaymentRefund::query()->create([
+            'payment_attempt_id' => $attempt->id,
+            'refund_reference' => 'MSRFLEDGER0001',
+            'amount' => '25.00',
+            'remarks' => 'Verified partial refund',
+            'status' => 'pending',
+            'provider_reference' => 'REFUND-PROVIDER-LEDGER',
+        ]);
+
+        Http::fake([
+            'https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php*' => Http::response([
+                'status' => 'refunded',
+                'refund_ref_id' => 'REFUND-PROVIDER-LEDGER',
+            ]),
+        ]);
+
+        $ledger = \Mockery::mock(FinancialLedgerService::class);
+        $ledger->shouldReceive('recordCustomerRefund')
+            ->once()
+            ->withArgs(fn (array $payload): bool =>
+                $payload['idempotency_key'] === 'SSL-REFUND-MSRFLEDGER0001'
+                && $payload['amount'] === '25.00'
+            )
+            ->andReturn(new FinancialTransaction());
+        $this->app->instance(FinancialLedgerService::class, $ledger);
+
+        $payments = app(StorefrontPaymentService::class);
+        $first = $payments->refreshRefund($refund);
+        $second = $payments->refreshRefund($first);
+
+        $this->assertSame('refunded', $first->status);
+        $this->assertSame('refunded', $second->status);
+        $this->assertSame('partially_refunded', $attempt->fresh()->status);
+        Http::assertSentCount(1);
     }
 
     public function test_invalid_provider_validation_does_not_mutate_a_pending_payment_attempt(): void

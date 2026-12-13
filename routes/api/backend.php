@@ -267,6 +267,8 @@ Route::middleware(['web', 'auth'])->group(function () {
         ->middleware('permission:system.payments.update');
     Route::post('/payments/storefront-gateway/refunds/{refund}/refresh', [StorefrontGatewayRefundController::class, 'refresh'])
         ->middleware('permission:system.payments.update');
+    Route::post('/payments/storefront-gateway/refunds/{refund}/resolve', [StorefrontGatewayRefundController::class, 'resolve'])
+        ->middleware('permission:system.payments.update');
 
     Route::get('/finance/overview', [FinanceController::class, 'overview'])->middleware('permission:system.finance.view');
     Route::get('/finance/accounts', [FinanceController::class, 'accounts'])->middleware('permission:system.finance.view');

@@ -71,6 +71,31 @@ interface Settlement {
     location: string | null;
     journal_entry: { id: number; entry_number: string; status: string } | null;
 }
+interface GatewayRefund {
+    id: number;
+    refund_reference: string;
+    amount: string;
+    remarks: string;
+    status: string;
+    provider_reference: string | null;
+    resolution_type?: string | null;
+    resolution_evidence?: string | null;
+    resolved_at?: string | null;
+    processed_at?: string | null;
+}
+interface GatewayAttempt {
+    id: number;
+    transaction_id: string;
+    gateway_reference: string | null;
+    amount: string;
+    status: string;
+    order: {
+        order_number: string;
+        customer_name: string;
+        payment_status: string;
+    } | null;
+    refunds: GatewayRefund[];
+}
 interface Payment {
     id: number;
     transaction_number: string;
@@ -95,6 +120,7 @@ const error = ref('');
 const success = ref('');
 const payments = ref<Payment[]>([]);
 const bankTransfers = ref<BankTransfer[]>([]);
+const gatewayAttempts = ref<GatewayAttempt[]>([]);
 const bankReceiveAccountId = ref('');
 const locations = ref<Location[]>([]);
 const cashAccounts = ref<CashAccount[]>([]);
@@ -117,6 +143,20 @@ const settlementForm = reactive({
 const search = ref('');
 const filterLocation = ref('');
 const showModal = ref(false);
+const showRefundResolution = ref(false);
+const showRefundRequest = ref(false);
+const selectedGatewayAttempt = ref<GatewayAttempt | null>(null);
+const refundRequest = reactive({
+    amount: '',
+    remarks: '',
+    idempotency_key: '',
+});
+const selectedGatewayRefund = ref<GatewayRefund | null>(null);
+const refundResolution = reactive({
+    outcome: 'failed',
+    evidence: '',
+    provider_reference: '',
+});
 const form = reactive({
     order_id: '',
     amount: '',
@@ -170,7 +210,7 @@ async function load(): Promise<void> {
         if (filterLocation.value)
             query.set('location_id', filterLocation.value);
         if (search.value.trim()) query.set('search', search.value.trim());
-        const [list, options, bankQueue, settlementList, settlementOptions] = await Promise.all([
+        const [list, options, bankQueue, settlementList, settlementOptions, gatewayList] = await Promise.all([
             api<{ data: Payment[] }>(
                 `/api/v1/backend/payments?${query.toString()}`,
             ),
@@ -192,9 +232,13 @@ async function load(): Promise<void> {
             api<{ data: { locations: SettlementLocation[]; bank_accounts: SettlementAccount[]; fee_accounts: SettlementAccount[] } }>(
                 '/api/v1/backend/payments/sslcommerz-settlements/options',
             ),
+            api<{ data: GatewayAttempt[]; meta: { current_page: number; last_page: number } }>(
+                '/api/v1/backend/payments/storefront-gateway?per_page=100',
+            ),
         ]);
         payments.value = list.data;
         bankTransfers.value = bankQueue.data;
+        gatewayAttempts.value = gatewayList.data;
         locations.value = options.data.locations;
         cashAccounts.value = options.data.cash_accounts;
         if (!bankReceiveAccountId.value && cashAccounts.value.length) bankReceiveAccountId.value = String(cashAccounts.value[0].id);
@@ -320,6 +364,103 @@ async function receiveBankTransfer(order: BankTransfer): Promise<void> {
         await load();
     } catch (e) {
         error.value = e instanceof Error ? e.message : 'Unable to receive bank transfer.';
+    }
+}
+function canRequestRefund(attempt: GatewayAttempt): boolean {
+    return Boolean(attempt.gateway_reference)
+        && ['verified', 'manual_review', 'partially_refunded'].includes(attempt.status)
+        && !attempt.refunds.some((refund) =>
+            ['initiating', 'pending', 'manual_review'].includes(refund.status),
+        );
+}
+async function refreshGatewayRefund(refund: GatewayRefund): Promise<void> {
+    saving.value = true;
+    error.value = '';
+    success.value = '';
+    try {
+        await api(`/api/v1/backend/payments/storefront-gateway/refunds/${refund.id}/refresh`, {
+            method: 'POST',
+            body: JSON.stringify({}),
+        });
+        success.value = `Refund ${refund.refund_reference} status refreshed.`;
+        await load();
+    } catch (e) {
+        error.value = e instanceof Error ? e.message : 'Unable to refresh the refund status.';
+    } finally {
+        saving.value = false;
+    }
+}
+function openRefundRequest(attempt: GatewayAttempt): void {
+    selectedGatewayAttempt.value = attempt;
+    Object.assign(refundRequest, {
+        amount: '',
+        remarks: '',
+        // Keep this key unchanged while the form remains open. If the browser
+        // loses the response, retrying the same form replays the same request.
+        idempotency_key: `REFUND-${crypto.randomUUID()}`,
+    });
+    showRefundRequest.value = true;
+}
+async function submitRefundRequest(): Promise<void> {
+    if (!selectedGatewayAttempt.value) return;
+    saving.value = true;
+    error.value = '';
+    success.value = '';
+    try {
+        const result = await api<{ message: string; data: GatewayRefund }>(
+            `/api/v1/backend/payments/storefront-gateway/${selectedGatewayAttempt.value.id}/refunds`,
+            {
+                method: 'POST',
+                body: JSON.stringify({
+                    amount: refundRequest.amount,
+                    remarks: refundRequest.remarks,
+                    idempotency_key: refundRequest.idempotency_key,
+                }),
+            },
+        );
+        success.value = result.message;
+        showRefundRequest.value = false;
+        selectedGatewayAttempt.value = null;
+        await load();
+    } catch (e) {
+        error.value = e instanceof Error ? e.message : 'Unable to submit the refund request.';
+    } finally {
+        saving.value = false;
+    }
+}
+function openRefundResolution(refund: GatewayRefund): void {
+    selectedGatewayRefund.value = refund;
+    Object.assign(refundResolution, {
+        outcome: 'failed',
+        evidence: '',
+        provider_reference: refund.provider_reference || '',
+    });
+    showRefundResolution.value = true;
+}
+async function submitRefundResolution(): Promise<void> {
+    if (!selectedGatewayRefund.value) return;
+    saving.value = true;
+    error.value = '';
+    success.value = '';
+    try {
+        await api(`/api/v1/backend/payments/storefront-gateway/refunds/${selectedGatewayRefund.value.id}/resolve`, {
+            method: 'POST',
+            body: JSON.stringify({
+                outcome: refundResolution.outcome,
+                evidence: refundResolution.evidence,
+                provider_reference: refundResolution.outcome === 'refunded'
+                    ? refundResolution.provider_reference
+                    : null,
+            }),
+        });
+        success.value = `Refund ${selectedGatewayRefund.value.refund_reference} manually reconciled as ${refundResolution.outcome}.`;
+        showRefundResolution.value = false;
+        selectedGatewayRefund.value = null;
+        await load();
+    } catch (e) {
+        error.value = e instanceof Error ? e.message : 'Unable to reconcile the refund.';
+    } finally {
+        saving.value = false;
     }
 }
 function onSettlementFileChange(event: Event): void {
@@ -515,6 +656,49 @@ onMounted(load);
                     </p>
                 </div>
             </div>
+
+            <section class="overflow-hidden rounded-2xl border border-amber-200 bg-white">
+                <div class="border-b border-amber-100 bg-amber-50/70 p-4">
+                    <h2 class="font-semibold text-slate-900">SSLCommerz payment & refund monitoring</h2>
+                    <p class="mt-1 text-xs text-slate-600">Unresolved refunds keep their amount reserved. For an ambiguous request, check the SSLCommerz merchant portal before manually resolving it.</p>
+                </div>
+                <div v-if="!gatewayAttempts.length" class="p-6 text-center text-sm text-slate-500">
+                    No SSLCommerz payment attempts are available in your assigned locations.
+                </div>
+                <div v-else class="divide-y divide-slate-100">
+                    <article v-for="attempt in gatewayAttempts" :key="attempt.id" class="p-4">
+                        <div class="flex flex-wrap items-start justify-between gap-3">
+                            <div class="min-w-0">
+                                <p class="font-semibold text-slate-900">{{ attempt.order?.order_number || attempt.transaction_id }}</p>
+                                <p class="mt-1 text-xs text-slate-500">{{ attempt.order?.customer_name || 'Customer' }} · {{ attempt.transaction_id }}</p>
+                                <p class="mt-1 text-xs text-slate-500">Gateway ref: {{ attempt.gateway_reference || 'Not available' }} · Payment: {{ money(attempt.amount) }}</p>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">{{ attempt.status.replaceAll('_', ' ') }}</span>
+                                <button v-if="canRequestRefund(attempt)" :disabled="saving" class="rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50" @click="openRefundRequest(attempt)">Request refund</button>
+                            </div>
+                        </div>
+                        <div v-if="attempt.refunds.length" class="mt-3 space-y-2">
+                            <div v-for="refund in attempt.refunds" :key="refund.id" class="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 lg:flex-row lg:items-center lg:justify-between">
+                                <div class="min-w-0">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <strong class="text-sm text-slate-800">{{ money(refund.amount) }}</strong>
+                                        <span :class="refund.status === 'refunded' ? 'rounded-full bg-emerald-100 px-2 py-1 text-[10px] font-bold text-emerald-700' : refund.status === 'failed' ? 'rounded-full bg-slate-200 px-2 py-1 text-[10px] font-bold text-slate-700' : 'rounded-full bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-800'">{{ refund.status.replaceAll('_', ' ') }}</span>
+                                    </div>
+                                    <p class="mt-1 break-all text-xs text-slate-500">{{ refund.refund_reference }} · {{ refund.remarks }}</p>
+                                    <p v-if="refund.provider_reference" class="mt-1 break-all text-xs text-slate-500">Provider ref: {{ refund.provider_reference }}</p>
+                                    <p v-if="refund.resolution_evidence" class="mt-1 text-xs text-slate-600">Resolution evidence: {{ refund.resolution_evidence }}</p>
+                                </div>
+                                <div class="flex flex-wrap gap-2">
+                                    <button v-if="refund.provider_reference && ['pending', 'manual_review'].includes(refund.status)" :disabled="saving" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50" @click="refreshGatewayRefund(refund)">Refresh status</button>
+                                    <button v-if="['initiating', 'pending', 'manual_review'].includes(refund.status)" :disabled="saving" class="rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50" @click="openRefundResolution(refund)">Resolve manually</button>
+                                </div>
+                            </div>
+                        </div>
+                        <p v-else class="mt-3 text-xs text-slate-500">No refund requests for this payment.</p>
+                    </article>
+                </div>
+            </section>
 
             <section class="overflow-hidden rounded-2xl border border-sky-200 bg-white">
                 <div class="border-b border-sky-100 bg-sky-50/70 p-4">
@@ -795,6 +979,72 @@ onMounted(load);
                 reversals remain controlled through the Sales Returns / Finance
                 workflows.
             </p>
+        </div>
+
+        <div
+            v-if="showRefundRequest"
+            class="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4"
+        >
+            <form class="w-full max-w-xl rounded-2xl bg-white p-6 shadow-2xl" @submit.prevent="submitRefundRequest">
+                <div class="flex items-start justify-between gap-4">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-900">Request SSLCommerz refund</h2>
+                        <p class="mt-1 text-sm text-slate-500">The requested amount is reserved immediately. A request is not complete until SSLCommerz confirms the refund as refunded.</p>
+                    </div>
+                    <button type="button" class="text-2xl text-slate-400" @click="showRefundRequest = false">×</button>
+                </div>
+                <div class="mt-5 grid gap-4">
+                    <label class="grid gap-1 text-sm font-medium text-slate-700">
+                        Refund amount (BDT)
+                        <input v-model="refundRequest.amount" required type="number" min="0.01" step="0.01" inputmode="decimal" class="min-h-11 rounded-lg border border-slate-300 px-3" />
+                    </label>
+                    <label class="grid gap-1 text-sm font-medium text-slate-700">
+                        Reason / remarks
+                        <textarea v-model="refundRequest.remarks" required maxlength="255" rows="3" class="rounded-lg border border-slate-300 px-3 py-2" />
+                    </label>
+                    <p class="text-xs leading-5 text-amber-800">If the response is lost or times out, do not open a new refund form. Keep this form open and retry with the same request key, or check the refund status in the monitoring list.</p>
+                </div>
+                <div class="mt-6 flex justify-end gap-2">
+                    <button type="button" class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700" @click="showRefundRequest = false">Cancel</button>
+                    <button type="submit" :disabled="saving || Number(refundRequest.amount) <= 0 || !refundRequest.remarks.trim()" class="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{{ saving ? 'Submitting…' : 'Submit refund request' }}</button>
+                </div>
+            </form>
+        </div>
+
+        <div
+            v-if="showRefundResolution"
+            class="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4"
+        >
+            <form class="w-full max-w-xl rounded-2xl bg-white p-6 shadow-2xl" @submit.prevent="submitRefundResolution">
+                <div class="flex items-start justify-between gap-4">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-900">Manually reconcile refund</h2>
+                        <p class="mt-1 text-sm text-slate-500">Only proceed after checking the SSLCommerz merchant portal. This action changes the reserved refund balance and may post a finance journal.</p>
+                    </div>
+                    <button type="button" class="text-2xl text-slate-400" @click="showRefundResolution = false">×</button>
+                </div>
+                <div class="mt-5 grid gap-4">
+                    <label class="grid gap-1 text-sm font-medium text-slate-700">
+                        Verified outcome
+                        <select v-model="refundResolution.outcome" required class="min-h-11 rounded-lg border border-slate-300 px-3">
+                            <option value="failed">Provider confirms refund was not processed</option>
+                            <option value="refunded">Provider confirms refund was completed</option>
+                        </select>
+                    </label>
+                    <label v-if="refundResolution.outcome === 'refunded'" class="grid gap-1 text-sm font-medium text-slate-700">
+                        SSLCommerz refund reference
+                        <input v-model="refundResolution.provider_reference" required maxlength="100" class="min-h-11 rounded-lg border border-slate-300 px-3" placeholder="refund_ref_id from merchant portal" />
+                    </label>
+                    <label class="grid gap-1 text-sm font-medium text-slate-700">
+                        Merchant portal evidence / reconciliation note
+                        <textarea v-model="refundResolution.evidence" required minlength="12" maxlength="1000" rows="4" class="rounded-lg border border-slate-300 px-3 py-2" placeholder="Record the merchant portal status, reference and what was verified." />
+                    </label>
+                </div>
+                <div class="mt-6 flex justify-end gap-2">
+                    <button type="button" class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700" @click="showRefundResolution = false">Cancel</button>
+                    <button type="submit" :disabled="saving || refundResolution.evidence.trim().length < 12 || (refundResolution.outcome === 'refunded' && !refundResolution.provider_reference.trim())" class="rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{{ saving ? 'Saving…' : 'Confirm reconciliation' }}</button>
+                </div>
+            </form>
         </div>
 
         <div
