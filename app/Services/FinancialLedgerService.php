@@ -21,7 +21,7 @@ class FinancialLedgerService
      *
      * @param  array<string, mixed>  $data
      */
-    public function createDraft(array $data, User $actor): JournalEntry
+    public function createDraft(array $data, ?User $actor): JournalEntry
     {
         $locationId = $this->assertOperationalLocation($data['location_id'] ?? null);
 
@@ -34,7 +34,7 @@ class FinancialLedgerService
                 'source' => $data['source'] ?? 'manual',
                 'reference' => $data['reference'] ?? null,
                 'location_id' => $locationId,
-                'created_by' => $actor->id,
+                'created_by' => $actor?->id,
             ]);
 
             foreach ($data['lines'] as $line) {
@@ -60,10 +60,12 @@ class FinancialLedgerService
                 ]);
             }
 
-            $this->activityLog->recordForUser(
-                $actor, 'created', 'finance', 'Created draft journal '.$entry->entry_number,
-                $entry, null, ['entry_number' => $entry->entry_number, 'line_count' => $entry->lines()->count()],
-            );
+            if ($actor) {
+                $this->activityLog->recordForUser(
+                    $actor, 'created', 'finance', 'Created draft journal '.$entry->entry_number,
+                    $entry, null, ['entry_number' => $entry->entry_number, 'line_count' => $entry->lines()->count()],
+                );
+            }
 
             return $entry->load('lines.account');
         });

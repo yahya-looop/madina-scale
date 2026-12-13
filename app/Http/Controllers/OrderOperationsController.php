@@ -11,6 +11,7 @@ use App\Services\LocationInventoryAccessService;
 use App\Services\OrderPhoneVerificationService;
 use App\Services\OrderRiskService;
 use App\Services\OrderSmsService;
+use App\Services\SalesRevenueRecognitionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -288,7 +289,7 @@ class OrderOperationsController extends Controller
         return response()->json(['message' => 'Steadfast return request submitted. Shipment status will change only after provider confirmation.', 'data' => $locked->fresh()], 202);
     }
 
-    public function courierWebhook(Request $request, string $provider): JsonResponse
+    public function courierWebhook(Request $request, string $provider, SalesRevenueRecognitionService $revenueRecognition): JsonResponse
     {
         abort_unless(in_array($provider, ['steadfast', 'redx', 'pathao', 'carrybee', 'custom'], true), 404);
 
@@ -418,6 +419,15 @@ class OrderOperationsController extends Controller
             ];
         });
 
+        $revenueRecognitionPending = false;
+        if ($result['shipment']->status === 'delivered') {
+            try {
+                $revenueRecognition->recognizeDeliveredShipment($result['shipment']);
+            } catch (\Throwable $exception) {
+                report($exception);
+                $revenueRecognitionPending = true;
+            }
+        }
         if (! empty($result['send_delivered_sms']) && $result['shipment']->order?->customer_phone) {
             $this->sms->sendOrderEvent($result['shipment']->order, 'delivered');
         }
@@ -427,7 +437,7 @@ class OrderOperationsController extends Controller
 
         return response()->json([
             'message' => ! empty($result['duplicate']) ? 'Duplicate courier event accepted.' : 'Webhook accepted.',
-            'data' => ['shipment_id' => $result['shipment']->id, 'status' => $result['shipment']->status, 'duplicate' => (bool) $result['duplicate']],
+            'data' => ['shipment_id' => $result['shipment']->id, 'status' => $result['shipment']->status, 'duplicate' => (bool) $result['duplicate'], 'revenue_recognition_pending' => $revenueRecognitionPending],
         ]);
     }
 }

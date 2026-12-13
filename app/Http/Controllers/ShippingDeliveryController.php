@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\SalesOrderShipment;
 use App\Services\Couriers\SteadfastTrackingService;
 use App\Services\OrderSmsService;
+use App\Services\SalesRevenueRecognitionService;
 use App\Services\LocationInventoryAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -92,16 +93,17 @@ class ShippingDeliveryController extends Controller
             report($exception);
             return response()->json(['message' => 'Tracking could not be refreshed. Check the Steadfast configuration and shipment reference.'], 422);
         }
+        $revenueRecognitionPending = (bool) ($result['revenue_recognition_pending'] ?? false);
         if ($result['changed'] && $result['shipment']->status === 'delivered' && $result['shipment']->order?->customer_phone) {
             $sms->sendOrderEvent($result['shipment']->order, 'delivered');
         }
         $message = ! empty($result['unknown_status'])
             ? 'Steadfast returned an unrecognized status. It was added to shipment exceptions without changing the canonical status.'
             : ($result['changed'] ? 'Tracking status refreshed.' : 'Tracking checked; no status change was required.');
-        return response()->json(['message' => $message, 'data' => $result['shipment'], 'changed' => $result['changed']]);
+        return response()->json(['message' => $message, 'data' => $result['shipment'], 'changed' => $result['changed'], 'revenue_recognition_pending' => $revenueRecognitionPending]);
     }
 
-    public function updateStatus(Request $request, SalesOrderShipment $shipment): JsonResponse
+    public function updateStatus(Request $request, SalesOrderShipment $shipment, SalesRevenueRecognitionService $revenueRecognition): JsonResponse
     {
         $this->locations->assertManage($request->user(), (int) $shipment->order()->value('location_id'));
         $data = $request->validate([
@@ -132,6 +134,15 @@ class ShippingDeliveryController extends Controller
             return $locked->fresh(['order:id,order_number,location_id,customer_name,customer_phone,grand_total,status']);
         });
 
-        return response()->json(['message' => 'Delivery status updated and recorded in shipment history.', 'data' => $updated]);
+        $revenueRecognitionPending = false;
+        if ($updated->status === 'delivered') {
+            try {
+                $revenueRecognition->recognizeDeliveredShipment($updated, $request->user());
+            } catch (\Throwable $exception) {
+                report($exception);
+                $revenueRecognitionPending = true;
+            }
+        }
+        return response()->json(['message' => 'Delivery status updated and recorded in shipment history.', 'data' => $updated, 'revenue_recognition_pending' => $revenueRecognitionPending]);
     }
 }

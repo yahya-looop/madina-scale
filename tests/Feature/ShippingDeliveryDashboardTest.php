@@ -5,6 +5,9 @@ namespace Tests\Feature;
 use App\Models\CourierProvider;
 use App\Models\CourierCodSettlement;
 use App\Models\CourierCodSettlementLine;
+use App\Models\FinancialAccount;
+use App\Models\JournalEntry;
+use App\Models\SalesOrderRevenueRecognition;
 use App\Models\Module;
 use App\Models\Permission;
 use App\Models\Role;
@@ -46,7 +49,15 @@ class ShippingDeliveryDashboardTest extends TestCase
             'description' => 'Allows courier shipment management.',
         ]);
         $role = Role::create(['name' => 'Shipping Test '.Str::random(8), 'slug' => 'shipping-test-'.Str::lower(Str::random(10)), 'description' => null, 'is_system' => false, 'is_active' => true]);
-        $role->permissions()->attach($permissions->pluck('id')->push($shipmentPermission->id));
+        $financeModule = Module::firstOrCreate(['slug' => 'finance'], [
+            'name' => 'Finance & Accounting', 'description' => 'Finance tests.', 'sort_order' => 90,
+            'is_system' => true, 'is_active' => true,
+        ]);
+        $financePostPermission = Permission::firstOrCreate(['slug' => 'system.finance.journals.post'], [
+            'module_id' => $financeModule->id, 'name' => 'Post finance journals',
+            'description' => 'Allows finance journal posting.',
+        ]);
+        $role->permissions()->attach($permissions->pluck('id')->push($shipmentPermission->id)->push($financePostPermission->id));
         $user->roles()->attach($role->id);
         $user->locations()->attach($location->id, ['access_level' => $accessLevel]);
         $order = SalesOrder::query()->create([
@@ -239,12 +250,45 @@ class ShippingDeliveryDashboardTest extends TestCase
             'courier_cod_settlement_id' => $settlementId, 'sales_order_shipment_id' => $shipment->id, 'match_status' => 'matched',
         ]);
 
+        $shipment->update(['status' => 'delivered', 'delivered_at' => now()]);
+        $codClearing = FinancialAccount::query()->where('code', '1040')->firstOrFail();
+        $salesRevenue = FinancialAccount::query()->where('code', '4000')->firstOrFail();
+        $revenueJournal = JournalEntry::query()->create([
+            'entry_number' => 'JE-COD-'.Str::upper(Str::random(8)),
+            'entry_date' => now()->toDateString(),
+            'description' => 'Test delivered COD revenue recognition',
+            'status' => 'posted',
+            'source' => 'sales_delivery_revenue',
+            'reference' => $shipment->tracking_code,
+            'location_id' => $shipment->order->location_id,
+            'posted_at' => now(),
+        ]);
+        $revenueJournal->lines()->createMany([
+            ['account_id' => $codClearing->id, 'location_id' => $shipment->order->location_id, 'debit' => '100.00', 'credit' => '0.00'],
+            ['account_id' => $salesRevenue->id, 'location_id' => $shipment->order->location_id, 'debit' => '0.00', 'credit' => '100.00'],
+        ]);
+        SalesOrderRevenueRecognition::query()->create([
+            'sales_order_id' => $shipment->sales_order_id,
+            'sales_order_shipment_id' => $shipment->id,
+            'journal_entry_id' => $revenueJournal->id,
+            'recognized_amount' => '100.00', 'revenue_amount' => '100.00', 'tax_amount' => '0.00',
+            'customer_advance_applied' => '0.00', 'courier_cod_receivable' => '100.00',
+            'accounts_receivable' => '0.00', 'recognized_at' => now(),
+        ]);
+        $bankAccount = FinancialAccount::query()->where('code', '1010')->firstOrFail();
         $this->actingAs($user)->postJson('/api/v1/backend/shipping/cod-settlements/'.$settlementId.'/reconcile', [
             'received_amount' => '89.00', 'received_at' => now()->toIso8601String(),
-            'payout_reference' => 'BANK-REF-001', 'notes' => 'Bank payout matched with courier statement.',
+            'payout_reference' => 'BANK-REF-001', 'bank_account_id' => $bankAccount->id,
+            'notes' => 'Bank payout matched with courier statement.',
         ])->assertOk()->assertJsonPath('data.status', 'reconciled');
 
-        $this->assertDatabaseHas('courier_cod_settlements', ['id' => $settlementId, 'status' => 'reconciled', 'received_amount' => '89.00']);
+        $this->assertDatabaseHas('courier_cod_settlements', [
+            'id' => $settlementId, 'status' => 'reconciled', 'received_amount' => '89.00',
+        ]);
+        $this->assertDatabaseHas('journal_entries', [
+            'id' => CourierCodSettlement::query()->findOrFail($settlementId)->journal_entry_id,
+            'source' => 'courier_cod_settlement', 'status' => 'posted',
+        ]);
     }
 
     public function test_steadfast_cod_statement_rejects_duplicate_tracking_rows(): void

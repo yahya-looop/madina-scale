@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\CourierCodSettlement;
+use App\Models\FinancialAccount;
 use App\Services\LocationInventoryAccessService;
 use App\Services\Couriers\CourierCodSettlementImportService;
+use App\Services\Couriers\CourierCodSettlementPostingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -23,6 +25,7 @@ class CourierCodSettlementController extends Controller
             'userName' => $request->user()->name,
             'userEmail' => $request->user()->email,
             'canManage' => $request->user()->can('system.shipping.delivery.manage'),
+            'canPostFinance' => $request->user()->can('system.finance.journals.post'),
         ]);
     }
 
@@ -30,7 +33,7 @@ class CourierCodSettlementController extends Controller
     {
         abort_unless($request->user()->can('system.shipping.view'), 403);
         $locationIds = $this->locations->viewableLocations($request->user())->pluck('id')->all();
-        $query = CourierCodSettlement::query()->withCount('lines')->with(['importer:id,name','reconciler:id,name'])
+        $query = CourierCodSettlement::query()->withCount('lines')->with(['importer:id,name','reconciler:id,name','bankAccount:id,code,name','journalEntries' => fn ($q) => $q->whereIn('location_id', $locationIds)->with(['journalEntry:id,entry_number,status','location:id,name'])])
             ->where(function ($scope) use ($locationIds): void {
                 $scope->whereHas('lines.shipment.order', fn ($q) => $q->whereIn('location_id', $locationIds))
                     ->orWhereDoesntHave('lines', fn ($lines) => $lines->whereNotNull('sales_order_shipment_id'));
@@ -49,10 +52,16 @@ class CourierCodSettlementController extends Controller
             foreach (['gross_cod' => 'gross_cod', 'delivery_charges' => 'delivery_charge', 'cod_fees' => 'cod_fee', 'return_charges' => 'return_charge', 'adjustments' => 'adjustment', 'net_payable' => 'net_payable'] as $field => $column) {
                 $settlement->setAttribute($field, number_format((float) $visibleMatched->sum($column), 2, '.', ''));
             }
-            if ($visibleMatched->count() !== (int) $settlement->getOriginal('lines_count')) {
+            $allRowsVisible = $visibleMatched->count() === (int) $settlement->getOriginal('lines_count');
+            $settlement->setAttribute('journal_entry', $allRowsVisible ? $settlement->journalEntries->first()?->journalEntry : null);
+            if (! $allRowsVisible) {
                 $settlement->setAttribute('received_amount', null);
                 $settlement->setAttribute('received_at', null);
                 $settlement->setAttribute('metadata', null);
+                $settlement->setAttribute('journal_entry_id', null);
+                $settlement->setAttribute('bank_account_id', null);
+                $settlement->setAttribute('posted_at', null);
+                $settlement->setRelation('bankAccount', null);
             }
             return $settlement;
         });
@@ -65,7 +74,7 @@ class CourierCodSettlementController extends Controller
         $locationIds = $this->locations->viewableLocations($request->user())->pluck('id')->all();
         $allLineCount = $settlement->lines()->count();
         $visibleMatchedCount = $settlement->lines()->whereHas('shipment.order', fn ($q) => $q->whereIn('location_id', $locationIds))->count();
-        $settlement->load(['lines' => fn ($q) => $q->with(['shipment.order:id,order_number,location_id,customer_name'])->where(function ($query) use ($locationIds): void {
+        $settlement->load(['bankAccount:id,code,name', 'journalEntries' => fn ($q) => $q->whereIn('location_id', $locationIds)->with(['journalEntry:id,entry_number,status','location:id,name']), 'lines' => fn ($q) => $q->with(['shipment.order:id,order_number,location_id,customer_name'])->where(function ($query) use ($locationIds): void {
             $query->whereNull('sales_order_shipment_id')->orWhereHas('shipment.order', fn ($order) => $order->whereIn('location_id', $locationIds));
         })]);
         abort_unless($settlement->lines->isNotEmpty(), 404);
@@ -77,8 +86,24 @@ class CourierCodSettlementController extends Controller
             $settlement->setAttribute('received_amount', null);
             $settlement->setAttribute('received_at', null);
             $settlement->setAttribute('metadata', null);
+            $settlement->setAttribute('journal_entry_id', null);
+            $settlement->setAttribute('bank_account_id', null);
+            $settlement->setAttribute('posted_at', null);
+            $settlement->setRelation('bankAccount', null);
+            $settlement->setAttribute('journal_entry', null);
+        } else {
+            $settlement->setAttribute('journal_entry', $settlement->journalEntries->first()?->journalEntry);
         }
         return response()->json(['data' => $settlement]);
+    }
+
+    public function financeOptions(Request $request): JsonResponse
+    {
+        abort_unless($request->user()->can('system.finance.journals.post'), 403);
+        return response()->json([
+            'data' => FinancialAccount::query()->where('is_active', true)->where('is_cash_bank', true)
+                ->orderBy('code')->get(['id', 'code', 'name']),
+        ]);
     }
 
     public function import(Request $request, CourierCodSettlementImportService $importer): JsonResponse
@@ -127,18 +152,19 @@ class CourierCodSettlementController extends Controller
         return response()->json(['message' => 'Statement line matched to the shipment with an audit reason.', 'data' => $matched]);
     }
 
-    public function reconcile(Request $request, CourierCodSettlement $settlement): JsonResponse
+    public function reconcile(Request $request, CourierCodSettlement $settlement, CourierCodSettlementPostingService $posting): JsonResponse
     {
         abort_unless($request->user()->can('system.shipping.delivery.manage'), 403);
         $data = $request->validate([
             'received_amount' => ['required','numeric','min:0','max:999999999999.99'],
             'received_at' => ['required','date'], 'payout_reference' => ['nullable','string','max:160'],
+            'bank_account_id' => ['required','integer','exists:financial_accounts,id'],
             'notes' => ['required','string','min:5','max:2000'],
         ]);
-        $result = DB::transaction(function () use ($request, $settlement, $data): CourierCodSettlement {
+        $result = DB::transaction(function () use ($request, $settlement, $data, $posting): CourierCodSettlement {
             $locked = CourierCodSettlement::query()->lockForUpdate()->findOrFail($settlement->id);
-            if ($locked->status === 'reconciled') {
-                throw ValidationException::withMessages(['settlement' => 'This courier payout is fully reconciled and locked.']);
+            if ($locked->status === 'reconciled' && $locked->journal_entry_id) {
+                throw ValidationException::withMessages(['settlement' => 'This courier payout has already been posted and is locked.']);
             }
             $lines = $locked->lines()->with('shipment.order')->lockForUpdate()->get();
             if ($lines->isEmpty() || $lines->contains(fn ($line) => $line->match_status !== 'matched' || ! $line->shipment?->order)) {
@@ -147,9 +173,10 @@ class CourierCodSettlementController extends Controller
             foreach ($lines as $line) {
                 $this->locations->assertManage($request->user(), (int) $line->shipment->order->location_id);
             }
-            $expected = (float) $locked->net_payable;
-            $received = (float) $data['received_amount'];
-            $status = abs($expected - $received) <= 0.01 ? 'reconciled' : ($received < $expected ? 'short_paid' : 'overpaid');
+            $expected = bcadd((string) $locked->net_payable, '0', 2);
+            $received = bcadd((string) $data['received_amount'], '0', 2);
+            $comparison = bccomp($received, $expected, 2);
+            $status = $comparison === 0 ? 'reconciled' : ($comparison < 0 ? 'short_paid' : 'overpaid');
             $metadata = is_array($locked->metadata) ? $locked->metadata : [];
             if (isset($metadata['reconciliation']) && is_array($metadata['reconciliation'])) {
                 $history = $metadata['reconciliation_history'] ?? [];
@@ -159,13 +186,14 @@ class CourierCodSettlementController extends Controller
             $metadata['reconciliation'] = [
                 'expected' => number_format($expected, 2, '.', ''),
                 'received' => number_format($received, 2, '.', ''),
-                'variance' => number_format($received - $expected, 2, '.', ''),
+                'variance' => bcsub($received, $expected, 2),
                 'reconciled_at' => now()->toIso8601String(),
                 'actor_id' => $request->user()->id,
                 'notes' => trim($data['notes']),
             ];
             $locked->update([
-                'received_amount' => number_format($received, 2, '.', ''),
+                'received_amount' => $received,
+                'bank_account_id' => (int) $data['bank_account_id'],
                 'received_at' => $data['received_at'], 'payout_reference' => $data['payout_reference'] ?? $locked->payout_reference,
                 'status' => $status, 'reconciled_by' => $request->user()->id,
                 'notes' => trim(($locked->notes ?? '').' '.($data['notes'] ?? '')),
@@ -177,8 +205,14 @@ class CourierCodSettlementController extends Controller
                 'changes' => json_encode(['settlement_id' => $locked->id, 'status' => $status, 'expected' => $expected, 'received' => $received], JSON_THROW_ON_ERROR),
                 'created_at' => now(),
             ]);
-            return $locked->fresh();
+            if ($status === 'reconciled') {
+                return $posting->post($locked, (int) $data['bank_account_id'], $request->user());
+            }
+            return $locked->fresh(['bankAccount']);
         });
-        return response()->json(['message' => 'Courier payout reconciliation saved. Finance posting remains part of the G-4 accounting gate.', 'data' => $result]);
+        $message = $result->journal_entry_id
+            ? 'Courier payout reconciled and posted to the general ledger.'
+            : 'Courier payout variance recorded. No journal was posted; reconcile again when the full payout is received.';
+        return response()->json(['message' => $message, 'data' => $result]);
     }
 }

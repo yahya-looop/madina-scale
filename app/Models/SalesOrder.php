@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * @property int $id
@@ -135,6 +136,11 @@ class SalesOrder extends Model
     public function statusHistory(): HasMany
     {
         return $this->hasMany(SalesOrderStatusHistory::class, 'sales_order_id')->latest('id');
+    }
+
+    public function revenueRecognition(): HasOne
+    {
+        return $this->hasOne(SalesOrderRevenueRecognition::class, 'sales_order_id');
     }
 
     /** @return HasMany<SalesOrderFulfillment, $this> */

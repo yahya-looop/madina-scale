@@ -4,12 +4,15 @@ namespace App\Services\Couriers;
 
 use App\Models\CourierProvider;
 use App\Models\SalesOrderShipment;
+use App\Services\SalesRevenueRecognitionService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
 class SteadfastTrackingService
 {
+    public function __construct(private readonly SalesRevenueRecognitionService $revenueRecognition) {}
+
     public function sync(SalesOrderShipment $shipment): array
     {
         if ($shipment->provider !== 'steadfast') {
@@ -109,6 +112,17 @@ class SteadfastTrackingService
 
             return ['shipment' => $locked->fresh(), 'changed' => ! $ignored && $previous !== $status, 'ignored' => $ignored, 'duplicate' => $inserted === 0, 'unknown_status' => false];
         });
+
+        $result['revenue_recognition_pending'] = false;
+        if ($result['shipment']->status === 'delivered') {
+            try {
+                $recognized = $this->revenueRecognition->recognizeDeliveredShipment($result['shipment']);
+                $result['revenue_recognition_pending'] = $recognized === null;
+            } catch (\Throwable $exception) {
+                report($exception);
+                $result['revenue_recognition_pending'] = true;
+            }
+        }
 
         return $result;
     }
