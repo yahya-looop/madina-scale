@@ -397,6 +397,15 @@ class SystemAuthorizationSeeder extends Seeder
                 'permissions' => [
 
                     ['name' => 'View Finance', 'slug' => 'system.finance.view', 'description' => 'View finance overview and permitted location financial records.'],
+                    ['name' => 'View Financial Periods', 'slug' => 'system.finance.periods.view', 'description' => 'View financial period status and closing history.'],
+                    ['name' => 'Manage Financial Periods', 'slug' => 'system.finance.periods.manage', 'description' => 'Create non-overlapping financial periods.'],
+                    ['name' => 'Close Financial Periods', 'slug' => 'system.finance.periods.close', 'description' => 'Close an open period after ledger validation.'],
+                    ['name' => 'Reopen Financial Periods', 'slug' => 'system.finance.periods.reopen', 'description' => 'Reopen a closed period with a mandatory reason.'],
+                    ['name' => 'View Year-end Closings', 'slug' => 'system.finance.year_end.view', 'description' => 'View year-end closing journals and retained earnings transfers.'],
+                    ['name' => 'Post Year-end Closings', 'slug' => 'system.finance.year_end.close', 'description' => 'Create the controlled year-end closing journal for a closed period and location.'],
+                    ['name' => 'View Bank Reconciliations', 'slug' => 'system.finance.bank_reconciliation.view', 'description' => 'View bank statement reconciliation sessions.'],
+                    ['name' => 'Manage Bank Reconciliations', 'slug' => 'system.finance.bank_reconciliation.manage', 'description' => 'Create statement sessions, add lines and match ledger transactions.'],
+                    ['name' => 'Complete Bank Reconciliations', 'slug' => 'system.finance.bank_reconciliation.complete', 'description' => 'Complete a bank reconciliation after all statement lines are matched.'],
 
                     ['name' => 'Manage Chart of Accounts', 'slug' => 'system.finance.accounts.manage', 'description' => 'Create and maintain non-system chart of account entries.'],
 

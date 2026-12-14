@@ -1,6 +1,8 @@
 <?php
 
 use App\Models\Customer;
+use App\Models\FinancialPeriod;
+use App\Models\FinancialYearClosing;
 use App\Models\FinancialAccount;
 use App\Models\FinancialTransaction;
 use App\Models\JournalEntry;
@@ -10,7 +12,9 @@ use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\FinancialLedgerService;
+use App\Services\FinancialYearEndService;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -469,4 +473,141 @@ it('requires finance permissions for customer options and chart of accounts muta
         'type' => 'expense',
         'normal_balance' => 'debit',
     ])->assertForbidden();
+});
+
+it('blocks journal posting inside a closed financial period', function (): void {
+    $period = \App\Models\FinancialPeriod::query()->create([
+        'name' => 'Closed test period',
+        'starts_on' => now()->startOfMonth()->toDateString(),
+        'ends_on' => now()->endOfMonth()->toDateString(),
+        'status' => 'closed',
+    ]);
+    $cash = FinancialAccount::query()->where('code', '1000')->firstOrFail();
+    $expense = FinancialAccount::query()->where('code', '6000')->firstOrFail();
+    $journal = app(FinancialLedgerService::class)->createDraft([
+        'entry_date' => now()->toDateString(),
+        'description' => 'Closed period journal',
+        'location_id' => $this->location->id,
+        'lines' => [
+            ['account_id' => $expense->id, 'debit' => '100.00', 'credit' => '0.00'],
+            ['account_id' => $cash->id, 'debit' => '0.00', 'credit' => '100.00'],
+        ],
+    ], $this->actor);
+
+    expect(fn () => app(FinancialLedgerService::class)->post($journal, $this->actor))
+        ->toThrow(ValidationException::class);
+    expect($journal->fresh()->status)->toBe('draft');
+});
+
+it('closes a financial period and requires a reason to reopen it', function (): void {
+    $period = \App\Models\FinancialPeriod::query()->create([
+        'name' => 'Close workflow test',
+        'starts_on' => '2025-01-01',
+        'ends_on' => '2025-01-31',
+        'status' => 'open',
+    ]);
+    $service = app(\App\Services\FinancialPeriodService::class);
+    $closed = $service->close($period, $this->actor, 'Monthly close completed');
+    expect($closed->status)->toBe('closed')->and($closed->closed_by)->toBe($this->actor->id);
+
+    $reopened = $service->reopen($closed, $this->actor, 'Correction required after approved audit review');
+    expect($reopened->status)->toBe('open')->and($reopened->reopened_by)->toBe($this->actor->id);
+});
+
+
+it('includes unclosed cumulative earnings in balance sheet equity without changing the trial balance', function (): void {
+    $reader = createFinanceApiUser(['system.finance.view', 'system.locations.manage']);
+    $cash = FinancialAccount::query()->where('code', '1000')->firstOrFail();
+    $income = FinancialAccount::query()->where('code', '4100')->firstOrFail();
+
+    app(FinancialLedgerService::class)->recordTransaction([
+        'type' => 'income',
+        'idempotency_key' => (string) Str::uuid(),
+        'transaction_date' => '2026-01-15',
+        'amount' => '1650.00',
+        'payment_method' => 'bank',
+        'cash_account_id' => $cash->id,
+        'category_account_id' => $income->id,
+        'description' => 'Balance sheet reconciliation test',
+        'location_id' => $this->location->id,
+    ], $this->actor);
+
+    $response = $this->actingAs($reader)->getJson('/api/v1/backend/finance/statements?from=2026-01-01&to=2026-12-31')->assertOk();
+
+    expect($response->json('trial_balance.balanced'))->toBeTrue()
+        ->and((float) $response->json('balance_sheet.total_assets'))->toBe(1650.0)
+        ->and((float) $response->json('balance_sheet.total_liabilities'))->toBe(0.0)
+        ->and((float) $response->json('balance_sheet.total_equity'))->toBe(1650.0)
+        ->and($response->json('balance_sheet.balanced'))->toBeTrue()
+        ->and((float) $response->json('profit_and_loss.net_profit'))->toBe(1650.0);
+});
+
+
+it('posts a balanced and idempotent year-end closing journal for a closed period and location', function (): void {
+    $period = FinancialPeriod::query()->create([
+        'name' => 'FY '.now()->year.' Test', 'period_type' => 'fiscal_year', 'starts_on' => now()->startOfYear()->toDateString(),
+        'ends_on' => now()->toDateString(), 'status' => 'closed', 'closed_by' => $this->actor->id, 'closed_at' => now(),
+    ]);
+    $income = FinancialAccount::query()->where('code', '4100')->firstOrFail();
+    $expense = FinancialAccount::query()->where('code', '6000')->firstOrFail();
+    $journal = JournalEntry::query()->create([
+        'entry_number' => 'YE-SOURCE-'.strtoupper(Str::random(8)), 'entry_date' => now()->toDateString(),
+        'description' => 'Year-end source activity', 'status' => 'posted', 'source' => 'test',
+        'location_id' => $this->location->id, 'created_by' => $this->actor->id, 'posted_by' => $this->actor->id, 'posted_at' => now(),
+    ]);
+    $journal->lines()->createMany([
+        ['account_id' => $income->id, 'location_id' => $this->location->id, 'debit' => '0.00', 'credit' => '500.00'],
+        ['account_id' => $expense->id, 'location_id' => $this->location->id, 'debit' => '200.00', 'credit' => '0.00'],
+        ['account_id' => FinancialAccount::query()->where('code', '1000')->firstOrFail()->id, 'location_id' => $this->location->id, 'debit' => '300.00', 'credit' => '0.00'],
+    ]);
+
+    $closing = app(FinancialYearEndService::class)->close($period, $this->location, $this->actor);
+    $closingJournal = $closing->journal_entry_id;
+    $totals = DB::table('journal_entry_lines')->where('journal_entry_id', $closingJournal)
+        ->selectRaw('SUM(debit) as debit, SUM(credit) as credit')->first();
+
+    expect($closing->net_result)->toBe('300.00')
+        ->and($closing->total_expenses)->toBe('200.00')
+        ->and(bccomp((string) $totals->debit, (string) $totals->credit, 2))->toBe(0)
+        ->and(JournalEntry::query()->findOrFail($closingJournal)->status)->toBe('posted')
+        ->and(FinancialYearClosing::query()->where('financial_period_id', $period->id)->where('location_id', $this->location->id)->count())->toBe(1);
+
+    expect(fn () => app(FinancialYearEndService::class)->close($period, $this->location, $this->actor))
+        ->toThrow(ValidationException::class);
+});
+
+it('reconciles bank statement lines only against exact posted cash ledger entries', function (): void {
+    $user = createFinanceApiUser([
+        'system.finance.bank_reconciliation.view', 'system.finance.bank_reconciliation.manage',
+        'system.finance.bank_reconciliation.complete',
+    ]);
+    $user->locations()->attach($this->location->id, ['access_level' => 'manage']);
+    $cash = FinancialAccount::query()->where('code', '1010')->firstOrFail();
+    $income = FinancialAccount::query()->where('code', '4100')->firstOrFail();
+    $entryDate = now()->toDateString();
+    $journal = JournalEntry::query()->create([
+        'entry_number' => 'BR-LEDGER-'.strtoupper(Str::random(8)), 'entry_date' => $entryDate,
+        'description' => 'Bank deposit', 'status' => 'posted', 'source' => 'test', 'location_id' => $this->location->id,
+        'created_by' => $user->id, 'posted_by' => $user->id, 'posted_at' => now(),
+    ]);
+    $journal->lines()->createMany([
+        ['account_id' => $cash->id, 'location_id' => $this->location->id, 'debit' => '100.00', 'credit' => '0.00'],
+        ['account_id' => $income->id, 'location_id' => $this->location->id, 'debit' => '0.00', 'credit' => '100.00'],
+    ]);
+    $cashLine = $journal->lines()->where('account_id', $cash->id)->firstOrFail();
+
+    $response = $this->actingAs($user)->postJson('/api/v1/backend/finance/bank-reconciliations', [
+        'financial_account_id' => $cash->id, 'location_id' => $this->location->id,
+        'statement_from' => $entryDate, 'statement_to' => $entryDate, 'opening_balance' => '1000.00', 'closing_balance' => '1100.00',
+    ])->assertCreated();
+    $reconciliationId = $response->json('data.id');
+    $lineId = $this->postJson("/api/v1/backend/finance/bank-reconciliations/{$reconciliationId}/lines", [
+        'transaction_date' => $entryDate, 'description' => 'Deposit', 'amount' => '100.00',
+    ])->assertCreated()->json('data.id');
+
+    $this->postJson("/api/v1/backend/finance/bank-reconciliations/{$reconciliationId}/lines/{$lineId}/match", [
+        'journal_entry_line_id' => $cashLine->id,
+    ])->assertOk()->assertJsonPath('data.status', 'matched');
+    $this->postJson("/api/v1/backend/finance/bank-reconciliations/{$reconciliationId}/complete")
+        ->assertOk()->assertJsonPath('data.status', 'reconciled');
 });

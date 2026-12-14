@@ -10,7 +10,7 @@ class FinancialAccount extends Model
 {
     protected $fillable = [
         'parent_id', 'code', 'name', 'type', 'normal_balance',
-        'is_system', 'is_cash_bank', 'is_active', 'description',
+        'is_system', 'is_cash_bank', 'is_active', 'description', 'cash_flow_activity',
     ];
 
     protected function casts(): array

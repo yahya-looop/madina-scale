@@ -59,7 +59,7 @@ The master roadmap remains the source for the launch path. The correct phase seq
 | G1 | Storefront, checkout, stock lifecycle, tracking | Foundation implemented; checkout reservation/expiry and full browser UAT remain |
 | G2 | SSLCommerz, advance/balance, refunds | Core integration exists; Batch 04 patch prepared; local tests/sandbox merchant UAT pending |
 | G3 | Steadfast courier booking, tracking, exceptions, COD | Integration foundation exists; live provider certification and COD settlement remain |
-| G4 | Finance, gateway/courier settlement, bank reconciliation, statements | Core ledger and SSLCommerz settlement workflow exist; end-to-end reconciliation/UAT remains |
+| G4 | Finance, gateway/courier settlement, bank reconciliation, statements | Core ledger, statements, fiscal-year close, classified cash-flow and manual bank-reconciliation workflows implemented; full Windows/PostgreSQL regression and accountant UAT remain |
 | G5 | Canonical customer identity, lead/order sync | CRM/customer foundation exists; guest/account/concurrent identity acceptance remains |
 | G6 | GA4, GTM, Meta Pixel/CAPI and attribution | Tracking foundations only; full governed event delivery/deduplication not complete |
 | G7 | Security, monitoring, backup/restore, performance, UAT and release | Not certified; operational controls and signed UAT remain |
@@ -114,3 +114,7 @@ No percentage-complete claim is made here. Code presence is not equivalent to a 
 - Root architecture: `README.md`
 
 Older patch notes, source audits, readiness audits and UX upgrade notes are retained as historical evidence. Where they disagree with current source or this status map, use the current source and these three latest guides.
+
+## 8. G-4 Batch 02 source implementation
+
+**Source patch prepared:** `docs/backend/G4-Finance-Accounting-Batch-02.md` records the delivered period-close controls, ledger-backed statements and subledger views. Target-environment migrations, automated tests, frontend build and accountant/UAT sign-off remain required; this source patch is not a production certification.

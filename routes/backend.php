@@ -452,6 +452,13 @@ Route::prefix('backend')->middleware('auth')->group(function () {
         ]);
     })->name('finance.index');
 
+    Route::get('/finance/statements', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.finance.view'), 403);
+        return Inertia::render('Finance/Statements', ['userName' => $user->name, 'userEmail' => $user->email]);
+    })->name('finance.statements');
+
     /*
     |--------------------------------------------------------------------------
     | Inventory Pages

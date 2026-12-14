@@ -17,6 +17,8 @@ use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\CustomerLocationSuggestionController;
 use App\Http\Controllers\FeatureFlagController;
 use App\Http\Controllers\FinanceController;
+use App\Http\Controllers\FinancialStatementController;
+use App\Http\Controllers\BankReconciliationController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\InventoryReservationController;
 use App\Http\Controllers\InventoryTransferController;
@@ -276,6 +278,19 @@ Route::middleware(['web', 'auth'])->group(function () {
         ->middleware('permission:system.payments.update');
 
     Route::get('/finance/overview', [FinanceController::class, 'overview'])->middleware('permission:system.finance.view');
+    Route::get('/finance/statements', [FinancialStatementController::class, 'index'])->middleware('permission:system.finance.view');
+    Route::get('/finance/periods', [FinancialStatementController::class, 'periods'])->middleware('permission:system.finance.periods.view');
+    Route::post('/finance/periods', [FinancialStatementController::class, 'createPeriod'])->middleware('permission:system.finance.periods.manage');
+    Route::post('/finance/periods/{period}/close', [FinancialStatementController::class, 'close'])->middleware('permission:system.finance.periods.close');
+    Route::post('/finance/periods/{period}/reopen', [FinancialStatementController::class, 'reopen'])->middleware('permission:system.finance.periods.reopen');
+    Route::get('/finance/periods/{period}/year-end-closings', [FinancialStatementController::class, 'yearEndClosings'])->middleware('permission:system.finance.year_end.view');
+    Route::post('/finance/periods/{period}/year-end-close', [FinancialStatementController::class, 'yearEndClose'])->middleware('permission:system.finance.year_end.close');
+    Route::get('/finance/bank-reconciliations', [BankReconciliationController::class, 'index'])->middleware('permission:system.finance.bank_reconciliation.view');
+    Route::post('/finance/bank-reconciliations', [BankReconciliationController::class, 'store'])->middleware('permission:system.finance.bank_reconciliation.manage');
+    Route::post('/finance/bank-reconciliations/{reconciliation}/lines', [BankReconciliationController::class, 'addLine'])->middleware('permission:system.finance.bank_reconciliation.manage');
+    Route::get('/finance/bank-reconciliations/{reconciliation}/lines/{line}/candidates', [BankReconciliationController::class, 'candidates'])->middleware('permission:system.finance.bank_reconciliation.view');
+    Route::post('/finance/bank-reconciliations/{reconciliation}/lines/{line}/match', [BankReconciliationController::class, 'match'])->middleware('permission:system.finance.bank_reconciliation.manage');
+    Route::post('/finance/bank-reconciliations/{reconciliation}/complete', [BankReconciliationController::class, 'complete'])->middleware('permission:system.finance.bank_reconciliation.complete');
     Route::get('/finance/accounts', [FinanceController::class, 'accounts'])->middleware('permission:system.finance.view');
     Route::get('/finance/customer-options', [FinanceController::class, 'customerOptions'])->middleware('permission:system.finance.transactions.create');
     Route::post('/finance/accounts', [FinanceController::class, 'storeAccount'])->middleware('permission:system.finance.accounts.manage');

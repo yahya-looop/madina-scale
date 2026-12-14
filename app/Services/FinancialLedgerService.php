@@ -14,7 +14,10 @@ use Illuminate\Validation\ValidationException;
 
 class FinancialLedgerService
 {
-    public function __construct(private readonly ActivityLogService $activityLog) {}
+    public function __construct(
+        private readonly ActivityLogService $activityLog,
+        private readonly FinancialPeriodService $periods,
+    ) {}
 
     /**
      * Create a draft journal. Drafts never affect account balances.
@@ -83,6 +86,7 @@ class FinancialLedgerService
                 throw ValidationException::withMessages(['journal' => 'Controlled accounting entries must be posted through their approval workflow.']);
             }
             $locationId = $this->assertOperationalLocation($entry->location_id);
+            $this->periods->assertDateIsOpen((string) $entry->entry_date);
             if ($entry->status !== 'draft') {
                 throw ValidationException::withMessages(['journal' => 'Only draft journals can be posted.']);
             }
@@ -142,6 +146,7 @@ class FinancialLedgerService
             if (! in_array($workflowType, ['opening_balance', 'company_adjustment'], true) || $entry->source !== $expectedSource) {
                 throw ValidationException::withMessages(['journal' => 'Journal source does not match the controlled accounting workflow.']);
             }
+            $this->periods->assertDateIsOpen((string) $entry->entry_date);
             if ($entry->status !== 'draft') {
                 throw ValidationException::withMessages(['journal' => 'Only draft controlled journals can be posted.']);
             }

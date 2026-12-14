@@ -24,6 +24,7 @@ interface Account {
     is_system: boolean;
     is_cash_bank: boolean;
     is_active: boolean;
+    cash_flow_activity?: 'operating' | 'investing' | 'financing' | null;
     ledger_balance?: string;
 }
 interface Transaction {
@@ -143,6 +144,7 @@ const accountForm = reactive({
     type: 'expense',
     normal_balance: 'debit',
     is_cash_bank: false,
+    cash_flow_activity: null as 'operating' | 'investing' | 'financing' | null,
     description: '',
 });
 const journalForm = reactive({
@@ -325,6 +327,23 @@ async function saveTransaction(): Promise<void> {
         saving.value = false;
     }
 }
+async function updateCashFlowMapping(account: Account, activity: 'operating' | 'investing' | 'financing' | null): Promise<void> {
+    saving.value = true;
+    error.value = '';
+    try {
+        await api(`/api/v1/backend/finance/accounts/${account.id}`, {
+            method: 'PUT',
+            body: JSON.stringify({ cash_flow_activity: activity }),
+        });
+        account.cash_flow_activity = activity;
+        notify(`Cash-flow classification updated for ${account.code}.`);
+    } catch (e) {
+        error.value = e instanceof Error ? e.message : 'Unable to update cash-flow classification.';
+        await load();
+    } finally {
+        saving.value = false;
+    }
+}
 async function saveAccount(): Promise<void> {
     saving.value = true;
     error.value = '';
@@ -340,6 +359,7 @@ async function saveAccount(): Promise<void> {
             type: 'expense',
             normal_balance: 'debit',
             is_cash_bank: false,
+            cash_flow_activity: null,
             description: '',
         });
         notify('Chart-of-account entry created.');
@@ -591,6 +611,7 @@ onMounted(load);
                     </div>
                 </div>
                 <div class="heading-actions">
+                    <a v-if="can('system.finance.view')" href="/backend/finance/statements" class="btn btn-secondary">Financial statements & periods</a>
                     <button
                         v-if="
                             can('system.finance.transactions.create') &&
@@ -866,6 +887,7 @@ onMounted(load);
                                     <th>Type</th>
                                     <th>Normal balance</th>
                                     <th>Ledger balance</th>
+                                    <th>Cash-flow activity</th>
                                     <th>Status</th>
                                 </tr>
                             </thead>
@@ -887,6 +909,20 @@ onMounted(load);
                                     <td>{{ account.normal_balance }}</td>
                                     <td class="amount">
                                         {{ money(account.ledger_balance) }}
+                                    </td>
+                                    <td>
+                                        <select
+                                            v-if="can('system.finance.accounts.manage')"
+                                            :value="account.cash_flow_activity ?? ''"
+                                            :disabled="saving"
+                                            @change="updateCashFlowMapping(account, (($event.target as HTMLSelectElement).value || null) as 'operating' | 'investing' | 'financing' | null)"
+                                        >
+                                            <option value="">Unclassified</option>
+                                            <option value="operating">Operating</option>
+                                            <option value="investing">Investing</option>
+                                            <option value="financing">Financing</option>
+                                        </select>
+                                        <span v-else>{{ account.cash_flow_activity ?? 'Unclassified' }}</span>
                                     </td>
                                     <td>
                                         {{
@@ -1572,6 +1608,14 @@ onMounted(load);
                             type="checkbox"
                         />
                         This is a cash / bank account</label
+                    >
+                    <label
+                        >Cash-flow activity<select v-model="accountForm.cash_flow_activity">
+                            <option :value="null">Unclassified</option>
+                            <option value="operating">Operating</option>
+                            <option value="investing">Investing</option>
+                            <option value="financing">Financing</option>
+                        </select></label
                     >
                     <label
                         >Description<input

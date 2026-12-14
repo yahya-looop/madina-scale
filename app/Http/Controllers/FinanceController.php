@@ -129,6 +129,7 @@ class FinanceController extends Controller
             'normal_balance' => ['required', Rule::in(['debit', 'credit'])],
             'parent_id' => ['nullable', 'integer', 'exists:financial_accounts,id'],
             'is_cash_bank' => ['sometimes', 'boolean'],
+            'cash_flow_activity' => ['nullable', Rule::in(['operating', 'investing', 'financing'])],
             'description' => ['nullable', 'string', 'max:2000'],
         ]);
 
@@ -154,14 +155,15 @@ class FinanceController extends Controller
 
     public function updateAccount(Request $request, FinancialAccount $account): JsonResponse
     {
-        if ($account->is_system) {
-            return response()->json(['message' => 'System chart-of-account records cannot be structurally changed.'], 422);
+        if ($account->is_system && $request->hasAny(['name', 'is_active', 'type', 'normal_balance', 'parent_id', 'is_cash_bank'])) {
+            return response()->json(['message' => 'System chart-of-account structure cannot be changed; only its cash-flow classification may be maintained.'], 422);
         }
 
         $data = $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:160'],
             'is_active' => ['sometimes', 'boolean'],
             'description' => ['sometimes', 'nullable', 'string', 'max:2000'],
+            'cash_flow_activity' => ['sometimes', 'nullable', Rule::in(['operating', 'investing', 'financing'])],
         ]);
         $account->update($data);
 
