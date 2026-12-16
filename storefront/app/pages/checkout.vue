@@ -38,6 +38,10 @@ const form = reactive<CheckoutForm>({
 
 const paymentMethod = ref<'cash_on_delivery' | 'sslcommerz'>('cash_on_delivery')
 const sslCommerzEnabled = ref(false)
+const marketingFollowupConsent = ref(false)
+const savingCheckoutDraft = ref(false)
+const checkoutDraftSaved = ref(false)
+const savedDraftPhone = ref('')
 
 const {
   courierOptions,
@@ -234,6 +238,107 @@ function clearFieldError(field: string) {
   message.value = ''
 }
 
+async function revokeCheckoutDraft(phone: string): Promise<boolean> {
+  if (!phone) return true
+  try {
+    const config = useRuntimeConfig()
+    const token = await $fetch<{ token: string }>(
+      `${config.public.apiBase}/csrf-token`,
+      { credentials: 'include' },
+    )
+    await $fetch(`${config.public.apiBase}/abandoned-checkouts/consent/revoke`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-CSRF-TOKEN': token.token },
+      body: { customer_phone: phone },
+    })
+    return true
+  } catch {
+    // Keep the local saved state so the customer can retry consent withdrawal.
+    return false
+  }
+}
+
+function handleCheckoutPhoneInput(event: Event) {
+  const previousPhone = savedDraftPhone.value
+  checkoutDraftSaved.value = false
+  handlePhoneInput(event)
+  if (previousPhone && previousPhone !== form.customer_phone) {
+    void revokeCheckoutDraft(previousPhone)
+    savedDraftPhone.value = ''
+  }
+}
+
+async function saveAbandonedCheckoutDraft() {
+  if (savingCheckoutDraft.value || !form.customer_name.trim() || !phoneLooksValid.value || !cart.value.items.length) return
+
+  if (!marketingFollowupConsent.value) {
+    const phoneToRevoke = savedDraftPhone.value || (phoneLooksValid.value ? normalizedPhone.value : '')
+    if (phoneToRevoke) {
+      const revoked = await revokeCheckoutDraft(phoneToRevoke)
+      if (revoked) {
+        checkoutDraftSaved.value = false
+        savedDraftPhone.value = ''
+      }
+    }
+    return
+  }
+
+  savingCheckoutDraft.value = true
+  try {
+    const config = useRuntimeConfig()
+    const token = await $fetch<{ token: string }>(
+      `${config.public.apiBase}/csrf-token`,
+      { credentials: 'include' },
+    )
+    const currentUrl = new URL(window.location.href)
+    await $fetch(`${config.public.apiBase}/abandoned-checkouts`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-CSRF-TOKEN': token.token },
+      body: {
+        customer_name: form.customer_name.trim(),
+        customer_phone: normalizedPhone.value,
+        division: form.division,
+        district: form.district,
+        area: form.area,
+        address_line: form.address_line,
+        marketing_consent: true,
+        landing_page_url: `${currentUrl.origin}${currentUrl.pathname}`,
+        utm_source: currentUrl.searchParams.get('utm_source') || undefined,
+        utm_medium: currentUrl.searchParams.get('utm_medium') || undefined,
+        utm_campaign: currentUrl.searchParams.get('utm_campaign') || undefined,
+        gclid: currentUrl.searchParams.get('gclid') || undefined,
+        fbclid: currentUrl.searchParams.get('fbclid') || undefined,
+      },
+    })
+    checkoutDraftSaved.value = true
+    savedDraftPhone.value = normalizedPhone.value
+  } catch {
+    // Draft capture is a secondary, consent-based feature. It must never block checkout.
+  } finally {
+    savingCheckoutDraft.value = false
+  }
+}
+
+async function handleMarketingConsentChange() {
+  if (!marketingFollowupConsent.value) {
+    const phoneToRevoke = savedDraftPhone.value || (phoneLooksValid.value ? normalizedPhone.value : '')
+    if (phoneToRevoke) {
+      const revoked = await revokeCheckoutDraft(phoneToRevoke)
+      if (revoked) {
+        checkoutDraftSaved.value = false
+        savedDraftPhone.value = ''
+      }
+    } else {
+      checkoutDraftSaved.value = false
+      savedDraftPhone.value = ''
+    }
+    return
+  }
+  await saveAbandonedCheckoutDraft()
+}
+
 async function placeOrder() {
   if (submitting.value || cart.value.items.length === 0) return
 
@@ -345,8 +450,18 @@ async function placeOrder() {
             <legend class="sr-only">Contact information</legend>
             <div class="flex items-center gap-3 border-b border-slate-100 px-5 py-5 sm:px-7"><span class="grid size-10 shrink-0 place-items-center rounded-2xl bg-emerald-50 text-sm font-black text-emerald-900" aria-hidden="true">01</span><div><h2 class="text-lg font-extrabold text-slate-950">Contact information</h2><p class="mt-1 text-xs leading-5 text-slate-500">How can we reach you about your order?</p></div></div>
             <div class="grid gap-x-5 gap-y-3 p-5 sm:grid-cols-2 sm:p-7">
-              <div class="grid content-start gap-2"><label for="customer-name" class="text-sm font-bold text-slate-700">Full name <span class="text-red-600" aria-hidden="true">*</span></label><input id="customer-name" v-model.trim="form.customer_name" type="text" name="customer_name" autocomplete="name" required maxlength="160" placeholder="Enter your full name" class="min-h-12 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-700 focus:bg-white focus:ring-4 focus:ring-emerald-700/10" :aria-invalid="!!errorFor('customer_name')" :aria-describedby="errorFor('customer_name') ? 'customer-name-error' : undefined" @input="clearFieldError('customer_name')"><p v-if="errorFor('customer_name')" id="customer-name-error" class="text-xs font-medium text-red-600" role="alert">{{ errorFor('customer_name') }}</p></div>
-              <div class="grid content-start gap-2"><label for="customer-phone" class="text-sm font-bold text-slate-700">Mobile number <span class="text-red-600" aria-hidden="true">*</span></label><div class="relative"><span class="pointer-events-none absolute inset-y-0 left-4 flex items-center text-sm font-semibold text-slate-500">🇧🇩 +88</span><input id="customer-phone" :value="form.customer_phone" type="tel" name="customer_phone" autocomplete="tel-national" inputmode="numeric" pattern="01[3-9][0-9]{8}" required maxlength="11" minlength="11" placeholder="01XXXXXXXXX" class="min-h-12 w-full rounded-xl border border-slate-200 bg-slate-50/60 py-3 pl-[5.25rem] pr-4 font-normal tracking-wide text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-700 focus:bg-white focus:ring-4 focus:ring-emerald-700/10" :aria-invalid="!!errorFor('customer_phone') || (!!form.customer_phone && !phoneLooksValid)" :aria-describedby="errorFor('customer_phone') ? 'customer-phone-error' : 'customer-phone-hint'" @input="handlePhoneInput"></div><p v-if="errorFor('customer_phone')" id="customer-phone-error" class="text-xs font-medium text-red-600" role="alert">{{ errorFor('customer_phone') }}</p><p v-else id="customer-phone-hint" class="text-xs font-normal text-slate-500">Enter 11 digits starting with 01. Numbers only ({{ form.customer_phone.length }}/11).</p></div>
+              <div class="grid content-start gap-2"><label for="customer-name" class="text-sm font-bold text-slate-700">Full name <span class="text-red-600" aria-hidden="true">*</span></label><input id="customer-name" v-model.trim="form.customer_name" type="text" name="customer_name" autocomplete="name" required maxlength="160" placeholder="Enter your full name" class="min-h-12 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-700 focus:bg-white focus:ring-4 focus:ring-emerald-700/10" :aria-invalid="!!errorFor('customer_name')" :aria-describedby="errorFor('customer_name') ? 'customer-name-error' : undefined" @input="checkoutDraftSaved = false; clearFieldError('customer_name')" @blur="saveAbandonedCheckoutDraft"><p v-if="errorFor('customer_name')" id="customer-name-error" class="text-xs font-medium text-red-600" role="alert">{{ errorFor('customer_name') }}</p></div>
+              <div class="grid content-start gap-2"><label for="customer-phone" class="text-sm font-bold text-slate-700">Mobile number <span class="text-red-600" aria-hidden="true">*</span></label><div class="relative"><span class="pointer-events-none absolute inset-y-0 left-4 flex items-center text-sm font-semibold text-slate-500">🇧🇩 +88</span><input id="customer-phone" :value="form.customer_phone" type="tel" name="customer_phone" autocomplete="tel-national" inputmode="numeric" pattern="01[3-9][0-9]{8}" required maxlength="11" minlength="11" placeholder="01XXXXXXXXX" class="min-h-12 w-full rounded-xl border border-slate-200 bg-slate-50/60 py-3 pl-[5.25rem] pr-4 font-normal tracking-wide text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-700 focus:bg-white focus:ring-4 focus:ring-emerald-700/10" :aria-invalid="!!errorFor('customer_phone') || (!!form.customer_phone && !phoneLooksValid)" :aria-describedby="errorFor('customer_phone') ? 'customer-phone-error' : 'customer-phone-hint'" @input="handleCheckoutPhoneInput($event)" @blur="saveAbandonedCheckoutDraft"></div><p v-if="errorFor('customer_phone')" id="customer-phone-error" class="text-xs font-medium text-red-600" role="alert">{{ errorFor('customer_phone') }}</p><p v-else id="customer-phone-hint" class="text-xs font-normal text-slate-500">Enter 11 digits starting with 01. Numbers only ({{ form.customer_phone.length }}/11).</p></div>
+            </div>
+            <div class="px-5 pb-6 sm:px-7">
+              <label class="flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <input v-model="marketingFollowupConsent" type="checkbox" :disabled="savingCheckoutDraft" class="mt-1 size-4 accent-emerald-700" @change="handleMarketingConsentChange">
+                <span class="text-xs leading-5 text-slate-600">
+                  I agree that MADINA Scale may use the contact details I entered to follow up about this checkout if I leave without placing the order. This is optional and does not affect my purchase. I can withdraw this consent before ordering.
+                  <span v-if="savingCheckoutDraft" class="mt-1 block text-emerald-700">Saving your preference…</span>
+                  <span v-else-if="checkoutDraftSaved" class="mt-1 block text-emerald-700">Your consent preference has been saved.</span>
+                </span>
+              </label>
             </div>
           </fieldset>
 

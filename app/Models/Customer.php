@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
@@ -17,7 +18,16 @@ class Customer extends Authenticatable
         'postal_code', 'notes', 'status',
     ];
 
-    protected $hidden = ['password', 'remember_token'];
+    protected $hidden = ['password', 'remember_token', 'normalized_phone', 'normalized_email'];
+
+    protected static function booted(): void
+    {
+        static::saving(function (Customer $customer): void {
+            $identities = app(\App\Services\CustomerIdentityService::class);
+            $customer->normalized_phone = $identities->normalizePhone($customer->phone);
+            $customer->normalized_email = $identities->normalizeEmail($customer->email);
+        });
+    }
 
     protected function casts(): array
     {
@@ -27,10 +37,34 @@ class Customer extends Authenticatable
         ];
     }
 
+    /** @return BelongsToMany<CustomerGroup, $this> */
+    public function groups(): BelongsToMany
+    {
+        return $this->belongsToMany(CustomerGroup::class, 'customer_group_memberships')->withTimestamps();
+    }
+
     /** @return HasMany<SalesOrder, $this> */
     public function orders(): HasMany
     {
         return $this->hasMany(SalesOrder::class, 'customer_id');
+    }
+
+    /** @return HasMany<Lead, $this> */
+    public function leads(): HasMany
+    {
+        return $this->hasMany(Lead::class, 'customer_id');
+    }
+
+    /** @return HasMany<MessageConversation, $this> */
+    public function supportConversations(): HasMany
+    {
+        return $this->hasMany(MessageConversation::class, 'customer_id');
+    }
+
+    /** @return HasMany<FinancialTransaction, $this> */
+    public function financialTransactions(): HasMany
+    {
+        return $this->hasMany(FinancialTransaction::class, 'customer_id');
     }
 
     /** @param Builder<Customer> $query

@@ -1,17 +1,16 @@
 <?php
 
-use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
+use Tests\Support\ConcurrencyDatabaseMigrations;
 
 /*
 |--------------------------------------------------------------------------
 | Test Case
 |--------------------------------------------------------------------------
 |
-| The closure you provide to your test functions is always bound to a specific PHPUnit test
-| case class. By default, that class is "PHPUnit\Framework\TestCase". Of course, you may
-| need to change it using the "pest()" function to bind different classes or traits.
+| The closure you provide to test functions is always bound to a specific
+| PHPUnit test case class. By default, that class is PHPUnit\Framework\TestCase.
 |
 */
 
@@ -23,11 +22,6 @@ pest()->extend(TestCase::class)
 |--------------------------------------------------------------------------
 | Expectations
 |--------------------------------------------------------------------------
-|
-| When you're writing tests, you often need to check that values meet certain conditions. The
-| "expect()" function gives you access to a set of "expectations" methods that you can use
-| to assert different things. Of course, you may extend the Expectation API at any time.
-|
 */
 
 expect()->extend('toBeOne', function () {
@@ -38,11 +32,6 @@ expect()->extend('toBeOne', function () {
 |--------------------------------------------------------------------------
 | Functions
 |--------------------------------------------------------------------------
-|
-| While Pest is very powerful out-of-the-box, you may have some testing code specific to your
-| project that you don't want to repeat in every file. Here you can also expose helpers as
-| global functions to help you to reduce the number of lines of code in your test files.
-|
 */
 
 function something()
@@ -51,9 +40,13 @@ function something()
 }
 
 require_once __DIR__.'/Support/InventoryTestHelpers.php';
+require_once __DIR__.'/Support/ConcurrencyDatabaseMigrations.php';
 
 // Process-based concurrency tests deliberately avoid RefreshDatabase transactions:
 // child PHP processes need committed fixture rows and independent PostgreSQL sessions.
+// Each test starts from a fresh dedicated test database. We intentionally do not
+// run migrate:rollback during teardown because adopted legacy tables may have
+// foreign keys to tables whose migration down() methods are intentionally empty.
 pest()->extend(TestCase::class)
-    ->use(DatabaseMigrations::class)
+    ->use(ConcurrencyDatabaseMigrations::class)
     ->in('Concurrency');

@@ -40,7 +40,7 @@ class CustomerAuthController extends Controller
         $identity = trim($data['identity']);
         $customer = Customer::query()
             ->where(function ($query) use ($identity): void {
-                $query->where('phone', $this->normalizePhone($identity))
+                $query->where('normalized_phone', $this->normalizePhone($identity))
                     ->orWhereRaw('LOWER(email) = ?', [mb_strtolower($identity)]);
             })
             ->where('status', 'active')
@@ -67,7 +67,7 @@ class CustomerAuthController extends Controller
             'phone' => ['required', 'string', 'max:40', 'regex:/^(?:\+?88)?01[3-9]\d{8}$/'],
         ]);
         $phone = $this->normalizePhone($data['phone']);
-        $customer = Customer::query()->where('phone', $phone)->where('status', 'active')->first();
+        $customer = Customer::query()->where('normalized_phone', $phone)->where('status', 'active')->first();
 
         // Keep the response identical for known and unknown numbers.
         if ($customer) {
@@ -96,7 +96,7 @@ class CustomerAuthController extends Controller
             'code' => ['required', 'digits:6'],
         ]);
         $phone = $this->normalizePhone($data['phone']);
-        $customer = Customer::query()->where('phone', $phone)->where('status', 'active')->first();
+        $customer = Customer::query()->where('normalized_phone', $phone)->where('status', 'active')->first();
 
         if (! $customer || ! $otp->verify($phone, 'login', $data['code'])) {
             throw ValidationException::withMessages([
@@ -122,7 +122,7 @@ class CustomerAuthController extends Controller
         ]);
         $phone = $this->normalizePhone($data['phone']);
 
-        if (Customer::query()->where('phone', $phone)->exists()) {
+        if (Customer::query()->where('normalized_phone', $phone)->whereNotNull('password')->exists()) {
             throw ValidationException::withMessages([
                 'phone' => 'An account already exists for this number. Please sign in instead.',
             ]);
@@ -154,17 +154,7 @@ class CustomerAuthController extends Controller
         ]);
 
         $phone = $this->normalizePhone($data['phone']);
-        if (Customer::query()->where('phone', $phone)->exists()) {
-            throw ValidationException::withMessages([
-                'phone' => 'An account already exists for this number.',
-            ]);
-        }
         $email = filled($data['email'] ?? null) ? mb_strtolower(trim($data['email'])) : null;
-        if ($email && Customer::query()->whereRaw('LOWER(email) = ?', [$email])->exists()) {
-            throw ValidationException::withMessages([
-                'email' => 'An account already exists for this email address.',
-            ]);
-        }
 
         if (! $otp->verify($phone, 'register', $data['code'])) {
             throw ValidationException::withMessages([
@@ -173,17 +163,12 @@ class CustomerAuthController extends Controller
         }
 
         $customer = DB::transaction(function () use ($phone, $email, $data): Customer {
-            app(CustomerIdentityService::class)->assertAvailable($phone, $email);
-
-            return Customer::query()->create([
-                'customer_code' => 'CUS-'.now()->format('ym').'-'.Str::upper(Str::random(6)),
-                'name' => trim($data['name']),
-                'phone' => $phone,
-                'email' => $email,
-                'password' => Hash::make($data['password']),
-                'phone_verified_at' => now(),
-                'status' => 'active',
-            ]);
+            return app(CustomerIdentityService::class)->registerVerifiedPhone(
+                $phone,
+                $email,
+                $data['name'],
+                Hash::make($data['password']),
+            );
         });
 
         Auth::guard('customer')->login($customer);
@@ -238,11 +223,6 @@ class CustomerAuthController extends Controller
 
     private function normalizePhone(string $phone): string
     {
-        $digits = preg_replace('/\D+/', '', $phone) ?: '';
-        if (str_starts_with($digits, '880') && strlen($digits) === 13) {
-            return '0'.substr($digits, 3);
-        }
-
-        return $digits;
+        return app(CustomerIdentityService::class)->normalizePhone($phone) ?? '';
     }
 }

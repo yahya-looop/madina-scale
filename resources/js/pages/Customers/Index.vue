@@ -1300,6 +1300,29 @@ onMounted(() => {
                                     </div>
                                 </div>
                             </section>
+
+                            <section class="profile-section" aria-labelledby="profile-timeline-title">
+                                <h3 id="profile-timeline-title" class="profile-section-title">
+                                    <Icon name="history" :size="15" /> Customer journey timeline
+                                </h3>
+                                <div v-if="!detail.timeline?.length" class="empty small-empty">
+                                    <Icon name="history" :size="22" />
+                                    <b>No timeline activity yet</b>
+                                    <span>Lead, order and shipment activity will appear here.</span>
+                                </div>
+                                <div v-else class="space-y-3">
+                                    <div v-for="(event, index) in detail.timeline" :key="`${event.type}-${event.reference}-${index}`" class="flex gap-3 border-l-2 border-slate-200 pl-3">
+                                        <div class="min-w-0 flex-1">
+                                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                                <b class="text-sm">{{ event.title }}</b>
+                                                <small class="text-slate-500">{{ date(event.occurred_at) }}</small>
+                                            </div>
+                                            <p class="mt-1 text-xs text-slate-600">{{ event.description || '—' }}</p>
+                                            <small v-if="event.reference" class="text-xs text-slate-500">{{ event.reference }}</small>
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
                         </div>
 
                         <footer class="modal-foot profile-foot">

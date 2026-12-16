@@ -132,6 +132,11 @@ class LeadController extends Controller
             // Ownership starts with the person who creates the lead. Reassignment
             // must go through the dedicated endpoint so authorization and history apply.
             $data['owner_id'] = $creatorId;
+            $data['marketing_consent'] = (bool) ($data['marketing_consent'] ?? false);
+            $data['marketing_consent_at'] = $data['marketing_consent'] ? now() : null;
+            if (! $data['marketing_consent']) {
+                $data['consent_source'] = null;
+            }
             $data['assigned_to'] = $creatorId;
             $data['location_id'] = $requestedLocation ? (int) $requestedLocation : $this->defaultLocationId($request->user(), $authorization);
             if (empty($data['next_follow_up_at'])) {
@@ -167,6 +172,12 @@ class LeadController extends Controller
         // Owner changes must use the dedicated assignment endpoint so policy and audit history cannot be bypassed.
         unset($data['assigned_to']);
         $data['updated_by'] = $request->user()?->id;
+        if (array_key_exists('marketing_consent', $data)) {
+            $data['marketing_consent_at'] = $data['marketing_consent'] ? now() : null;
+            if (! $data['marketing_consent']) {
+                $data['consent_source'] = null;
+            }
+        }
         $lead->update($data);
 
         return response()->json(['message' => 'Lead updated successfully.', 'data' => $lead->fresh(['assignee:id,name'])]);
@@ -313,6 +324,13 @@ class LeadController extends Controller
                 'status' => 'converted',
                 'updated_by' => $request->user()?->id,
             ]);
+            $lockedLead->activities()->create([
+                'activity_type' => 'converted',
+                'outcome' => 'converted',
+                'summary' => 'Lead converted to customer '.$customer->customer_code.' and order '.$order->order_number.' created.',
+                'occurred_at' => now(),
+                'created_by' => $request->user()?->id,
+            ]);
 
             return [
                 'lead' => $lockedLead->fresh([
@@ -389,6 +407,10 @@ class LeadController extends Controller
             'division' => ['nullable', 'string', 'max:120'],
             'source' => ['required', Rule::in(['manual', 'facebook', 'website', 'whatsapp', 'referral', 'walk_in', 'phone', 'other'])],
             'source_detail' => ['nullable', 'string', 'max:190'],
+            'marketing_campaign_id' => ['nullable', 'integer', 'exists:marketing_campaigns,id'],
+            'landing_page_url' => ['nullable', 'url', 'max:2048'],
+            'marketing_consent' => ['sometimes', 'boolean'],
+            'consent_source' => ['nullable', 'required_if:marketing_consent,true', 'prohibited_unless:marketing_consent,true', 'string', 'max:80'],
             'customer_type' => ['required', Rule::in(['retail', 'b2b', 'undecided'])],
             'interested_product' => ['nullable', 'string', 'max:190'],
             'status' => ['required', Rule::in($lead?->status === 'converted' ? ['converted'] : array_values(array_diff($this->statuses(), ['converted'])))],

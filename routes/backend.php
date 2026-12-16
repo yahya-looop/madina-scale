@@ -384,6 +384,9 @@ Route::prefix('backend')->middleware('auth')->group(function () {
         ]);
     })->name('customers.index');
 
+    Route::get('/customer-groups', function () { abort_unless(request()->user()?->can('system.customers.view'), 403); return Inertia::render('Customers/Groups'); })->name('customers.groups');
+    Route::get('/customer-segments', function () { abort_unless(request()->user()?->can('system.customers.view'), 403); return Inertia::render('Customers/Segments'); })->name('customers.segments');
+
     /*
     |--------------------------------------------------------------------------
     | Orders Management

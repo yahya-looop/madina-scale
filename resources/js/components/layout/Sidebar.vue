@@ -90,17 +90,46 @@ function matchesPath(href: string, path: string): boolean {
     return path === normalizedHref || path.startsWith(`${normalizedHref}/`);
 }
 
+function canonicalNavigationPath(item: NavigationItem): string | null {
+    const customerRoutes: Record<string, string> = {
+        'Customer List': '/backend/customers',
+        'Customer Groups': '/backend/customer-groups',
+        'Customer Segments': '/backend/customer-segments',
+    };
+
+    const customerPath = customerRoutes[item.label];
+    if (customerPath) return customerPath;
+
+    const configured = item.href?.trim();
+    if (!configured) return null;
+
+    if (
+        configured.startsWith('https://') ||
+        configured.startsWith('http://') ||
+        configured.startsWith('mailto:')
+    ) {
+        return configured;
+    }
+
+    const normalized = configured.split('/').filter(Boolean).join('/');
+    if (configured.startsWith('/')) return `/${normalized}`;
+    return `/${normalized}`;
+}
+
 function isPathActive(item: NavigationItem): boolean {
-    if (!item.href) return false;
-    const href = item.href.replace(/\/+$/, '') || '/';
-    if (!matchesPath(href, currentPath.value)) return false;
+    const href = canonicalNavigationPath(item);
+    if (!href) return false;
+    const normalizedHref = href.replace(/\/+$/, '') || '/';
+    if (!matchesPath(normalizedHref, currentPath.value)) return false;
 
     const moreSpecificMatch = visibleRouteItems.value.some((candidate) => {
-        if (candidate.label === item.label || !candidate.href) return false;
-        const candidateHref = candidate.href.replace(/\/+$/, '') || '/';
+        if (candidate.label === item.label) return false;
+        const candidateHref = canonicalNavigationPath(candidate);
+        if (!candidateHref) return false;
+        const normalizedCandidate = candidateHref.replace(/\/+$/, '') || '/';
         return (
-            candidateHref.length > href.length &&
-            matchesPath(candidateHref, currentPath.value)
+            normalizedCandidate.length > normalizedHref.length &&
+            matchesPath(normalizedCandidate, currentPath.value)
         );
     });
 
@@ -137,7 +166,7 @@ function isExpandableGroup(item: NavigationItem): boolean {
 }
 
 function itemHref(item: NavigationItem): string {
-    return item.href || '#';
+    return canonicalNavigationPath(item) ?? '#';
 }
 </script>
 

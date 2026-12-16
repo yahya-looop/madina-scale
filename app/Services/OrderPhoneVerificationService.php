@@ -21,7 +21,7 @@ class OrderPhoneVerificationService
             throw ValidationException::withMessages(['customer_phone' => 'Customer phone is required.']);
         }
 
-        $phone = preg_replace('/\\D+/', '', (string) $order->customer_phone) ?: '';
+        $phone = app(CustomerIdentityService::class)->normalizePhone($order->customer_phone) ?: '';
         if ($phone === '') {
             throw ValidationException::withMessages(['customer_phone' => 'A valid customer phone is required.']);
         }

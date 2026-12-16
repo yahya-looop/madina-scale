@@ -17,7 +17,10 @@ class CustomerController extends Controller
     public function index(Request $request, LocationInventoryAccessService $locationAccess): JsonResponse
     {
         $query = Customer::query()->withCount([
-            'orders' => fn ($orders) => $locationAccess->scopeViewable($orders, $request->user()),
+            'orders' => function ($orders) use ($locationAccess, $request): void {
+                $orders->whereNotIn('status', ['cancelled']);
+                $locationAccess->scopeViewable($orders, $request->user());
+            },
         ])->search($request->string('search')->toString());
         if ($request->filled('status') && $request->input('status') !== 'all') {
             $query->where('status', $request->validate(['status' => ['required', Rule::in(['active', 'inactive'])]])['status']);
@@ -55,19 +58,100 @@ class CustomerController extends Controller
         $ordersQuery = $customer->orders()->getQuery();
         $locationAccess->scopeViewable($ordersQuery, $user);
         $orders = $ordersQuery
-            ->select('id', 'customer_id', 'order_number', 'status', 'grand_total', 'currency', 'created_at')
+            ->with(['statusHistory:id,sales_order_id,from_status,to_status,reason,created_at', 'shipments:id,sales_order_id,provider,tracking_code,status,booked_at,delivered_at', 'storefrontPaymentAttempts:id,sales_order_id,provider,transaction_id,amount,currency,status,verified_at,created_at', 'returns:id,sales_order_id,return_number,status,refund_method,refund_amount,return_date,reason'])
+            ->select('id', 'customer_id', 'order_number', 'status', 'payment_status', 'grand_total', 'currency', 'channel', 'source_type', 'source_id', 'created_at')
             ->latest()
             ->limit(25)
             ->get();
         $customer->setRelation('orders', $orders);
 
-        $ordersCountQuery = $customer->orders()->getQuery();
+        $ordersCountQuery = $customer->orders()->getQuery()->whereNotIn('status', ['cancelled']);
         $locationAccess->scopeViewable($ordersCountQuery, $user);
-        $customer->setAttribute('orders_count', $ordersCountQuery->count());
+        $customer->setAttribute('orders_count', (clone $ordersCountQuery)->count());
 
+        // Lifetime value uses server-created order records and excludes
+        // cancelled orders; browser events never contribute to this metric.
         $lifetimeValueQuery = $customer->orders()->getQuery()->whereNotIn('status', ['cancelled']);
         $locationAccess->scopeViewable($lifetimeValueQuery, $user);
         $customer->setAttribute('lifetime_value', (string) $lifetimeValueQuery->sum('grand_total'));
+
+        $repeatQuery = $customer->orders()->getQuery()->whereNotIn('status', ['cancelled']);
+        $locationAccess->scopeViewable($repeatQuery, $user);
+        $customer->setAttribute('is_repeat_customer', (clone $repeatQuery)->count() > 1);
+
+        $leadsQuery = $customer->leads()->getQuery();
+        if (! app(\App\Services\AuthorizationService::class)->isDeveloper($user)) {
+            $viewableLocationIds = $user->locations()->where('locations.is_active', true)->pluck('locations.id');
+            $leadsQuery->where(function ($query) use ($viewableLocationIds): void {
+                $query->whereNull('location_id')->orWhereIn('location_id', $viewableLocationIds);
+            });
+        }
+        $leads = $leadsQuery->with(['marketingCampaign:id,name', 'activities' => fn ($query) => $query->latest('occurred_at')->limit(20)])
+            ->latest()->limit(20)->get();
+        $customer->setRelation('leads', $leads);
+
+        $timeline = collect();
+        foreach ($leads as $lead) {
+            $timeline->push(['type' => 'lead', 'occurred_at' => $lead->created_at, 'title' => 'Lead captured', 'description' => trim(implode(' · ', array_filter([$lead->source, $lead->marketingCampaign?->name, $lead->landing_page_url, $lead->marketing_consent ? 'Marketing consent granted' : null]))), 'reference' => $lead->lead_code]);
+            foreach ($lead->activities as $activity) {
+                $timeline->push(['type' => 'lead_activity', 'occurred_at' => $activity->occurred_at, 'title' => ucfirst(str_replace('_', ' ', $activity->activity_type)), 'description' => $activity->summary, 'reference' => $lead->lead_code]);
+            }
+        }
+        foreach ($orders as $order) {
+            $timeline->push(['type' => 'order', 'occurred_at' => $order->created_at, 'title' => 'Order '.$order->order_number, 'description' => $order->status, 'reference' => $order->order_number]);
+            foreach ($order->statusHistory as $history) {
+                $timeline->push(['type' => 'order_status', 'occurred_at' => $history->created_at, 'title' => 'Order status updated', 'description' => trim(($history->from_status ?: 'new').' → '.$history->to_status.' '.($history->reason ?: '')), 'reference' => $order->order_number]);
+            }
+            foreach ($order->shipments as $shipment) {
+                $timeline->push(['type' => 'shipment', 'occurred_at' => $shipment->delivered_at ?: $shipment->booked_at ?: $shipment->created_at, 'title' => 'Shipment '.$shipment->status, 'description' => trim($shipment->provider.' '.($shipment->tracking_code ?: '')), 'reference' => $order->order_number]);
+            }
+            foreach ($order->storefrontPaymentAttempts as $payment) {
+                $timeline->push([
+                    'type' => 'payment',
+                    'occurred_at' => $payment->verified_at ?: $payment->created_at,
+                    'title' => 'Payment '.$payment->status,
+                    'description' => trim($payment->provider.' '.$payment->amount.' '.$payment->currency),
+                    'reference' => $payment->transaction_id,
+                ]);
+            }
+            foreach ($order->returns as $return) {
+                $timeline->push([
+                    'type' => 'return',
+                    'occurred_at' => $return->return_date,
+                    'title' => 'Return '.$return->status,
+                    'description' => trim($return->return_number.' · '.$return->refund_amount.' · '.($return->reason ?: '')),
+                    'reference' => $return->return_number,
+                ]);
+            }
+        }
+        $paymentsQuery = $customer->financialTransactions()->getQuery()
+            ->where('type', 'customer_receipt');
+        $locationAccess->scopeViewable($paymentsQuery, $user);
+        $receipts = $paymentsQuery->latest('transaction_date')->limit(50)
+            ->get(['id', 'customer_id', 'type', 'transaction_date', 'amount', 'payment_method', 'reference', 'description', 'location_id']);
+        foreach ($receipts as $receipt) {
+            $timeline->push([
+                'type' => 'payment',
+                'occurred_at' => $receipt->transaction_date,
+                'title' => 'Customer payment received',
+                'description' => trim($receipt->amount.' · '.($receipt->payment_method ?: '').' · '.($receipt->description ?: '')),
+                'reference' => $receipt->reference ?: 'RECEIPT-'.$receipt->id,
+            ]);
+        }
+
+        $conversations = $customer->supportConversations()
+            ->latest('last_message_at')->limit(20)
+            ->get(['id', 'customer_id', 'type', 'status', 'subject', 'last_message_at', 'created_at']);
+        foreach ($conversations as $conversation) {
+            $timeline->push([
+                'type' => 'support',
+                'occurred_at' => $conversation->last_message_at ?: $conversation->created_at,
+                'title' => 'Support conversation · '.$conversation->status,
+                'description' => $conversation->subject ?: ucfirst($conversation->type),
+                'reference' => 'CHAT-'.$conversation->id,
+            ]);
+        }
+        $customer->setAttribute('timeline', $timeline->sortByDesc('occurred_at')->take(100)->values());
 
         return response()->json(['data' => $customer]);
     }

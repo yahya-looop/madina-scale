@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Customer;
+use App\Models\AbandonedCheckoutCapture;
 use App\Models\Location;
 use App\Models\ProductVariant;
 use App\Models\SalesOrder;
@@ -78,6 +79,158 @@ class StorefrontCartController extends Controller
         return response()->json(['data' => $quote]);
     }
 
+    /**
+     * Persist a checkout follow-up draft only after explicit marketing consent.
+     * The scheduled processor waits 60 minutes and creates a CRM lead only if
+     * no order has been completed for this customer in the meantime.
+     */
+    public function captureAbandonedCheckout(Request $request): JsonResponse
+    {
+        $this->ensureStorefrontEnabled($request);
+
+        $data = $request->validate([
+            'customer_name' => ['required', 'string', 'max:160'],
+            'customer_phone' => ['required', 'string', 'max:40', 'regex:/^(?:\\+?88)?01[3-9]\\d{8}$/'],
+            'customer_email' => ['nullable', 'email:rfc', 'max:190'],
+            'division' => ['nullable', 'string', 'max:120'],
+            'district' => ['nullable', 'string', 'max:120'],
+            'area' => ['nullable', 'string', 'max:120'],
+            'address_line' => ['nullable', 'string', 'max:500'],
+            'marketing_consent' => ['required', 'accepted'],
+            'marketing_campaign_id' => ['nullable', 'integer', 'exists:marketing_campaigns,id'],
+            'landing_page_url' => ['nullable', 'url', 'max:2048'],
+            'utm_source' => ['nullable', 'string', 'max:190'],
+            'utm_medium' => ['nullable', 'string', 'max:190'],
+            'utm_campaign' => ['nullable', 'string', 'max:190'],
+            'gclid' => ['nullable', 'string', 'max:512'],
+            'fbclid' => ['nullable', 'string', 'max:512'],
+        ]);
+
+        $identity = app(\App\Services\CustomerIdentityService::class);
+        $phone = $identity->normalizePhone($data['customer_phone']);
+        if (! $phone || ! preg_match('/^01[3-9]\\d{8}$/', $phone)) {
+            throw ValidationException::withMessages([
+                'customer_phone' => 'Please enter a valid Bangladeshi mobile number.',
+            ]);
+        }
+
+        // Consent is required before any contact data is persisted for follow-up.
+        if (! (bool) $data['marketing_consent']) {
+            return response()->json(['message' => 'No follow-up details were saved.'], 202);
+        }
+
+        $cart = $this->resolvedCart($request);
+        if ($cart === []) {
+            return response()->json(['message' => 'Your cart is empty; no checkout draft was saved.'], 202);
+        }
+
+        $sessionHash = hash('sha256', $request->session()->getId());
+        $cartSnapshot = collect($cart)->map(fn (array $item): array => [
+            'variant_id' => (int) $item['variant_id'],
+            'product_name' => mb_substr((string) $item['product_name'], 0, 190),
+            'quantity' => (int) $item['quantity'],
+        ])->values()->all();
+        $normalizedEmail = $identity->normalizeEmail($data['customer_email'] ?? null);
+        $referer = (string) $request->headers->get('referer', '');
+        $attribution = [
+            'landing_page_url' => $data['landing_page_url'] ?? null,
+            // Keep only the referring host; query strings may contain personal data.
+            'referrer_host' => parse_url($referer, PHP_URL_HOST) ?: null,
+            'utm_source' => $data['utm_source'] ?? null,
+            'utm_medium' => $data['utm_medium'] ?? null,
+            'utm_campaign' => $data['utm_campaign'] ?? null,
+            'gclid' => $data['gclid'] ?? null,
+            'fbclid' => $data['fbclid'] ?? null,
+        ];
+        $dedupeKey = hash('sha256', $sessionHash.'|'.$phone.'|'.json_encode($cartSnapshot));
+
+        $capture = DB::transaction(function () use ($data, $phone, $normalizedEmail, $sessionHash, $cartSnapshot, $attribution, $dedupeKey): AbandonedCheckoutCapture {
+            $lockKey = 'phone:'.hash('sha256', $phone);
+            DB::table('customer_identity_locks')->insertOrIgnore([
+                'identity_key' => $lockKey, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            DB::table('customer_identity_locks')->where('identity_key', $lockKey)->lockForUpdate()->first();
+
+            $capture = AbandonedCheckoutCapture::query()->firstOrNew(['dedupe_key' => $dedupeKey]);
+            $needsFreshConsentWindow = in_array($capture->status, ['revoked', 'ordered'], true);
+            $capture->fill([
+                'session_hash' => $sessionHash,
+                'name' => trim($data['customer_name']),
+                'phone' => $phone,
+                'normalized_phone' => $phone,
+                'email' => $normalizedEmail,
+                'normalized_email' => $normalizedEmail,
+                'division' => $data['division'] ?? null,
+                'district' => $data['district'] ?? null,
+                'area' => $data['area'] ?? null,
+                'address_line' => $data['address_line'] ?? null,
+                'cart_snapshot' => $cartSnapshot,
+                'attribution' => $attribution,
+                'marketing_campaign_id' => $data['marketing_campaign_id'] ?? null,
+                'marketing_consent' => true,
+                'marketing_consent_at' => $needsFreshConsentWindow ? now() : ($capture->marketing_consent_at ?: now()),
+                'consent_source' => 'storefront_checkout',
+                'status' => $needsFreshConsentWindow ? 'pending' : ($capture->status ?: 'pending'),
+            ]);
+            $capture->save();
+
+            return $capture;
+        }, 3);
+
+        return response()->json([
+            'message' => 'Checkout follow-up preference saved.',
+            'data' => ['capture_id' => $capture->id, 'status' => $capture->status],
+        ], 202);
+    }
+
+    public function revokeAbandonedCheckoutConsent(Request $request): JsonResponse
+    {
+        $this->ensureStorefrontEnabled($request);
+        $data = $request->validate([
+            'customer_phone' => ['required', 'string', 'max:40'],
+        ]);
+        $phone = app(\App\Services\CustomerIdentityService::class)->normalizePhone($data['customer_phone']);
+        if (! $phone) {
+            return response()->json(['message' => 'No saved checkout follow-up preference was found.'], 200);
+        }
+
+        $sessionHash = hash('sha256', $request->session()->getId());
+        DB::transaction(function () use ($sessionHash, $phone): void {
+            $captures = AbandonedCheckoutCapture::query()
+                ->where('session_hash', $sessionHash)
+                ->where('normalized_phone', $phone)
+                ->whereIn('status', ['pending', 'lead_created'])
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($captures as $capture) {
+                if ($capture->lead_id) {
+                    $lead = \App\Models\Lead::query()->lockForUpdate()->find($capture->lead_id);
+                    if ($lead && $lead->marketing_consent) {
+                        $lead->forceFill([
+                            'marketing_consent' => false,
+                            'marketing_consent_at' => null,
+                            'consent_source' => null,
+                        ])->save();
+                        $lead->activities()->create([
+                            'activity_type' => 'note',
+                            'summary' => 'Customer withdrew marketing follow-up consent for the abandoned checkout.',
+                            'occurred_at' => now(),
+                        ]);
+                    }
+                }
+                $capture->forceFill([
+                    'marketing_consent' => false,
+                    'marketing_consent_at' => null,
+                    'consent_source' => null,
+                    'status' => 'revoked',
+                ])->save();
+            }
+        }, 3);
+
+        return response()->json(['message' => 'Marketing follow-up consent withdrawn.']);
+    }
+
     public function checkout(Request $request, SalesOrderService $orders, CourierRateService $courierRates, StorefrontInventoryAvailability $inventoryAvailability): JsonResponse
     {
         $this->ensureStorefrontEnabled($request);
@@ -150,63 +303,61 @@ class StorefrontCartController extends Controller
         $deliveryQuote = $this->applyStorefrontDeliveryCharge($deliveryQuote, $deliveryZone, $data['payment_method']);
         $assignedCourierCode = $courierCode ?: $deliveryQuote['recommended_provider_code'];
 
-        $phone = preg_replace('/\D+/', '', $data['customer_phone']) ?? '';
-        if (strlen($phone) === 13 && str_starts_with($phone, '880')) {
-            $phone = '0'.substr($phone, 3);
-        } elseif (strlen($phone) === 14 && str_starts_with($phone, '880')) {
-            $phone = '0'.substr($phone, 3);
+        $identityService = app(\App\Services\CustomerIdentityService::class);
+        $phone = $identityService->normalizePhone($data['customer_phone']);
+        if (! $phone || ! preg_match('/^01[3-9]\d{8}$/', $phone)) {
+            throw ValidationException::withMessages(['customer_phone' => 'Please enter a valid Bangladeshi mobile number.']);
         }
         $providedCustomerName = trim((string) ($data['customer_name'] ?? ''));
         $customerName = $providedCustomerName ?: 'Online Customer';
         $addressLine = trim((string) ($data['address_line'] ?? ''));
         $district = trim((string) ($data['district'] ?? ''));
-        $customer = Customer::query()->where('phone', $phone)->first();
-        if (! $customer) {
-            $customer = Customer::query()->create([
-                'customer_code' => 'CUS-'.now()->format('ym').'-'.Str::upper(Str::random(6)),
-                'name' => $customerName,
-                'phone' => $phone,
-                'address_line' => $addressLine ?: null,
-                'area' => $data['area'] ?? null,
-                'district' => $district ?: null,
-                'division' => $data['division'] ?? null,
-                'status' => 'active',
+
+        [$customer, $order, $orderAlreadyExisted] = DB::transaction(function () use (
+            $identityService, $phone, $customerName, $orders, $location, $data, $addressLine,
+            $district, $deliveryQuote, $cart, $request
+        ): array {
+            $customer = $identityService->resolveCheckout($phone, $customerName);
+            $orderAlreadyExisted = SalesOrder::query()
+                ->where('idempotency_key', $data['idempotency_key'])
+                ->exists();
+
+            $order = $orders->create([
+                'location_id' => $location->id,
+                'customer_id' => $customer->id,
+                'customer_name' => $customerName,
+                'customer_phone' => $phone,
+                'notes' => mb_substr(trim(implode("\n", array_filter([
+                    $data['notes'] ?? null,
+                    $addressLine !== '' ? 'Delivery address: '.implode(', ', array_filter([
+                        $addressLine, $data['area'] ?? null, $district, $data['division'] ?? null,
+                    ])) : null,
+                ]))), 0, 1000) ?: null,
+                'channel' => 'storefront',
+                'source_type' => 'storefront',
+                'payment_method' => $data['payment_method'],
+                'payment_status' => $data['payment_method'] === 'sslcommerz' ? 'pending' : 'unpaid',
+                'payment_details' => $data['payment_method'] === 'sslcommerz' ? [
+                    'provider' => 'sslcommerz',
+                    'initiated_at' => null,
+                    'regular_delivery_charge' => $deliveryQuote['regular_charge'] ?? $deliveryQuote['charge'],
+                    'prepaid_free_delivery_applied' => ($deliveryQuote['free_delivery_reason'] ?? null) === 'sslcommerz_prepaid',
+                ] : null,
+                'idempotency_key' => $data['idempotency_key'],
+                'items' => collect($cart)->map(fn (array $item): array => [
+                    'product_variant_id' => $item['variant_id'],
+                    'quantity' => $item['quantity'],
+                ])->values()->all(),
+            ], null, true);
+
+            return [$customer, $order, $orderAlreadyExisted];
+        });
+
+        if ($orderAlreadyExisted && (int) $order->customer_id !== (int) $customer->id) {
+            throw ValidationException::withMessages([
+                'idempotency_key' => 'This checkout request key is already associated with a different customer. Start a new checkout attempt.',
             ]);
-        } else {
-            $customer->fill([
-                'name' => $providedCustomerName ?: $customer->name,
-                'address_line' => $addressLine ?: $customer->address_line,
-                'area' => filled($data['area'] ?? null) ? $data['area'] : $customer->area,
-                'district' => $district ?: $customer->district,
-                'division' => filled($data['division'] ?? null) ? $data['division'] : $customer->division,
-            ])->save();
         }
-
-        $orderAlreadyExisted = SalesOrder::query()
-            ->where('idempotency_key', $data['idempotency_key'])
-            ->exists();
-
-        $order = $orders->create([
-            'location_id' => $location->id,
-            'customer_id' => $customer->id,
-            'customer_name' => $customerName,
-            'customer_phone' => $phone,
-            'notes' => mb_substr(trim(implode("\n", array_filter([$data['notes'] ?? null, $addressLine !== '' ? 'Delivery address: '.implode(', ', array_filter([$addressLine, $data['area'] ?? null, $district, $data['division'] ?? null])) : null]))), 0, 1000) ?: null,
-            'channel' => 'storefront',
-            'payment_method' => $data['payment_method'],
-            'payment_status' => $data['payment_method'] === 'sslcommerz' ? 'pending' : 'unpaid',
-            'payment_details' => $data['payment_method'] === 'sslcommerz' ? [
-                'provider' => 'sslcommerz',
-                'initiated_at' => null,
-                'regular_delivery_charge' => $deliveryQuote['regular_charge'] ?? $deliveryQuote['charge'],
-                'prepaid_free_delivery_applied' => ($deliveryQuote['free_delivery_reason'] ?? null) === 'sslcommerz_prepaid',
-            ] : null,
-            'idempotency_key' => $data['idempotency_key'],
-            'items' => collect($cart)->map(fn (array $item): array => [
-                'product_variant_id' => $item['variant_id'],
-                'quantity' => $item['quantity'],
-            ])->values()->all(),
-        ], null, true);
 
         if ($orderAlreadyExisted && $order->payment_method !== $data['payment_method']) {
             throw ValidationException::withMessages([
@@ -252,6 +403,17 @@ class StorefrontCartController extends Controller
         }
 
         $order = $order->fresh();
+        try {
+            app(\App\Services\AbandonedCheckoutService::class)->markOrdered(
+                $request->session()->getId(),
+                $phone,
+                $customer,
+                $order,
+            );
+        } catch (\Throwable $exception) {
+            // Checkout completion must not be blocked by a secondary CRM follow-up link.
+            report($exception);
+        }
         $request->session()->forget('storefront_cart');
         $request->session()->put('storefront_last_order', [
             'order_number' => $order->order_number,

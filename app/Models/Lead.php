@@ -12,9 +12,19 @@ class Lead extends Model
 {
     use SoftDeletes;
 
+    protected static function booted(): void
+    {
+        static::saving(function (Lead $lead): void {
+            $lead->normalized_phone = app(\App\Services\CustomerIdentityService::class)
+                ->normalizePhone($lead->phone);
+        });
+    }
+
+    protected $hidden = ['normalized_phone'];
+
     protected $fillable = [
-        'lead_code', 'name', 'phone', 'alternate_phone', 'email', 'address_line',
-        'area', 'district', 'division', 'source', 'source_detail', 'customer_type',
+        'lead_code', 'name', 'phone', 'normalized_phone', 'alternate_phone', 'email', 'address_line',
+        'area', 'district', 'division', 'source', 'source_detail', 'marketing_campaign_id', 'landing_page_url', 'marketing_consent', 'marketing_consent_at', 'consent_source', 'customer_type',
         'interested_product', 'status', 'last_contact_outcome', 'interest_level',
         'notes', 'next_follow_up_at', 'assigned_to', 'customer_id', 'converted_order_id',
         'created_by', 'updated_by', 'location_id', 'owner_id',
@@ -22,7 +32,7 @@ class Lead extends Model
 
     protected function casts(): array
     {
-        return ['next_follow_up_at' => 'datetime'];
+        return ['next_follow_up_at' => 'datetime', 'marketing_consent' => 'boolean', 'marketing_consent_at' => 'datetime'];
     }
 
     /** @return HasMany<LeadAssignmentHistory, $this> */
@@ -65,6 +75,12 @@ class Lead extends Model
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class);
+    }
+
+    /** @return BelongsTo<MarketingCampaign, $this> */
+    public function marketingCampaign(): BelongsTo
+    {
+        return $this->belongsTo(MarketingCampaign::class, 'marketing_campaign_id');
     }
 
     /** @return BelongsTo<SalesOrder, $this> */

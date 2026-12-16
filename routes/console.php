@@ -168,7 +168,21 @@ Artisan::command('inventory:dispatch-transfer-notifications {--limit=100}', func
     $this->info($ids->count().' inventory transfer notification(s) queued.');
 })->purpose('Dispatch pending inventory transfer notification outbox records');
 
+Artisan::command('storefront:process-abandoned-checkouts {--limit=100}', function (\App\Services\AbandonedCheckoutService $service): int {
+    $summary = $service->processDue((int) $this->option('limit'));
+    $this->info(sprintf(
+        'Processed %d checkout capture(s): %d lead(s) created, %d order(s) matched, %d skipped.',
+        $summary['processed'],
+        $summary['leads_created'],
+        $summary['orders_found'],
+        $summary['skipped'],
+    ));
+
+    return 0;
+})->purpose('Create consent-based CRM follow-up leads for genuinely abandoned storefront checkouts');
+
 Schedule::command('inventory:expire-reservations')->everyMinute()->withoutOverlapping();
+Schedule::command('storefront:process-abandoned-checkouts --limit=100')->everyFifteenMinutes()->withoutOverlapping();
 Schedule::command('inventory:dispatch-transfer-notifications')->everyMinute()->withoutOverlapping();
 Schedule::command('couriers:sync-steadfast --limit=100')->everyTenMinutes()->withoutOverlapping();
 

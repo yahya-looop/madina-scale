@@ -14,6 +14,7 @@ use App\Http\Controllers\CmsPageController;
 use App\Http\Controllers\CmsSiteSettingsController;
 use App\Http\Controllers\ControlledAccountingController;
 use App\Http\Controllers\CustomerController;
+use App\Http\Controllers\CustomerAudienceController;
 use App\Http\Controllers\CustomerLocationSuggestionController;
 use App\Http\Controllers\FeatureFlagController;
 use App\Http\Controllers\FinanceController;
@@ -145,6 +146,17 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::post('/customers', [CustomerController::class, 'store'])->middleware('permission:system.customers.create');
     Route::put('/customers/{customer}', [CustomerController::class, 'update'])->middleware('permission:system.customers.update');
     Route::delete('/customers/{customer}', [CustomerController::class, 'destroy'])->middleware('permission:system.customers.delete');
+    Route::get('/customer-groups', [CustomerAudienceController::class, 'groups'])->middleware('permission:system.customers.view');
+    Route::post('/customer-groups', [CustomerAudienceController::class, 'storeGroup'])->middleware('permission:system.customers.create');
+    Route::put('/customer-groups/{group}', [CustomerAudienceController::class, 'updateGroup'])->middleware('permission:system.customers.update');
+    Route::delete('/customer-groups/{group}', [CustomerAudienceController::class, 'deleteGroup'])->middleware('permission:system.customers.delete');
+    Route::get('/customer-groups/{group}/members', [CustomerAudienceController::class, 'groupMembers'])->middleware('permission:system.customers.view');
+    Route::put('/customer-groups/{group}/members', [CustomerAudienceController::class, 'syncMembers'])->middleware('permission:system.customers.update');
+    Route::get('/customer-segments', [CustomerAudienceController::class, 'segments'])->middleware('permission:system.customers.view');
+    Route::post('/customer-segments', [CustomerAudienceController::class, 'storeSegment'])->middleware('permission:system.customers.create');
+    Route::put('/customer-segments/{segment}', [CustomerAudienceController::class, 'updateSegment'])->middleware('permission:system.customers.update');
+    Route::delete('/customer-segments/{segment}', [CustomerAudienceController::class, 'deleteSegment'])->middleware('permission:system.customers.delete');
+    Route::get('/customer-segments/{segment}/preview', [CustomerAudienceController::class, 'segmentPreview'])->middleware('permission:system.customers.view');
 
     /*
     |--------------------------------------------------------------------------

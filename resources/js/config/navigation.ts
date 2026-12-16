@@ -134,6 +134,18 @@ export const primaryNavigation: NavigationItem[] = [
                 icon: 'customers',
                 permission: 'system.customers.view',
             },
+            {
+                label: 'Customer Groups',
+                href: '/backend/customer-groups',
+                icon: 'users',
+                permission: 'system.customers.view',
+            },
+            {
+                label: 'Customer Segments',
+                href: '/backend/customer-segments',
+                icon: 'filter',
+                permission: 'system.customers.view',
+            },
         ],
     },
 
