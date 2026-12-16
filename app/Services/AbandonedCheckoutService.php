@@ -12,6 +12,88 @@ use Illuminate\Support\Str;
 class AbandonedCheckoutService
 {
     /**
+     * Withdraw abandoned-checkout marketing consent across all browser sessions
+     * associated with the supplied canonical phone identity.
+     *
+     * Consent is a person-level preference, not a browser-session preference.
+     * The same identity lock used by capture creation prevents a concurrent
+     * capture from slipping in while the withdrawal is being committed.
+     */
+    public function revokeConsent(string $phoneValue): int
+    {
+        $identity = app(CustomerIdentityService::class);
+        $phone = $identity->normalizePhone($phoneValue);
+
+        if (! $phone) {
+            return 0;
+        }
+
+        return DB::transaction(function () use ($phone): int {
+            $lockKey = 'phone:'.hash('sha256', $phone);
+            DB::table('customer_identity_locks')->insertOrIgnore([
+                'identity_key' => $lockKey,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            DB::table('customer_identity_locks')
+                ->where('identity_key', $lockKey)
+                ->lockForUpdate()
+                ->first();
+
+            $captures = AbandonedCheckoutCapture::query()
+                ->where('normalized_phone', $phone)
+                ->where('marketing_consent', true)
+                ->lockForUpdate()
+                ->get();
+
+            $leadIds = $captures->pluck('lead_id')->filter()->unique()->values();
+
+            foreach ($captures as $capture) {
+                $capture->forceFill([
+                    'marketing_consent' => false,
+                    'marketing_consent_at' => null,
+                    'consent_source' => null,
+                    'status' => in_array($capture->status, ['pending', 'lead_created'], true)
+                        ? 'revoked'
+                        : $capture->status,
+                ])->save();
+            }
+
+            $leads = Lead::query()
+                ->where(function ($query) use ($phone, $leadIds): void {
+                    $query->where(function ($identityQuery) use ($phone): void {
+                        $identityQuery->where('normalized_phone', $phone)
+                            ->where('source', 'website')
+                            ->where('consent_source', 'storefront_checkout');
+                    });
+
+                    if ($leadIds->isNotEmpty()) {
+                        $query->orWhereIn('id', $leadIds);
+                    }
+                })
+                ->where('marketing_consent', true)
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($leads as $lead) {
+                $lead->forceFill([
+                    'marketing_consent' => false,
+                    'marketing_consent_at' => null,
+                    'consent_source' => null,
+                ])->save();
+
+                $lead->activities()->create([
+                    'activity_type' => 'note',
+                    'summary' => 'Customer withdrew marketing follow-up consent for the abandoned checkout.',
+                    'occurred_at' => now(),
+                ]);
+            }
+
+            return $captures->count() + $leads->count();
+        }, 3);
+    }
+
+    /**
      * Convert due, explicitly consented checkout captures into CRM follow-up leads.
      * An order created after the capture wins over lead creation.
      *

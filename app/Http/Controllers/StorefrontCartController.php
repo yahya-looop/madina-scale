@@ -185,50 +185,19 @@ class StorefrontCartController extends Controller
 
     public function revokeAbandonedCheckoutConsent(Request $request): JsonResponse
     {
-        $this->ensureStorefrontEnabled($request);
+        // Consent withdrawal must remain available even when the storefront is paused.
         $data = $request->validate([
             'customer_phone' => ['required', 'string', 'max:40'],
         ]);
-        $phone = app(\App\Services\CustomerIdentityService::class)->normalizePhone($data['customer_phone']);
-        if (! $phone) {
-            return response()->json(['message' => 'No saved checkout follow-up preference was found.'], 200);
-        }
 
-        $sessionHash = hash('sha256', $request->session()->getId());
-        DB::transaction(function () use ($sessionHash, $phone): void {
-            $captures = AbandonedCheckoutCapture::query()
-                ->where('session_hash', $sessionHash)
-                ->where('normalized_phone', $phone)
-                ->whereIn('status', ['pending', 'lead_created'])
-                ->lockForUpdate()
-                ->get();
+        $revoked = app(\App\Services\AbandonedCheckoutService::class)
+            ->revokeConsent($data['customer_phone']);
 
-            foreach ($captures as $capture) {
-                if ($capture->lead_id) {
-                    $lead = \App\Models\Lead::query()->lockForUpdate()->find($capture->lead_id);
-                    if ($lead && $lead->marketing_consent) {
-                        $lead->forceFill([
-                            'marketing_consent' => false,
-                            'marketing_consent_at' => null,
-                            'consent_source' => null,
-                        ])->save();
-                        $lead->activities()->create([
-                            'activity_type' => 'note',
-                            'summary' => 'Customer withdrew marketing follow-up consent for the abandoned checkout.',
-                            'occurred_at' => now(),
-                        ]);
-                    }
-                }
-                $capture->forceFill([
-                    'marketing_consent' => false,
-                    'marketing_consent_at' => null,
-                    'consent_source' => null,
-                    'status' => 'revoked',
-                ])->save();
-            }
-        }, 3);
-
-        return response()->json(['message' => 'Marketing follow-up consent withdrawn.']);
+        return response()->json([
+            'message' => $revoked > 0
+                ? 'Marketing follow-up consent withdrawn.'
+                : 'No saved checkout follow-up preference was found.',
+        ]);
     }
 
     public function checkout(Request $request, SalesOrderService $orders, CourierRateService $courierRates, StorefrontInventoryAvailability $inventoryAvailability): JsonResponse

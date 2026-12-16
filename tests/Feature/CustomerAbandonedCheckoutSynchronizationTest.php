@@ -145,3 +145,69 @@ it('refuses to match a lead to a customer by unverified email alone', function (
     expect(fn () => DB::transaction(fn () => app(CustomerIdentityService::class)->resolveLead($lead)))
         ->toThrow(ValidationException::class);
 });
+
+
+it('revokes abandoned-checkout consent across browser sessions and linked leads', function (): void {
+    $lead = Lead::query()->create([
+        'lead_code' => 'LEAD-'.strtoupper(\Illuminate\Support\Str::random(8)),
+        'name' => 'Cross-session Prospect',
+        'phone' => '01712345678',
+        'source' => 'website',
+        'customer_type' => 'undecided',
+        'status' => 'new',
+        'interest_level' => 'warm',
+        'marketing_consent' => true,
+        'marketing_consent_at' => now()->subDays(2),
+        'consent_source' => 'storefront_checkout',
+    ]);
+
+    $first = AbandonedCheckoutCapture::query()->create([
+        'dedupe_key' => hash('sha256', 'cross-session-one'),
+        'session_hash' => hash('sha256', 'browser-one'),
+        'name' => 'Cross-session Prospect',
+        'phone' => '01712345678',
+        'normalized_phone' => '01712345678',
+        'marketing_consent' => true,
+        'marketing_consent_at' => now()->subDays(2),
+        'consent_source' => 'storefront_checkout',
+        'status' => 'lead_created',
+        'lead_id' => $lead->id,
+    ]);
+
+    $second = AbandonedCheckoutCapture::query()->create([
+        'dedupe_key' => hash('sha256', 'cross-session-two'),
+        'session_hash' => hash('sha256', 'browser-two'),
+        'name' => 'Cross-session Prospect',
+        'phone' => '01712345678',
+        'normalized_phone' => '01712345678',
+        'marketing_consent' => true,
+        'marketing_consent_at' => now()->subHours(2),
+        'consent_source' => 'storefront_checkout',
+        'status' => 'pending',
+    ]);
+
+    $ordered = AbandonedCheckoutCapture::query()->create([
+        'dedupe_key' => hash('sha256', 'cross-session-ordered'),
+        'session_hash' => hash('sha256', 'browser-three'),
+        'name' => 'Cross-session Prospect',
+        'phone' => '01712345678',
+        'normalized_phone' => '01712345678',
+        'marketing_consent' => true,
+        'marketing_consent_at' => now()->subDays(3),
+        'consent_source' => 'storefront_checkout',
+        'status' => 'ordered',
+    ]);
+
+    $revokedCount = app(AbandonedCheckoutService::class)->revokeConsent('+8801712345678');
+
+    expect($revokedCount)->toBe(4)
+        ->and($first->fresh()->marketing_consent)->toBeFalse()
+        ->and($first->fresh()->status)->toBe('revoked')
+        ->and($second->fresh()->marketing_consent)->toBeFalse()
+        ->and($second->fresh()->status)->toBe('revoked')
+        ->and($ordered->fresh()->marketing_consent)->toBeFalse()
+        ->and($ordered->fresh()->status)->toBe('ordered')
+        ->and($lead->fresh()->marketing_consent)->toBeFalse()
+        ->and($lead->activities()->where('summary', 'like', '%withdrew marketing follow-up consent%')->exists())->toBeTrue();
+});
+

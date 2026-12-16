@@ -259,18 +259,27 @@ async function revokeCheckoutDraft(phone: string): Promise<boolean> {
   }
 }
 
-function handleCheckoutPhoneInput(event: Event) {
+async function handleCheckoutPhoneInput(event: Event) {
   const previousPhone = savedDraftPhone.value
   checkoutDraftSaved.value = false
   handlePhoneInput(event)
   if (previousPhone && previousPhone !== form.customer_phone) {
-    void revokeCheckoutDraft(previousPhone)
-    savedDraftPhone.value = ''
+    const revoked = await revokeCheckoutDraft(previousPhone)
+    if (revoked) {
+      savedDraftPhone.value = ''
+    }
   }
 }
 
 async function saveAbandonedCheckoutDraft() {
   if (savingCheckoutDraft.value || !form.customer_name.trim() || !phoneLooksValid.value || !cart.value.items.length) return
+
+  if (savedDraftPhone.value && savedDraftPhone.value !== normalizedPhone.value) {
+    const revoked = await revokeCheckoutDraft(savedDraftPhone.value)
+    if (!revoked) return
+    savedDraftPhone.value = ''
+    checkoutDraftSaved.value = false
+  }
 
   if (!marketingFollowupConsent.value) {
     const phoneToRevoke = savedDraftPhone.value || (phoneLooksValid.value ? normalizedPhone.value : '')
