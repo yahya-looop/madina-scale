@@ -6,9 +6,16 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use App\Models\SalesOrder;
 use App\Models\MarketingEventOutbox;
+use App\Services\MarketingIntegrationSettings;
+use Illuminate\Support\Facades\DB;
 
 class StorefrontMarketingContextController extends Controller
 {
+    public function publicConfig(MarketingIntegrationSettings $settings): JsonResponse
+    {
+        return response()->json(['data' => $settings->publicConfig()]);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -63,12 +70,49 @@ class StorefrontMarketingContextController extends Controller
         ]);
 
         // Withdrawals apply to not-yet-delivered events created in this browser session.
+        // Persist the new consent snapshot and remove identifiers that are no longer permitted.
+        $sessionHash = hash('sha256', $request->session()->getId());
         $revokedProviders = [];
         if (! $consent['analytics']) $revokedProviders[] = 'ga4';
         if (! $consent['marketing']) $revokedProviders[] = 'meta';
-        if ($revokedProviders !== []) {
-            $sessionHash = hash('sha256', $request->session()->getId());
-            $orderIds = SalesOrder::query()->where('marketing_session_hash', $sessionHash)->pluck('id');
+
+        DB::transaction(function () use ($sessionHash, $consent, $revokedProviders): void {
+            $orders = SalesOrder::query()
+                ->where('marketing_session_hash', $sessionHash)
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($orders as $order) {
+                $stored = (array) ($order->marketing_attribution ?? []);
+                if (! $consent['analytics'] && ! $consent['marketing']) {
+                    $stored = [];
+                }
+                foreach (['first_touch', 'last_touch'] as $touchKey) {
+                    if (! isset($stored[$touchKey]) || ! is_array($stored[$touchKey])) continue;
+                    if (! $consent['marketing']) {
+                        unset($stored[$touchKey]['gclid'], $stored[$touchKey]['fbclid'], $stored[$touchKey]['fbc'], $stored[$touchKey]['fbp']);
+                    }
+                    if (! $consent['analytics']) {
+                        unset($stored[$touchKey]['ga_client_id']);
+                    }
+                }
+                if (! $consent['marketing']) {
+                    unset($stored['gclid'], $stored['fbclid'], $stored['fbc'], $stored['fbp']);
+                }
+                if (! $consent['analytics']) {
+                    unset($stored['ga_client_id']);
+                }
+
+                $previousConsent = (array) ($order->marketing_consent ?? []);
+                $order->forceFill([
+                    'marketing_consent' => array_merge($previousConsent, $consent),
+                    'marketing_attribution' => $stored,
+                ])->saveQuietly();
+            }
+
+            if ($revokedProviders === []) return;
+
+            $orderIds = $orders->pluck('id');
             MarketingEventOutbox::query()
                 ->whereIn('sales_order_id', $orderIds)
                 ->whereIn('provider', $revokedProviders)
@@ -78,6 +122,46 @@ class StorefrontMarketingContextController extends Controller
                     'last_error' => 'Consent withdrawn before provider delivery.',
                     'updated_at' => now(),
                 ]);
+
+            // Scrub provider-specific identifiers from undelivered outbox snapshots.
+            $events = MarketingEventOutbox::query()
+                ->whereIn('sales_order_id', $orderIds)
+                ->whereIn('provider', $revokedProviders)
+                ->get();
+
+            foreach ($events as $event) {
+                $snapshot = (! $consent['analytics'] && ! $consent['marketing'])
+                    ? []
+                    : (array) ($event->attribution ?? []);
+                foreach (['first_touch', 'last_touch'] as $touchKey) {
+                    if (! isset($snapshot[$touchKey]) || ! is_array($snapshot[$touchKey])) continue;
+                    if ($event->provider === 'meta') {
+                        unset($snapshot[$touchKey]['gclid'], $snapshot[$touchKey]['fbclid'], $snapshot[$touchKey]['fbc'], $snapshot[$touchKey]['fbp']);
+                    } else {
+                        unset($snapshot[$touchKey]['ga_client_id']);
+                    }
+                }
+                if ($event->provider === 'meta') {
+                    unset($snapshot['gclid'], $snapshot['fbclid'], $snapshot['fbc'], $snapshot['fbp']);
+                } else {
+                    unset($snapshot['ga_client_id']);
+                }
+                $event->forceFill(['attribution' => $snapshot])->saveQuietly();
+            }
+        });
+        try {
+            app(\App\Services\ActivityLogService::class)->recordSystem(
+                action: 'storefront.marketing_consent_updated',
+                module: 'marketing',
+                description: 'A storefront visitor updated analytics and advertising consent preferences.',
+                newValues: [
+                    'analytics_consent' => (bool) $consent['analytics'],
+                    'marketing_consent' => (bool) $consent['marketing'],
+                ],
+                metadata: ['policy_version' => $consent['policy_version']],
+            );
+        } catch (\Throwable $exception) {
+            report($exception);
         }
 
         return response()->json(['ok' => true]);

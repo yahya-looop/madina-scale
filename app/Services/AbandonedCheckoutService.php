@@ -87,6 +87,13 @@ class AbandonedCheckoutService
                     'summary' => 'Customer withdrew marketing follow-up consent for the abandoned checkout.',
                     'occurred_at' => now(),
                 ]);
+                if (\Illuminate\Support\Facades\Schema::hasTable('workspace_calendar_events')) {
+                    DB::table('workspace_calendar_events')
+                        ->where('source_type', 'lead_follow_up')
+                        ->where('source_id', $lead->id)
+                        ->where('status', 'pending')
+                        ->update(['status' => 'cancelled', 'updated_at' => now()]);
+                }
             }
 
             return $captures->count() + $leads->count();
@@ -205,6 +212,14 @@ class AbandonedCheckoutService
                         'summary' => 'Lead created automatically from an abandoned checkout after explicit marketing consent. Consent source: '.$capture->consent_source,
                         'occurred_at' => now(),
                     ]);
+                    app(ActivityLogService::class)->recordSystem(
+                        action: 'storefront.abandoned_checkout_lead_created',
+                        module: 'storefront',
+                        description: 'A CRM lead was created from a consented abandoned checkout.',
+                        subject: $lead,
+                        newValues: ['lead_code' => $lead->lead_code, 'status' => $lead->status, 'next_follow_up_at' => $lead->next_follow_up_at?->toIso8601String()],
+                        metadata: ['source' => 'storefront_checkout'],
+                    );
                     $created = true;
                 } elseif ($customer && ! $lead->customer_id) {
                     $lead->forceFill(['customer_id' => $customer->id])->save();
@@ -216,6 +231,8 @@ class AbandonedCheckoutService
                     'customer_id' => $customer?->id,
                     'abandoned_at' => now(),
                 ])->save();
+
+                $this->syncLeadFollowUpTask($lead);
 
                 return $created ? 'lead_created' : 'linked_existing_lead';
             }, 3);
@@ -271,6 +288,15 @@ class AbandonedCheckoutService
                             'summary' => 'Abandoned-checkout lead converted when the customer completed order '.$order->order_number.'.',
                             'occurred_at' => now(),
                         ]);
+                        DB::table('workspace_calendar_events')
+                            ->where('source_type', 'lead_follow_up')
+                            ->where('source_id', $lead->id)
+                            ->where('status', 'pending')
+                            ->update([
+                                'status' => 'completed',
+                                'sales_order_id' => $order->id,
+                                'updated_at' => now(),
+                            ]);
                         if (! $order->lead_id) {
                             $order->forceFill(['lead_id' => $lead->id])->save();
                         }
@@ -317,4 +343,35 @@ class AbandonedCheckoutService
             }
         }, 3);
     }
+
+    /**
+     * Mirror consented abandoned-checkout lead follow-ups into the shared team planner.
+     * The unique source pair prevents duplicate calendar tasks when the capture is retried.
+     */
+    private function syncLeadFollowUpTask(Lead $lead): void
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('workspace_calendar_events')) {
+            return;
+        }
+
+        $startsAt = $lead->next_follow_up_at ?? now()->addDay();
+        DB::table('workspace_calendar_events')->updateOrInsert(
+            ['source_type' => 'lead_follow_up', 'source_id' => $lead->id],
+            [
+                'title' => 'Follow up: '.$lead->name,
+                'description' => 'Consent-based follow-up from an abandoned storefront checkout. Lead: '.$lead->lead_code,
+                'type' => 'follow_up',
+                'starts_at' => $startsAt,
+                'ends_at' => null,
+                'assigned_to' => $lead->assigned_to,
+                'customer_id' => $lead->customer_id,
+                'created_by' => null,
+                'priority' => 'normal',
+                'status' => 'pending',
+                'updated_at' => now(),
+                'created_at' => now(),
+            ],
+        );
+    }
+
 }

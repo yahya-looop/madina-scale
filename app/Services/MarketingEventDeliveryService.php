@@ -96,9 +96,10 @@ class MarketingEventDeliveryService
     private function safeErrorMessage(Throwable $exception): string
     {
         $message = $exception->getMessage();
+        $integrationSettings = app(MarketingIntegrationSettings::class);
         foreach ([
-            (string) config('services.ga4.api_secret'),
-            (string) config('services.meta.access_token'),
+            $integrationSettings->ga4ApiSecret(),
+            $integrationSettings->metaAccessToken(),
         ] as $secret) {
             if ($secret !== '') {
                 $message = str_replace($secret, '[redacted]', $message);
@@ -110,8 +111,9 @@ class MarketingEventDeliveryService
 
     private function sendGa4(MarketingEventOutbox $event): array
     {
-        $measurementId = (string) config('services.ga4.measurement_id');
-        $apiSecret = (string) config('services.ga4.api_secret');
+        $integrationSettings = app(MarketingIntegrationSettings::class);
+        $measurementId = $integrationSettings->ga4MeasurementId();
+        $apiSecret = $integrationSettings->ga4ApiSecret();
         if ($measurementId === '' || $apiSecret === '') {
             return ['status' => 'skipped', 'reason' => 'GA4 Measurement ID/API secret not configured'];
         }
@@ -151,7 +153,7 @@ class MarketingEventDeliveryService
 
         // GA4 Measurement Protocol uses a query string for its API credentials;
         // customer identifiers are never placed in the URL.
-        $environment = (string) config('services.marketing.environment', app()->environment());
+        $environment = $integrationSettings->measurementEnvironment();
         $endpoint = $environment === 'production'
             ? 'https://www.google-analytics.com/mp/collect'
             : 'https://www.google-analytics.com/debug/mp/collect';
@@ -183,8 +185,9 @@ class MarketingEventDeliveryService
 
     private function sendMeta(MarketingEventOutbox $event): array
     {
-        $pixelId = (string) config('services.meta.pixel_id');
-        $accessToken = (string) config('services.meta.access_token');
+        $integrationSettings = app(MarketingIntegrationSettings::class);
+        $pixelId = $integrationSettings->metaPixelId();
+        $accessToken = $integrationSettings->metaAccessToken();
         if ($pixelId === '' || $accessToken === '') {
             return ['status' => 'skipped', 'reason' => 'Meta Pixel ID/access token not configured'];
         }
@@ -214,8 +217,8 @@ class MarketingEventDeliveryService
             'value' => (float) $event->value,
             'order_id' => (string) $order->order_number,
         ];
-        $environment = (string) config('services.marketing.environment', app()->environment());
-        if ($environment !== 'production' && ! filled(config('services.meta.test_event_code'))) {
+        $environment = $integrationSettings->measurementEnvironment();
+        if ($environment !== 'production' && $integrationSettings->metaTestEventCode() === '') {
             return ['status' => 'skipped', 'reason' => 'Meta test event code is required outside production'];
         }
         $payload = [
@@ -229,12 +232,12 @@ class MarketingEventDeliveryService
                 'custom_data' => $customData,
             ]],
         ];
-        if (filled(config('services.meta.test_event_code'))) {
-            $payload['test_event_code'] = config('services.meta.test_event_code');
+        if ($integrationSettings->metaTestEventCode() !== '') {
+            $payload['test_event_code'] = $integrationSettings->metaTestEventCode();
         }
 
         $response = Http::timeout(10)
-            ->post("https://graph.facebook.com/".config('services.meta.graph_api_version', 'v25.0')."/{$pixelId}/events?access_token=".urlencode($accessToken), $payload)
+            ->post("https://graph.facebook.com/".$integrationSettings->metaGraphApiVersion()."/{$pixelId}/events?access_token=".urlencode($accessToken), $payload)
             ->throw();
 
         return ['status' => 'delivered', 'http_status' => $response->status(), 'body' => $response->json()];

@@ -25,7 +25,7 @@ The storefront consent banner separates:
 - Analytics: controls GA4 analytics storage and GA4 server-side conversion delivery.
 - Advertising: controls ad storage, ad user data, personalization, Google Ads/Meta Pixel tags and Meta CAPI delivery.
 
-Consent defaults to denied. The browser sends Consent Mode v2 updates to the GTM data layer. The session consent snapshot is saved on the order. Withdrawing consent revokes pending/failed provider events for orders created in the same browser session; events already delivered cannot be recalled by this application. Customers can reopen Privacy choices from the storefront.
+Consent defaults to denied. The browser sends Consent Mode v2 updates to the GTM data layer. The session consent snapshot is saved on the order. Withdrawing consent revokes pending/failed provider events for orders created in the same browser session, updates the order consent snapshot and removes provider-specific attribution identifiers from undelivered snapshots; events already delivered cannot be recalled by this application. Customers can reopen Privacy choices from the storefront.
 
 ## Attribution
 
@@ -37,23 +37,36 @@ The Laravel session receives the context and the checkout persists a consent sna
 
 ## Provider configuration
 
-Set the following values in the Laravel `.env` and the Nuxt build environment. Do not commit real secrets.
+The preferred configuration path is the ERP backend. Open **Developer → API & Providers** and create or update these provider records. Credential values are encrypted at rest and are never returned to the storefront or in API responses.
+
+| Provider name | Exact slug | Credential keys |
+|---|---|---|
+| Google Tag Manager | `google-tag-manager` | `container_id` |
+| Google Analytics 4 | `google-analytics-4` | `measurement_id`, `api_secret` |
+| Google Ads | `google-ads` | `conversion_id`, `purchase_label` |
+| Meta Conversions API | `meta-conversions-api` | `pixel_id`, `access_token`, optional `test_event_code`, optional `graph_api_version` |
+
+Use the `analytics` category and enable each provider after saving. Set all measurement providers to the same environment: `sandbox` for staging/test or `production` for live delivery. If the active GA4 and Meta records disagree, the application fails safely into staging mode. Suggested base URLs are `https://www.googletagmanager.com`, `https://www.google-analytics.com`, `https://googleads.googleapis.com`, and `https://graph.facebook.com` respectively. The base URL is descriptive provider metadata; delivery endpoints are controlled by the application.
+
+The storefront calls `/api/v1/storefront/marketing/config` to retrieve public identifiers only. GA4 API secret and Meta access token are read server-side and never returned. Database-managed provider values take precedence over environment fallbacks.
+
+For deployments that prefer environment configuration, the following keys remain supported. They may be left blank when the backend-managed provider records are configured. Never commit real secrets.
 
 ```dotenv
-# Public identifiers — okay to expose to the browser
-NUXT_PUBLIC_GTM_ID=GTM-XXXXXXX
-NUXT_PUBLIC_GA4_MEASUREMENT_ID=G-XXXXXXXXXX
-NUXT_PUBLIC_GOOGLE_ADS_CONVERSION_ID=AW-XXXXXXXXX
-NUXT_PUBLIC_GOOGLE_ADS_PURCHASE_LABEL=xxxxxxxxxxxx
-NUXT_PUBLIC_META_PIXEL_ID=123456789012345
+# Optional public identifier fallbacks
+NUXT_PUBLIC_GTM_ID=
+NUXT_PUBLIC_GA4_MEASUREMENT_ID=
+NUXT_PUBLIC_GOOGLE_ADS_CONVERSION_ID=
+NUXT_PUBLIC_GOOGLE_ADS_PURCHASE_LABEL=
+NUXT_PUBLIC_META_PIXEL_ID=
 
-# Server-only credentials — never prefix these with NUXT_PUBLIC_
-GA4_MEASUREMENT_ID=G-XXXXXXXXXX
-GA4_API_SECRET=replace-with-ga4-measurement-protocol-secret
-GOOGLE_ADS_CONVERSION_ID=AW-XXXXXXXXX
-GOOGLE_ADS_PURCHASE_LABEL=xxxxxxxxxxxx
-META_PIXEL_ID=123456789012345
-META_CAPI_ACCESS_TOKEN=replace-with-meta-system-user-token
+# Optional server-only fallbacks — never prefix with NUXT_PUBLIC_
+GA4_MEASUREMENT_ID=
+GA4_API_SECRET=
+GOOGLE_ADS_CONVERSION_ID=
+GOOGLE_ADS_PURCHASE_LABEL=
+META_PIXEL_ID=
+META_CAPI_ACCESS_TOKEN=
 META_TEST_EVENT_CODE=
 META_GRAPH_API_VERSION=v25.0
 
@@ -61,7 +74,7 @@ META_GRAPH_API_VERSION=v25.0
 MARKETING_MEASUREMENT_ENV=staging
 ```
 
-The GA4 API secret and Meta access token are server-only. The public IDs are not credentials.
+The GA4 API secret and Meta access token are server-only. Public IDs are identifiers, not credentials. Changing the Laravel `.env` at runtime from an ordinary web form is not a safe configuration pattern; backend-managed encrypted provider records are used instead.
 
 ## GTM container setup
 
@@ -119,3 +132,11 @@ The scheduler runs delivery every five minutes. Production must run Laravel's sc
 - Compare a controlled order sample against ERP sales orders and payment allocations. COD order value is an order conversion, not cash settlement.
 - Confirm that an identical purchase has one browser event ID and one matching server event ID; Meta must deduplicate them.
 - Confirm consent denial creates no outbox delivery, withdrawal revokes pending events, failed HTTP delivery retries with backoff, and repeated callbacks/returns do not duplicate provider rows.
+
+## Storefront activity and follow-up tasks
+
+Storefront order placement, checkout follow-up consent changes and abandoned-checkout lead creation are recorded in the ERP Activity Logs as system-originated events. When a consented abandoned checkout becomes a CRM lead, its next follow-up is mirrored into the shared Calendar & Planner as a `lead_follow_up` task. Withdrawing that follow-up consent cancels the pending task; converting the lead after a completed order marks the task completed and links the order. These generated tasks are idempotently linked by their source lead.
+
+## Checkout address reference
+
+The storefront checkout location selector loads division-level JSON on demand from the MIT-licensed `HedaetShahriar/bangladesh-locations-dataset` repository, with jsDelivr and raw GitHub fallbacks. Its file slugs use `barisal.json` and `chattagram.json` (not the modern display spellings Barishal/Chattogram); the checkout maps those display names to the dataset filenames. The dataset documents 8 divisions, 64 districts, upazilas/thanas and local areas. It is a community-maintained reference dataset, not a government publication, so operational delivery zones and charges must continue to be validated by the backend's own delivery rules.

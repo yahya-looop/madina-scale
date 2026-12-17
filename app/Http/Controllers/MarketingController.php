@@ -110,28 +110,27 @@ class MarketingController extends Controller
         return response()->json(['ok' => true], 201);
     }
 
-    public function measurementHealth(): JsonResponse
+    public function measurementHealth(\App\Services\MarketingIntegrationSettings $settings): JsonResponse
     {
         $counts = \App\Models\MarketingEventOutbox::query()
             ->selectRaw('status, COUNT(*) as total')
             ->groupBy('status')
             ->pluck('total', 'status');
 
+        $health = $settings->health();
         return response()->json([
             'providers' => [
-                'gtm' => ['configured' => filled(config('services.marketing.gtm_id'))],
+                'gtm' => ['configured' => $health['gtm']],
                 'ga4' => [
-                    'configured' => filled(config('services.ga4.measurement_id')) && filled(config('services.ga4.api_secret')),
-                    'measurement_id_configured' => filled(config('services.ga4.measurement_id')),
-                    'api_secret_configured' => filled(config('services.ga4.api_secret')),
+                    'configured' => $health['ga4'],
+                    'measurement_id_configured' => $settings->ga4MeasurementId() !== '',
+                    'api_secret_configured' => $settings->ga4ApiSecret() !== '',
                 ],
-                'google_ads' => [
-                    'configured' => filled(config('services.google_ads.conversion_id')) && filled(config('services.google_ads.purchase_label')),
-                ],
+                'google_ads' => ['configured' => $health['google_ads']],
                 'meta' => [
-                    'configured' => filled(config('services.meta.pixel_id')) && filled(config('services.meta.access_token')),
-                    'pixel_id_configured' => filled(config('services.meta.pixel_id')),
-                    'access_token_configured' => filled(config('services.meta.access_token')),
+                    'configured' => $health['meta'],
+                    'pixel_id_configured' => $settings->metaPixelId() !== '',
+                    'access_token_configured' => $settings->metaAccessToken() !== '',
                 ],
             ],
             'outbox' => [
@@ -139,10 +138,11 @@ class MarketingController extends Controller
                 'processing' => (int) ($counts['processing'] ?? 0),
                 'failed' => (int) ($counts['failed'] ?? 0),
                 'delivered' => (int) ($counts['delivered'] ?? 0),
-                'skipped' => (int) ($counts['skipped'] ?? 0), 
+                'skipped' => (int) ($counts['skipped'] ?? 0),
                 'revoked' => (int) ($counts['revoked'] ?? 0),
             ],
             'last_delivery_at' => \App\Models\MarketingEventOutbox::query()->whereNotNull('delivered_at')->max('delivered_at'),
+            'configuration_source' => 'backend_api_providers_with_environment_fallback',
         ]);
     }
 

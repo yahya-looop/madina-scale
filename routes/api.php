@@ -30,6 +30,7 @@ Route::middleware('web')->get('/v1/storefront/cms/site-settings', [CmsSiteSettin
 Route::prefix('v1/storefront')->middleware('web')->group(function (): void {
     Route::get('/csrf-token', fn (\Illuminate\Http\Request $request) => response()->json(['token' => csrf_token()]));
     Route::post('/marketing/context', [\App\Http\Controllers\StorefrontMarketingContextController::class, 'store'])->middleware('throttle:60,1');
+    Route::get('/marketing/config', [\App\Http\Controllers\StorefrontMarketingContextController::class, 'publicConfig'])->middleware('throttle:120,1');
     Route::get('/payment-options', fn () => response()->json([
         'data' => ['sslcommerz_enabled' => app(\App\Services\Payments\StorefrontPaymentService::class)->enabled()],
     ]));

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\ApiProvider;
 use App\Models\MarketingEventOutbox;
 use App\Models\SalesOrder;
 use App\Models\User;
@@ -172,12 +173,17 @@ class MarketingMeasurementTest extends TestCase
     public function test_consent_withdrawal_revokes_only_the_pending_provider_events_for_that_session(): void
     {
         $this->startSession();
-        $sessionHash = hash('sha256', session()->getId());
+        $sessionId = session()->getId();
+        $sessionHash = hash('sha256', $sessionId);
+        $this->withCookie(config('session.cookie'), $sessionId);
         $order = $this->makeOrder('cash_on_delivery', 'unpaid', ['analytics' => true, 'marketing' => true]);
         $order->forceFill(['marketing_session_hash' => $sessionHash])->save();
         app(MarketingMeasurementService::class)->recordPurchaseIfEligible($order);
 
-        $this->postJson('/api/v1/storefront/marketing/context', [
+        // postJson does not send cookies unless withCredentials() is enabled.
+        // The endpoint must receive the same Laravel session that was used
+        // when the order's marketing_session_hash was recorded.
+        $this->withCredentials()->postJson('/api/v1/storefront/marketing/context', [
             'consent' => [
                 'analytics' => true,
                 'marketing' => false,
@@ -200,6 +206,11 @@ class MarketingMeasurementTest extends TestCase
             'sales_order_id' => $order->id,
             'status' => 'revoked',
         ]);
+        $order->refresh();
+        $this->assertFalse((bool) data_get($order->marketing_consent, 'marketing'));
+        $this->assertArrayNotHasKey('fbp', $order->marketing_attribution['last_touch'] ?? []);
+        $metaEvent = MarketingEventOutbox::query()->where('provider', 'meta')->firstOrFail();
+        $this->assertArrayNotHasKey('fbp', $metaEvent->attribution['last_touch'] ?? []);
         $context = session('marketing_context');
         $this->assertArrayNotHasKey('gclid', $context['attribution']['first_touch']);
         $this->assertArrayNotHasKey('fbclid', $context['attribution']['last_touch']);
@@ -244,4 +255,61 @@ class MarketingMeasurementTest extends TestCase
         $this->assertSame(1, $summary['skipped']);
         $this->assertSame('skipped', MarketingEventOutbox::query()->where('provider', 'meta')->firstOrFail()->status);
     }
+    public function test_backend_managed_measurement_credentials_override_environment_and_public_config_hides_secrets(): void
+    {
+        config([
+            'services.ga4.measurement_id' => 'G-ENVIRONMENT',
+            'services.ga4.api_secret' => 'env-secret',
+            'services.meta.pixel_id' => 'ENV-PIXEL',
+            'services.marketing.gtm_id' => '',
+            'services.google_ads.conversion_id' => '',
+            'services.google_ads.purchase_label' => '',
+        ]);
+
+        ApiProvider::query()->create([
+            'name' => 'Google Analytics 4',
+            'slug' => 'google-analytics-4',
+            'category' => 'analytics',
+            'base_url' => 'https://www.google-analytics.com',
+            'auth_type' => 'custom',
+            'credentials' => [
+                'measurement_id' => 'G-DATABASE',
+                'api_secret' => 'database-secret',
+            ],
+            'config' => [],
+            'environment' => 'production',
+            'is_active' => true,
+        ]);
+        ApiProvider::query()->create([
+            'name' => 'Meta Conversions API',
+            'slug' => 'meta-conversions-api',
+            'category' => 'analytics',
+            'base_url' => 'https://graph.facebook.com',
+            'auth_type' => 'bearer',
+            'credentials' => [
+                'pixel_id' => 'DB-PIXEL',
+                'access_token' => 'database-meta-secret',
+            ],
+            'config' => [],
+            'environment' => 'production',
+            'is_active' => true,
+        ]);
+
+        $settings = app(\App\Services\MarketingIntegrationSettings::class);
+        $this->assertSame('G-DATABASE', $settings->ga4MeasurementId());
+        $this->assertSame('database-secret', $settings->ga4ApiSecret());
+        $this->assertSame('DB-PIXEL', $settings->metaPixelId());
+        $this->assertSame('production', $settings->measurementEnvironment());
+        $this->assertSame([
+            'gtm_id' => '',
+            'ga4_measurement_id' => 'G-DATABASE',
+            'google_ads_conversion_id' => '',
+            'google_ads_purchase_label' => '',
+            'meta_pixel_id' => 'DB-PIXEL',
+        ], $settings->publicConfig());
+        $this->assertArrayNotHasKey('api_secret', $settings->publicConfig());
+        $this->assertArrayNotHasKey('access_token', $settings->publicConfig());
+    }
+
+
 }

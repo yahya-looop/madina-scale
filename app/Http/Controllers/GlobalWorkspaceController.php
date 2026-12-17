@@ -140,7 +140,11 @@ class GlobalWorkspaceController extends Controller
     {
         $user = $request->user();
         $row = DB::table('workspace_calendar_events')->where('id',$event)->first();
-        abort_unless($row && ((int)$row->created_by === (int)$user->id || (int)$row->assigned_to === (int)$user->id || $user->can('system.settings.manage')), 403);
+        $canManageSystemFollowUp = $row
+            && $row->created_by === null
+            && ($row->source_type ?? null) === 'lead_follow_up'
+            && $user->can('system.crm.leads.view');
+        abort_unless($row && ((int)$row->created_by === (int)$user->id || (int)$row->assigned_to === (int)$user->id || $user->can('system.settings.manage') || $canManageSystemFollowUp), 403);
         $data = $request->validate([
             'title'=>['sometimes','required','string','max:180'],
             'description'=>['nullable','string','max:5000'],
@@ -161,7 +165,11 @@ class GlobalWorkspaceController extends Controller
     {
         $user=$request->user();
         $row=DB::table('workspace_calendar_events')->where('id',$event)->first();
-        abort_unless($row && ((int)$row->created_by === (int)$user->id || (int)$row->assigned_to === (int)$user->id || $user->can('system.settings.manage')),403);
+        $canManageSystemFollowUp = $row
+            && $row->created_by === null
+            && ($row->source_type ?? null) === 'lead_follow_up'
+            && $user->can('system.crm.leads.view');
+        abort_unless($row && ((int)$row->created_by === (int)$user->id || (int)$row->assigned_to === (int)$user->id || $user->can('system.settings.manage') || $canManageSystemFollowUp), 403);
         DB::table('workspace_calendar_events')->where('id',$event)->delete();
         return response()->json(['success'=>true]);
     }

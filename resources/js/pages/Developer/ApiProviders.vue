@@ -49,6 +49,15 @@ const form = ref({
         client_id: '',
         client_secret: '',
         token: '',
+        container_id: '',
+        measurement_id: '',
+        api_secret: '',
+        conversion_id: '',
+        purchase_label: '',
+        pixel_id: '',
+        access_token: '',
+        test_event_code: '',
+        graph_api_version: '',
     } as Record<string, string>,
 });
 const filtered = computed(() =>
@@ -110,6 +119,15 @@ function reset() {
             client_id: '',
             client_secret: '',
             token: '',
+            container_id: '',
+            measurement_id: '',
+            api_secret: '',
+            conversion_id: '',
+            purchase_label: '',
+            pixel_id: '',
+            access_token: '',
+            test_event_code: '',
+            graph_api_version: '',
         },
     };
     editingId.value = null;
@@ -137,6 +155,15 @@ function edit(provider: Provider) {
             client_id: '',
             client_secret: '',
             token: '',
+            container_id: '',
+            measurement_id: '',
+            api_secret: '',
+            conversion_id: '',
+            purchase_label: '',
+            pixel_id: '',
+            access_token: '',
+            test_event_code: '',
+            graph_api_version: '',
         },
     };
     showForm.value = true;
@@ -453,6 +480,14 @@ onMounted(load);
                         />
                         Enable this configuration</label
                     >
+                    <div class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-900 sm:col-span-2">
+                        <strong>Google / Meta measurement setup:</strong>
+                        Use the exact slugs <code>google-tag-manager</code>,
+                        <code>google-analytics-4</code>, <code>google-ads</code>,
+                        and <code>meta-conversions-api</code>. Add the matching
+                        credential keys below. Enable each provider after saving.
+                        Server secrets stay encrypted and are never sent to the storefront.
+                    </div>
                     <div
                         class="rounded-lg border border-slate-200 p-3 sm:col-span-2"
                     >
@@ -469,10 +504,10 @@ onMounted(load);
                         <div class="grid gap-3 sm:grid-cols-2">
                             <label
                                 v-for="key in [
-                                    'api_key',
-                                    'client_id',
-                                    'client_secret',
-                                    'token',
+                                    'api_key', 'client_id', 'client_secret', 'token',
+                                    'container_id', 'measurement_id', 'api_secret',
+                                    'conversion_id', 'purchase_label', 'pixel_id',
+                                    'access_token', 'test_event_code', 'graph_api_version',
                                 ]"
                                 :key="key"
                                 class="text-sm"
@@ -481,7 +516,7 @@ onMounted(load);
                                     v-model="form.credentials[key]"
                                     :type="
                                         key.includes('secret') ||
-                                        key === 'token' ||
+                                        key.includes('token') ||
                                         key === 'api_key'
                                             ? 'password'
                                             : 'text'

@@ -51,7 +51,12 @@ it('creates an abandoned checkout lead only after explicit consent and the grace
         ->and($capture->fresh()->status)->toBe('lead_created')
         ->and($capture->fresh()->lead_id)->toBe($lead->id);
 
-    expect($lead->activities()->where('activity_type', 'note')->exists())->toBeTrue();
+    expect($lead->activities()->where('activity_type', 'note')->exists())->toBeTrue()
+        ->and(DB::table('workspace_calendar_events')
+            ->where('source_type', 'lead_follow_up')
+            ->where('source_id', $lead->id)
+            ->where('status', 'pending')
+            ->exists())->toBeTrue();
 });
 
 it('does not create a lead when consent is absent or revoked', function (): void {
@@ -198,6 +203,20 @@ it('revokes abandoned-checkout consent across browser sessions and linked leads'
         'status' => 'ordered',
     ]);
 
+    DB::table('workspace_calendar_events')->insert([
+        'title' => 'Follow up: '.$lead->name,
+        'description' => 'Consent-based follow-up task.',
+        'type' => 'follow_up',
+        'starts_at' => now()->addDay(),
+        'created_by' => null,
+        'source_type' => 'lead_follow_up',
+        'source_id' => $lead->id,
+        'priority' => 'normal',
+        'status' => 'pending',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
     $revokedCount = app(AbandonedCheckoutService::class)->revokeConsent('+8801712345678');
 
     expect($revokedCount)->toBe(4)
@@ -208,6 +227,7 @@ it('revokes abandoned-checkout consent across browser sessions and linked leads'
         ->and($ordered->fresh()->marketing_consent)->toBeFalse()
         ->and($ordered->fresh()->status)->toBe('ordered')
         ->and($lead->fresh()->marketing_consent)->toBeFalse()
-        ->and($lead->activities()->where('summary', 'like', '%withdrew marketing follow-up consent%')->exists())->toBeTrue();
+        ->and($lead->activities()->where('summary', 'like', '%withdrew marketing follow-up consent%')->exists())->toBeTrue()
+        ->and(DB::table('workspace_calendar_events')->where('source_type', 'lead_follow_up')->where('source_id', $lead->id)->value('status'))->toBe('cancelled');
 });
 

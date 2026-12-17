@@ -177,6 +177,19 @@ class StorefrontCartController extends Controller
             return $capture;
         }, 3);
 
+        try {
+            app(\App\Services\ActivityLogService::class)->recordSystem(
+                action: 'storefront.checkout_followup_consent_saved',
+                module: 'storefront',
+                description: 'A visitor saved consent for abandoned-checkout follow-up.',
+                subject: $capture,
+                newValues: ['status' => $capture->status, 'marketing_consent' => true],
+                metadata: ['source' => 'storefront_checkout'],
+            );
+        } catch (\Throwable $exception) {
+            report($exception);
+        }
+
         return response()->json([
             'message' => 'Checkout follow-up preference saved.',
             'data' => ['capture_id' => $capture->id, 'status' => $capture->status],
@@ -393,6 +406,26 @@ class StorefrontCartController extends Controller
                 report($exception);
             }
         }
+        if (! $orderAlreadyExisted) {
+            try {
+                app(\App\Services\ActivityLogService::class)->recordSystem(
+                    action: 'storefront.order_placed',
+                    module: 'storefront',
+                    description: 'A customer placed an order through the storefront.',
+                    subject: $order,
+                    newValues: [
+                        'order_number' => $order->order_number,
+                        'payment_method' => $order->payment_method,
+                        'payment_status' => $order->payment_status,
+                        'grand_total' => (string) $order->grand_total,
+                    ],
+                    metadata: ['channel' => 'storefront'],
+                );
+            } catch (\Throwable $exception) {
+                report($exception);
+            }
+        }
+
         try {
             app(\App\Services\AbandonedCheckoutService::class)->markOrdered(
                 $request->session()->getId(),
