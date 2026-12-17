@@ -19,6 +19,13 @@ export default defineNuxtPlugin((nuxtApp) => {
   const router = useRouter()
   let gtmLoaded = false
   let allowInitialReferrerCapture = true
+  const measurement = {
+    gtm_id: String((config.public as any).gtmId || ''),
+    ga4_measurement_id: String((config.public as any).ga4MeasurementId || ''),
+    google_ads_conversion_id: String((config.public as any).googleAdsConversionId || ''),
+    google_ads_purchase_label: String((config.public as any).googleAdsPurchaseLabel || ''),
+    meta_pixel_id: String((config.public as any).metaPixelId || ''),
+  }
 
   const readCookie = (name: string) => {
     const prefix = `${name}=`
@@ -27,7 +34,7 @@ export default defineNuxtPlugin((nuxtApp) => {
   }
 
   const loadGtm = () => {
-    const id = String((config.public as any).gtmId || '')
+    const id = measurement.gtm_id
     if (!id || gtmLoaded) return
     gtmLoaded = true
     window.dataLayer = window.dataLayer || []
@@ -65,13 +72,29 @@ export default defineNuxtPlugin((nuxtApp) => {
     window.dataLayer.push({
       event: 'madina_measurement_config',
       measurement: {
-        ga4_measurement_id: (config.public as any).ga4MeasurementId || '',
-        google_ads_conversion_id: (config.public as any).googleAdsConversionId || '',
-        google_ads_purchase_label: (config.public as any).googleAdsPurchaseLabel || '',
-        meta_pixel_id: (config.public as any).metaPixelId || '',
+        ga4_measurement_id: measurement.ga4_measurement_id,
+        google_ads_conversion_id: measurement.google_ads_conversion_id,
+        google_ads_purchase_label: measurement.google_ads_purchase_label,
+        meta_pixel_id: measurement.meta_pixel_id,
       },
     })
     if (consent.value?.analytics || consent.value?.marketing) loadGtm()
+  }
+
+  const refreshPublicMeasurementConfig = async () => {
+    try {
+      const response = await $fetch<{ data?: Record<string, string> }>(
+        `${config.public.apiBase}/marketing/config`,
+        { credentials: 'include', timeout: 8000 },
+      )
+      const data = response?.data || {}
+      for (const key of Object.keys(measurement) as Array<keyof typeof measurement>) {
+        if (typeof data[key] === 'string') measurement[key] = data[key] as string
+      }
+    } catch {
+      // The build-time public runtime values remain a safe fallback.
+    }
+    applyConsentMode()
   }
 
   const currentTouch = (): Touch => {
@@ -198,6 +221,8 @@ export default defineNuxtPlugin((nuxtApp) => {
     track('purchase', payload)
     sessionStorage.setItem(key, '1')
   }
+
+  void refreshPublicMeasurementConfig()
 
   try {
     const saved = localStorage.getItem(CONSENT_KEY)

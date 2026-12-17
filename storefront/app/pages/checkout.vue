@@ -118,8 +118,8 @@ watch(paymentMethod, (method) => {
 // Division files are loaded on demand from the maintained GitHub dataset.
 // Manual entry remains available if the source is unreachable or a location is missing.
 const BD_DIVISIONS = [
-  { name: 'Barishal', bnName: 'বরিশাল', slug: 'barishal' },
-  { name: 'Chattogram', bnName: 'চট্টগ্রাম', slug: 'chattogram' },
+  { name: 'Barishal', bnName: 'বরিশাল', slug: 'barishal', dataSlug: 'barisal', aliases: ['Barisal'] },
+  { name: 'Chattogram', bnName: 'চট্টগ্রাম', slug: 'chattogram', dataSlug: 'chattagram', aliases: ['Chittagong', 'Chattagram'] },
   { name: 'Dhaka', bnName: 'ঢাকা', slug: 'dhaka' },
   { name: 'Khulna', bnName: 'খুলনা', slug: 'khulna' },
   { name: 'Mymensingh', bnName: 'ময়মনসিংহ', slug: 'mymensingh' },
@@ -128,6 +128,7 @@ const BD_DIVISIONS = [
   { name: 'Sylhet', bnName: 'সিলেট', slug: 'sylhet' },
 ]
 const locationLoading = ref(false)
+let locationRequestId = 0
 const divisionOpen = ref(false)
 const districtOpen = ref(false)
 const areaOpen = ref(false)
@@ -176,34 +177,62 @@ function normalizeLocationName(value: unknown) {
 }
 
 async function loadDivisionLocations(value: string) {
+  const requestId = ++locationRequestId
   const division = BD_DIVISIONS.find(item =>
-    [item.name, item.bnName].some(name => normalizeLocationName(name) === normalizeLocationName(value)),
+    [item.name, item.bnName, ...((item as any).aliases || [])]
+      .some(name => normalizeLocationName(name) === normalizeLocationName(value)),
   )
   selectedDivisionData.value = null
   locationDataError.value = ''
-  if (!division) return
+  if (!division) {
+    locationLoading.value = false
+    return
+  }
 
   locationLoading.value = true
   try {
-    const data = await $fetch<any>(
-      `https://cdn.jsdelivr.net/gh/HedaetShahriar/bangladesh-locations-dataset@main/data/divisions/${division.slug}.json`,
-      { timeout: 12000 },
-    )
-    selectedDivisionData.value = data?.divisions?.[0] || null
-    if (!selectedDivisionData.value) locationDataError.value = 'Location suggestions are temporarily unavailable. You can still type your address.'
+    // Dataset filenames use official legacy spellings: Barisal and Chattagram.
+    const dataSlug = (division as any).dataSlug || division.slug
+    const sources = [
+      `https://cdn.jsdelivr.net/gh/HedaetShahriar/bangladesh-locations-dataset@main/data/divisions/${dataSlug}.json`,
+      `https://raw.githubusercontent.com/HedaetShahriar/bangladesh-locations-dataset/main/data/divisions/${dataSlug}.json`,
+    ]
+    let data: any = null
+    for (const source of sources) {
+      try {
+        data = await $fetch<any>(source, { timeout: 12000, retry: 1 })
+        if (data?.divisions?.[0]?.districts?.length) break
+        data = null
+      } catch {
+        data = null
+      }
+    }
+    if (requestId !== locationRequestId) return
+    selectedDivisionData.value = data?.divisions?.[0] || data?.division || null
+    if (!selectedDivisionData.value?.districts?.length) {
+      locationDataError.value = 'Location suggestions are temporarily unavailable. You can still type your address.'
+    }
   } catch {
-    locationDataError.value = 'Could not load location suggestions. You can still type your address manually.'
+    if (requestId === locationRequestId) {
+      locationDataError.value = 'Could not load location suggestions. You can still type your address manually.'
+    }
   } finally {
-    locationLoading.value = false
+    if (requestId === locationRequestId) locationLoading.value = false
   }
 }
 
 watch(() => form.division, async (value) => {
   const isKnownDivision = BD_DIVISIONS.some(item =>
-    [item.name, item.bnName].some(name => normalizeLocationName(name) === normalizeLocationName(value)),
+    [item.name, item.bnName, ...((item as any).aliases || [])]
+      .some(name => normalizeLocationName(name) === normalizeLocationName(value)),
   )
-  if (isKnownDivision) await loadDivisionLocations(value)
-  else selectedDivisionData.value = null
+  if (isKnownDivision) {
+    await loadDivisionLocations(value)
+  } else {
+    locationRequestId++
+    locationLoading.value = false
+    selectedDivisionData.value = null
+  }
 })
 
 watch(selectedAreaRecord, (record) => {
