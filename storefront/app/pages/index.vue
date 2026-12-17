@@ -155,7 +155,7 @@ useSeoMeta({
 
     <section class="home-benefits" aria-label="Shopping benefits">
       <div class="home-container home-benefits__grid">
-        <div><span class="home-benefit-icon"><UiIcon name="badge-check" :size="21" /></span><span><strong>{{ t('Trusted solutions', 'বিশ্বস্ত সমাধান') }}</strong><small>{{ t('For business and industry', 'ব্যবসা ও শিল্পের জন্য') }}</small></span></div>
+        <div><span class="home-benefit-icon"><UiIcon name="check" :size="21" /></span><span><strong>{{ t('Trusted solutions', 'বিশ্বস্ত সমাধান') }}</strong><small>{{ t('For business and industry', 'ব্যবসা ও শিল্পের জন্য') }}</small></span></div>
         <div><span class="home-benefit-icon"><UiIcon name="headset" :size="21" /></span><span><strong>{{ t('Expert assistance', 'বিশেষজ্ঞ সহায়তা') }}</strong><small>{{ t('Support when you need it', 'প্রয়োজনে সহায়তা') }}</small></span></div>
         <div><span class="home-benefit-icon"><UiIcon name="truck" :size="21" /></span><span><strong>{{ t('Order tracking', 'অর্ডার ট্র্যাকিং') }}</strong><small>{{ t('Stay updated on delivery', 'ডেলিভারির খবর জানুন') }}</small></span></div>
         <div><span class="home-benefit-icon"><UiIcon name="shield-check" :size="21" /></span><span><strong>{{ t('Warranty support', 'ওয়ারেন্টি সাপোর্ট') }}</strong><small>{{ t('After-sales care', 'বিক্রয়-পরবর্তী সেবা') }}</small></span></div>

@@ -8690,3 +8690,233 @@ td strong {
     background-color: var(--ms-control-bg) !important;
     color: var(--ms-text-primary) !important;
 }
+
+
+/* ==========================================================================
+   MADINA SCALE — UNIFIED ERP PREMIUM EXPERIENCE
+   Applies a consistent, theme-aware design language across all Inertia pages
+   and legacy modal implementations without changing their business logic.
+   ========================================================================== */
+:root {
+    --ms-radius-card: 18px;
+    --ms-radius-control: 11px;
+    --ms-radius-modal: 22px;
+    --ms-shadow-soft: 0 8px 26px rgba(15, 35, 55, .055);
+    --ms-shadow-hover: 0 16px 38px rgba(15, 35, 55, .095);
+    --ms-shadow-dialog: 0 28px 90px rgba(7, 17, 29, .24);
+    --ms-control-height: 42px;
+    --ms-motion: cubic-bezier(.2,.75,.25,1);
+}
+:root[data-theme='dark'] {
+    --ms-shadow-soft: 0 8px 28px rgba(0,0,0,.16);
+    --ms-shadow-hover: 0 16px 40px rgba(0,0,0,.24);
+    --ms-shadow-dialog: 0 28px 90px rgba(0,0,0,.58);
+}
+.erp-content {
+    width: min(100%, 1840px);
+    padding: clamp(14px, 1.5vw, 26px) clamp(12px, 1.6vw, 28px) 36px;
+}
+.erp-page-transition { min-height: calc(100vh - var(--topbar-height) - 30px); }
+.erp-content :where(h1) {
+    letter-spacing: -.035em;
+    font-weight: 760;
+}
+.erp-content :where(h2,h3) {
+    letter-spacing: -.022em;
+    font-weight: 700;
+}
+.erp-content :where(.page-header,.page-heading,.page-title-row,.header-row,.content-header) {
+    gap: 14px;
+}
+.erp-content :where(.page-subtitle,.page-description,.section-description,.muted) {
+    color: var(--ms-text-muted);
+}
+.erp-content :where(.card,.panel,.content-card,.settings-card,.form-card,.summary-card,.metadata-card,.state-card,.account-panel,.orders-detail-card,.preview-card,.stat-card,.kpi-card,.metric-card,.orders-metric-card) {
+    border-color: var(--ms-border) !important;
+    border-radius: var(--ms-radius-card) !important;
+    box-shadow: var(--ms-shadow-soft);
+    transition: border-color .18s var(--ms-motion), box-shadow .18s var(--ms-motion), transform .18s var(--ms-motion);
+}
+.erp-content :where(.card,.panel,.content-card,.settings-card,.form-card,.summary-card,.metadata-card,.state-card,.account-panel,.orders-detail-card,.preview-card):hover {
+    border-color: color-mix(in srgb, var(--ms-primary) 22%, var(--ms-border)) !important;
+}
+.erp-content :where(.stat-card,.kpi-card,.metric-card,.orders-metric-card):hover {
+    transform: translateY(-2px);
+    box-shadow: var(--ms-shadow-hover);
+}
+.erp-content :where(.panel-heading,.panel-head,.panel-header,.card-heading,.section-heading,.modal-header,.modal-head) {
+    border-color: var(--ms-border);
+}
+.erp-content :where(.btn,.button,.primary-button,.secondary-button,.button-primary,.button-secondary,.btn-primary,.btn-secondary,.action-btn,.text-button,.icon-btn,.icon-only-btn,.pagination-button,.pagination-btn) {
+    transition: transform .15s var(--ms-motion), box-shadow .15s var(--ms-motion), background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.erp-content :where(.btn,.button,.primary-button,.secondary-button,.button-primary,.button-secondary,.btn-primary,.btn-secondary,.action-btn) {
+    min-height: 38px;
+    border-radius: 10px;
+    font-weight: 650;
+}
+.erp-content :where(.btn-primary,.button-primary,.primary-button,.btn.primary,.button.primary) {
+    box-shadow: 0 5px 13px color-mix(in srgb, var(--ms-primary) 18%, transparent);
+}
+.erp-content :where(button:not(:disabled),[role="button"],a.btn) { cursor: pointer; }
+.erp-content :where(.btn:not(:disabled),.button:not(:disabled),.primary-button:not(:disabled),.secondary-button:not(:disabled),.btn-primary:not(:disabled),.btn-secondary:not(:disabled)):active {
+    transform: translateY(1px) scale(.99);
+}
+.erp-content :where(button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible) {
+    outline: 3px solid color-mix(in srgb, var(--ms-primary) 30%, transparent);
+    outline-offset: 2px;
+}
+.erp-content :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),select,textarea) {
+    min-height: var(--ms-control-height);
+    border-radius: var(--ms-radius-control);
+    border: 1px solid var(--ms-border-strong);
+    background: var(--ms-control-bg);
+    color: var(--ms-text-heading);
+    transition: border-color .16s ease, box-shadow .16s ease, background .16s ease;
+}
+.erp-content :where(textarea) { min-height: 96px; }
+.erp-content :where(input,select,textarea):focus {
+    border-color: var(--ms-primary);
+    box-shadow: 0 0 0 4px var(--ms-focus-ring);
+    outline: none;
+}
+.erp-content :where(label) { color: var(--ms-text-body); font-weight: 600; }
+.erp-content :where(.table-wrap,.table-container,.table-responsive) {
+    border: 1px solid var(--ms-border);
+    border-radius: 14px;
+    background: var(--ms-surface);
+    overflow: auto;
+    scrollbar-width: thin;
+}
+.erp-content :where(table) { border-collapse: separate; border-spacing: 0; width: 100%; }
+.erp-content :where(thead th,table thead th) {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--ms-table-header-bg);
+    color: var(--ms-text-body);
+    font-size: 11px;
+    font-weight: 750;
+    letter-spacing: .045em;
+    text-transform: uppercase;
+    border-bottom: 1px solid var(--ms-border);
+    white-space: nowrap;
+}
+.erp-content :where(td,th) { border-color: var(--ms-border); }
+.erp-content :where(tbody tr) { transition: background-color .13s ease; }
+.erp-content :where(tbody tr:hover) { background: var(--ms-table-row-hover); }
+.erp-content :where(.empty-state,.state-panel,.loading-card) {
+    border: 1px dashed var(--ms-border-strong);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--ms-surface-muted) 70%, transparent);
+}
+.erp-content :where(.badge,.status,.pill,.chip) { border-radius: 999px; font-weight: 650; }
+
+/* All existing modal/dialog families receive the same premium shell. */
+.erp-content :where(
+    .modal,.modal-panel,.module-modal,.role-modal,.stock-modal,.location-modal,
+    .crm-modal,.detail-modal,.activity-modal,.profile-modal,.product-details-modal,
+    .delete-modal,.orders-dialog,.crm-dialog,.dialog-panel,.modal-content,
+    .restock-modal,.transfer-modal,.provider-modal
+) {
+    border: 1px solid var(--ms-border) !important;
+    border-radius: var(--ms-radius-modal) !important;
+    background: var(--ms-surface) !important;
+    color: var(--ms-text-heading);
+    box-shadow: var(--ms-shadow-dialog) !important;
+    overflow: hidden;
+    max-width: min(96vw, 900px);
+}
+.erp-content :where(
+    .modal-backdrop,.modal-overlay,.overlay,.backdrop,.delete-backdrop,
+    .delete-modal-backdrop,.orders-overlay,.crm-overlay
+) {
+    background: rgba(5, 13, 23, .58) !important;
+    backdrop-filter: blur(9px) saturate(115%);
+    -webkit-backdrop-filter: blur(9px) saturate(115%);
+}
+.erp-content :where(.modal-header,.modal-head,.modal-heading,.modal-titlebar,.dialog-header) {
+    padding: 20px 24px;
+    border-bottom: 1px solid var(--ms-border);
+    background: color-mix(in srgb, var(--ms-surface-muted) 64%, var(--ms-surface));
+}
+.erp-content :where(.modal-body,.dialog-body,.orders-dialog-body) { padding: 22px 24px; }
+.erp-content :where(.modal-footer,.modal-foot,.modal-actions,.dialog-footer,.orders-dialog-footer) {
+    padding: 16px 24px;
+    border-top: 1px solid var(--ms-border);
+    background: var(--ms-surface-muted);
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 10px;
+}
+.erp-content :where(.modal-close,.close-btn,.dialog-close) {
+    border: 1px solid var(--ms-border);
+    border-radius: 10px;
+    background: var(--ms-surface);
+    color: var(--ms-text-body);
+    transition: background .15s ease, color .15s ease, transform .15s ease;
+}
+.erp-content :where(.modal-close,.close-btn,.dialog-close):hover {
+    background: var(--ms-surface-soft);
+    color: var(--ms-text-heading);
+    transform: rotate(4deg);
+}
+.erp-content :where(.modal input,.modal select,.modal textarea,.modal-panel input,.modal-panel select,.modal-panel textarea,.dialog-panel input,.dialog-panel select,.dialog-panel textarea) {
+    border-radius: 10px;
+    background: var(--ms-control-bg);
+    color: var(--ms-text-heading);
+    border-color: var(--ms-border-strong);
+}
+.erp-content :where(.modal label,.modal-panel label,.dialog-panel label) {
+    color: var(--ms-text-body);
+    font-size: 12px;
+    font-weight: 700;
+}
+.erp-content :where(.modal .btn,.modal .button,.modal-panel .btn,.dialog-panel .btn) { min-height: 40px; }
+
+/* Dark mode consistency for page-specific components that predate semantic tokens. */
+:root[data-theme='dark'] .erp-content :where(
+    .card,.panel,.content-card,.settings-card,.form-card,.summary-card,.metadata-card,
+    .state-card,.account-panel,.orders-detail-card,.preview-card,.table-wrap,
+    .table-container,.table-responsive,.modal,.modal-panel,.module-modal,.role-modal,
+    .stock-modal,.location-modal,.crm-modal,.detail-modal,.activity-modal,.profile-modal,
+    .product-details-modal,.delete-modal,.orders-dialog,.dialog-panel,.modal-content
+) {
+    background-color: var(--ms-surface) !important;
+    color: var(--ms-text-heading);
+    border-color: var(--ms-border) !important;
+}
+:root[data-theme='dark'] .erp-content :where(.modal-header,.modal-head,.modal-footer,.modal-foot,.modal-actions) {
+    background: var(--ms-surface-muted) !important;
+    border-color: var(--ms-border) !important;
+}
+:root[data-theme='dark'] .erp-content :where(thead th) {
+    background: var(--ms-table-header-bg) !important;
+    color: var(--ms-text-body);
+}
+@media (max-width: 768px) {
+    .erp-content { padding: 12px 10px 26px; }
+    .erp-content :where(.modal,.modal-panel,.module-modal,.role-modal,.stock-modal,.location-modal,.crm-modal,.detail-modal,.activity-modal,.profile-modal,.product-details-modal,.delete-modal,.orders-dialog,.dialog-panel) {
+        width: min(96vw, 100%) !important;
+        max-width: 96vw;
+        max-height: calc(100dvh - 24px);
+        overflow: auto;
+        border-radius: 17px !important;
+    }
+    .erp-content :where(.modal-header,.modal-head,.modal-heading,.modal-titlebar,.dialog-header) { padding: 16px; }
+    .erp-content :where(.modal-body,.dialog-body,.orders-dialog-body) { padding: 16px; }
+    .erp-content :where(.modal-footer,.modal-foot,.modal-actions,.dialog-footer,.orders-dialog-footer) {
+        padding: 13px 16px;
+        flex-wrap: wrap;
+    }
+    .erp-content :where(.table-wrap,.table-container,.table-responsive) { max-width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .erp-content :where(*), .erp-content :where(*::before,*::after) {
+        scroll-behavior: auto !important;
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important;
+    }
+}

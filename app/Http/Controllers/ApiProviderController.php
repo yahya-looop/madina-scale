@@ -38,16 +38,23 @@ class ApiProviderController extends Controller
     public function update(Request $request, ApiProvider $apiProvider): JsonResponse
     {
         $data = $this->validated($request, $apiProvider);
-        if (empty($data['credentials'] ?? [])) {
-            unset($data['credentials']);
+        $existingCredentialsValue = $apiProvider->getAttribute('credentials');
+        $existingCredentials = is_array($existingCredentialsValue) ? $existingCredentialsValue : [];
+        $submittedCredentials = $data['credentials'] ?? [];
+        $removeCredentials = $data['remove_credentials'] ?? [];
+        unset($data['remove_credentials']);
+
+        $mergedCredentials = array_merge(
+            $existingCredentials,
+            array_filter($submittedCredentials, fn ($value) => $value !== null && $value !== ''),
+        );
+        foreach ($removeCredentials as $key) {
+            unset($mergedCredentials[$key]);
+        }
+        if ($mergedCredentials !== $existingCredentials || array_key_exists('credentials', $data)) {
+            $data['credentials'] = $mergedCredentials;
         } else {
-            $existingCredentialsValue = $apiProvider->getAttribute('credentials');
-            $existingCredentials = is_array($existingCredentialsValue) ? $existingCredentialsValue : [];
-            $submittedCredentials = $data['credentials'];
-            $data['credentials'] = array_merge(
-                $existingCredentials,
-                array_filter($submittedCredentials, fn ($value) => $value !== null && $value !== ''),
-            );
+            unset($data['credentials']);
         }
         $old = $this->auditPayload($apiProvider);
         $apiProvider->update($data);
@@ -85,6 +92,8 @@ class ApiProviderController extends Controller
             'base_url' => ['required', 'url', 'max:2048'],
             'auth_type' => ['required', Rule::in(['none', 'api_key', 'bearer', 'basic', 'oauth2', 'custom'])],
             'credentials' => ['sometimes', 'array'],
+            'remove_credentials' => ['sometimes', 'array'],
+            'remove_credentials.*' => ['string', 'max:120', 'regex:/^[a-zA-Z0-9_\-]+$/'],
             'credentials.*' => ['nullable', 'string', 'max:4000'],
             'config' => ['sometimes', 'array'],
             'config.*' => ['nullable', 'string', 'max:4000'],
