@@ -35,4 +35,27 @@ return [
         ],
     ],
 
+
+    'marketing' => [ 
+        'gtm_id' => env('NUXT_PUBLIC_GTM_ID'), 
+        'environment' => env('MARKETING_MEASUREMENT_ENV', env('APP_ENV', 'production')), 
+    ],
+
+    'ga4' => [
+        'measurement_id' => env('GA4_MEASUREMENT_ID'),
+        'api_secret' => env('GA4_API_SECRET'),
+    ],
+
+    'google_ads' => [
+        'conversion_id' => env('GOOGLE_ADS_CONVERSION_ID'),
+        'purchase_label' => env('GOOGLE_ADS_PURCHASE_LABEL'),
+    ],
+
+    'meta' => [
+        'pixel_id' => env('META_PIXEL_ID'),
+        'access_token' => env('META_CAPI_ACCESS_TOKEN'),
+        'test_event_code' => env('META_TEST_EVENT_CODE'), 
+        'graph_api_version' => env('META_GRAPH_API_VERSION', 'v25.0'),
+    ],
+
 ];

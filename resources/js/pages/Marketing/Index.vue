@@ -7,6 +7,7 @@ const props = defineProps<{ view: string }>();
 const campaigns = ref<any[]>([]),
     coupons = ref<any[]>([]),
     metrics = ref<any[]>([]),
+    measurementHealth = ref<any>(null),
     loading = ref(false),
     error = ref('');
 async function api(method: string, url: string, data?: any) {
@@ -67,14 +68,16 @@ async function load() {
     loading.value = true;
     error.value = '';
     try {
-        const [c, o, a] = await Promise.all([
+        const [c, o, a, health] = await Promise.all([
             api('GET', '/api/v1/backend/marketing/campaigns'),
             api('GET', '/api/v1/backend/marketing/coupons'),
             api('GET', '/api/v1/backend/marketing/analytics'),
+            api('GET', '/api/v1/backend/marketing/measurement-health'),
         ]);
         campaigns.value = c.data?.data ?? [];
         coupons.value = o.data ?? [];
         metrics.value = a.data ?? [];
+        measurementHealth.value = health;
     } catch (e: any) {
         error.value =
             e.response?.data?.message || 'Unable to load marketing data.';
@@ -310,6 +313,42 @@ onMounted(load);
                             m.v.toLocaleString()
                         }}</strong>
                     </article>
+                </section>
+                <section v-if="view === 'overview' && measurementHealth" class="space-y-3 rounded-xl border bg-white p-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h2 class="font-bold text-slate-900">Google & Meta measurement health</h2>
+                            <p class="text-xs text-slate-500">Provider configuration and durable conversion delivery status.</p>
+                        </div>
+                        <button class="rounded-lg border px-3 py-1.5 text-xs font-semibold" @click="load">Refresh status</button>
+                    </div>
+                    <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                        <article v-for="provider in [
+                            { key: 'gtm', label: 'Google Tag Manager' },
+                            { key: 'ga4', label: 'Google Analytics 4' },
+                            { key: 'google_ads', label: 'Google Ads' },
+                            { key: 'meta', label: 'Meta Pixel / CAPI' },
+                        ]" :key="provider.key" class="rounded-lg border p-3">
+                            <p class="text-xs text-slate-500">{{ provider.label }}</p>
+                            <strong :class="measurementHealth.providers?.[provider.key]?.configured ? 'text-emerald-700' : 'text-amber-700'">
+                                {{ measurementHealth.providers?.[provider.key]?.configured ? 'Configured' : 'Needs configuration' }}
+                            </strong>
+                        </article>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                        <div v-for="status in [
+                            { key: 'pending', label: 'Pending' },
+                            { key: 'processing', label: 'Processing' },
+                            { key: 'delivered', label: 'Delivered' },
+                            { key: 'failed', label: 'Failed' },
+                            { key: 'skipped', label: 'Skipped' },
+                            { key: 'revoked', label: 'Revoked' },
+                        ]" :key="status.key" class="rounded-lg bg-slate-50 p-3">
+                            <p class="text-xs text-slate-500">{{ status.label }}</p>
+                            <strong class="text-xl">{{ measurementHealth.outbox?.[status.key] || 0 }}</strong>
+                        </div>
+                    </div>
+                    <p class="text-xs text-slate-500">Last successful delivery: {{ measurementHealth.last_delivery_at || 'No delivery yet' }}. Events marked skipped can be retried after provider credentials are configured.</p>
                 </section>
                 <div class="overflow-x-auto rounded-xl border bg-white">
                     <table class="w-full text-left text-sm">

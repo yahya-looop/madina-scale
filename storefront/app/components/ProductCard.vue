@@ -15,6 +15,7 @@ type Product = {
 
 const props = defineProps<{ product: Product }>()
 const { add } = useStorefrontCart()
+const marketing = useMarketingTracking()
 const adding = ref(false)
 const added = ref(false)
 const message = ref('')
@@ -34,6 +35,18 @@ const money = (value: number | string | null | undefined) => {
   return Number.isFinite(amount) ? `৳${amount.toLocaleString('en-BD', { maximumFractionDigits: 2 })}` : 'Contact for price'
 }
 
+function selectProduct() {
+  marketing.track('select_item', {
+    item_list_name: 'Product catalogue',
+    items: [{
+      item_id: String(props.product.default_variant_id || props.product.id),
+      item_name: props.product.name,
+      item_category: props.product.category || undefined,
+      price: Number(props.product.price || 0),
+    }],
+  })
+}
+
 async function addToCart() {
   if (!props.product.default_variant_id || props.product.in_stock === false || adding.value) return
   adding.value = true
@@ -41,6 +54,11 @@ async function addToCart() {
   message.value = ''
   try {
     await add(props.product.default_variant_id, 1)
+    marketing.track('add_to_cart', {
+      currency: 'BDT',
+      value: Number(props.product.price || 0),
+      items: [{ item_id: String(props.product.default_variant_id), item_name: props.product.name, price: Number(props.product.price || 0), quantity: 1 }],
+    })
     added.value = true
     message.value = `${props.product.name} added to your cart.`
   } catch (cause: any) {
@@ -53,7 +71,7 @@ async function addToCart() {
 
 <template>
   <article class="product-card">
-    <NuxtLink :to="`/products/${product.slug}`" class="product-card__media">
+    <NuxtLink :to="`/products/${product.slug}`" class="product-card__media" @click="selectProduct">
       <span v-if="discountPercent" class="product-card__badge">-{{ discountPercent }}%</span>
       <StorefrontImage
         :src="product.image_url"
@@ -68,7 +86,7 @@ async function addToCart() {
     </NuxtLink>
     <div class="product-card__body">
       <p v-if="product.category" class="product-card__category">{{ product.category }}</p>
-      <h3 class="product-card__name"><NuxtLink :to="`/products/${product.slug}`">{{ product.name }}</NuxtLink></h3>
+      <h3 class="product-card__name"><NuxtLink :to="`/products/${product.slug}`" @click="selectProduct">{{ product.name }}</NuxtLink></h3>
       <div class="product-card__price-row">
         <strong class="product-card__price">{{ money(product.price) }}</strong>
         <del v-if="hasDiscount" class="product-card__regular-price">{{ money(product.regular_price) }}</del>

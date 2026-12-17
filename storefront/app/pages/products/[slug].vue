@@ -64,7 +64,8 @@ const { data: response, error, refresh } = await useFetch<ProductResponse>(
   { key: `storefront-product-detail-${String(route.params.slug)}` }
 );
 const product = computed(() => response.value?.data ?? null);
-const { add, error: cartError } = useStorefrontCart();
+const { add, error: cartError } = useStorefrontCart()
+const marketing = useMarketingTracking();
 const adding = ref(false);
 const added = ref(false);
 const quantity = ref(1);
@@ -220,12 +221,32 @@ const detailRows = computed(() => {
   ].filter((row) => Boolean(row.value));
 });
 const variantAttributes = computed(() => selectedVariant.value?.attributes ?? []);
+watch(product, (item) => {
+  if (!item) return
+  marketing.track('view_item', {
+    currency: 'BDT',
+    value: Number(selectedVariant.value?.price || item.price || 0),
+    items: [{
+      item_id: String(selectedVariant.value?.sku || selectedVariant.value?.id || item.id),
+      item_name: item.name,
+      item_category: item.category || undefined,
+      price: Number(selectedVariant.value?.price || item.price || 0),
+      quantity: 1,
+    }],
+  })
+}, { immediate: true })
+
 async function addToCart(goToCart = false) {
   if (!selectedVariant.value || selectedVariant.value.in_stock === false || adding.value || buyNowLoading.value) return;
   adding.value = true;
   added.value = false;
   try {
     await add(selectedVariant.value.id, quantity.value);
+    marketing.track('add_to_cart', {
+      currency: 'BDT',
+      value: Number(selectedVariant.value.price || 0) * quantity.value,
+      items: [{ item_id: String(selectedVariant.value.id), item_name: product.value?.name || 'Product', price: Number(selectedVariant.value.price || 0), quantity: quantity.value }],
+    })
     added.value = true;
     if (goToCart) await navigateTo("/cart");
   } catch {
@@ -240,6 +261,11 @@ async function buyNow() {
   added.value = false;
   try {
     await add(selectedVariant.value.id, quantity.value);
+    marketing.track('add_to_cart', {
+      currency: 'BDT',
+      value: Number(selectedVariant.value.price || 0) * quantity.value,
+      items: [{ item_id: String(selectedVariant.value.id), item_name: product.value?.name || 'Product', price: Number(selectedVariant.value.price || 0), quantity: quantity.value }],
+    })
     added.value = true;
     await navigateTo("/checkout");
   } catch {

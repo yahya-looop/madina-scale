@@ -15,6 +15,7 @@ type Product = {
 
 const route = useRoute()
 const config = useRuntimeConfig()
+const marketing = useMarketingTracking()
 const category = computed(() => String(route.query.category ?? ''))
 const query = computed(() => String(route.query.q ?? ''))
 const page = computed(() => Math.max(1, Number(route.query.page ?? 1) || 1))
@@ -42,6 +43,25 @@ const { data, error, refresh } = await useFetch<{ data: Product[]; current_page:
 const categoryName = computed(() => categoriesData.value?.data.find(item => item.slug === category.value)?.name || '')
 const title = computed(() => category.value ? categoryName.value || 'Category products' : query.value ? `Search results for “${query.value}”` : 'All Products')
 const paginationQuery = (nextPage: number) => ({ ...route.query, page: nextPage })
+
+watch(data, (result) => {
+  const items = result?.data || []
+  if (!items.length) return
+  marketing.track('view_item_list', {
+    item_list_name: title.value,
+    items: items.slice(0, 20).map(item => ({
+      item_id: String(item.default_variant_id || item.id),
+      item_name: item.name,
+      item_category: item.category || undefined,
+      price: Number(item.price || 0),
+    })),
+  })
+}, { immediate: true })
+
+watch(query, (value) => {
+  if (value.trim()) marketing.track('search', { search_term: value.trim() })
+})
+
 async function submitSearch() {
   await navigateTo({ query: { ...route.query, q: searchInput.value.trim() || undefined, page: 1 } })
 }

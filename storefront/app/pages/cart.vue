@@ -1,5 +1,6 @@
 <script setup lang="ts">
 const { cart, loading, error, refresh, update, remove } = useStorefrontCart()
+const marketing = useMarketingTracking()
 
 const money = (value: number) =>
   `৳${Number(value || 0).toLocaleString('en-BD', { maximumFractionDigits: 2 })}`
@@ -11,8 +12,18 @@ const totalUnits = computed(() =>
   cart.value.items.reduce((total, item) => total + Number(item.quantity || 0), 0),
 )
 
-onMounted(() => {
-  refresh().catch(() => undefined)
+onMounted(async () => {
+  await refresh().catch(() => undefined)
+  marketing.track('view_cart', {
+    currency: 'BDT',
+    value: Number(cart.value.subtotal || 0),
+    items: cart.value.items.map((item: any) => ({
+      item_id: String(item.variant_id || ''),
+      item_name: String(item.product_name || 'Product'),
+      price: Number(item.price || 0),
+      quantity: Number(item.quantity || 1),
+    })),
+  })
 })
 
 useSeoMeta({
@@ -43,7 +54,13 @@ async function removeItem(variantId: number) {
   actionError.value = ''
 
   try {
+    const removed = cart.value.items.find((item: any) => Number(item.variant_id) === variantId)
     await remove(variantId)
+    if (removed) marketing.track('remove_from_cart', {
+      currency: 'BDT',
+      value: Number(removed.price || 0) * Number(removed.quantity || 1),
+      items: [{ item_id: String(variantId), item_name: String(removed.product_name || 'Product'), price: Number(removed.price || 0), quantity: Number(removed.quantity || 1) }],
+    })
   } catch (cause: any) {
     actionError.value =
       cause?.data?.message || 'We could not remove this item. Please try again.'

@@ -339,3 +339,5 @@ Artisan::command('inventory:reconcile', function (): int {
 
     return 0;
 })->purpose('Read-only reconciliation of inventory balances against immutable movement history');
+
+Schedule::command('marketing:deliver-events --limit=100')->everyFiveMinutes()->withoutOverlapping();

@@ -25,7 +25,7 @@ class SslCommerzCallbackController extends Controller
         }
 
         $attempt = StorefrontPaymentAttempt::query()
-            ->with('order:id,order_number,payment_status')
+            ->with('order:id,order_number,payment_status,grand_total,currency,marketing_event_id')
             ->where('transaction_id', (string) $request->input('tran_id'))
             ->first();
 
@@ -38,7 +38,16 @@ class SslCommerzCallbackController extends Controller
             default => $attempt?->order?->payment_status ?? 'pending',
         };
 
-        return redirect()->away($this->frontendUrl('/order-success?order='.urlencode((string) ($attempt?->order?->order_number ?? '')).'&payment='.urlencode($status).'&method=sslcommerz'));
+        $order = $attempt?->order;
+        $query = [
+            'order' => (string) ($order?->order_number ?? ''),
+            'payment' => $status,
+            'method' => 'sslcommerz',
+            'event_id' => (string) ($order?->marketing_event_id ?? ''),
+            'value' => (string) ($order?->grand_total ?? '0.00'),
+            'currency' => (string) ($order?->currency ?? 'BDT'),
+        ];
+        return redirect()->away($this->frontendUrl('/order-success?'.http_build_query($query)));
     }
 
     public function fail(Request $request, StorefrontPaymentService $payments): RedirectResponse
@@ -96,7 +105,7 @@ class SslCommerzCallbackController extends Controller
     private function returnToStorefront(Request $request): RedirectResponse
     {
         $attempt = StorefrontPaymentAttempt::query()
-            ->with('order:id,order_number,payment_status')
+            ->with('order:id,order_number,payment_status,grand_total,currency,marketing_event_id')
             ->where('transaction_id', (string) $request->input('tran_id'))
             ->first();
 
@@ -108,7 +117,16 @@ class SslCommerzCallbackController extends Controller
             default => $attempt?->order?->payment_status ?? 'pending',
         };
 
-        return redirect()->away($this->frontendUrl('/order-success?order='.urlencode((string) ($attempt?->order?->order_number ?? '')).'&payment='.urlencode($status).'&method=sslcommerz'));
+        $order = $attempt?->order;
+        $query = [
+            'order' => (string) ($order?->order_number ?? ''),
+            'payment' => $status,
+            'method' => 'sslcommerz',
+            'event_id' => (string) ($order?->marketing_event_id ?? ''),
+            'value' => (string) ($order?->grand_total ?? '0.00'),
+            'currency' => (string) ($order?->currency ?? 'BDT'),
+        ];
+        return redirect()->away($this->frontendUrl('/order-success?'.http_build_query($query)));
     }
 
     private function frontendUrl(string $path): string

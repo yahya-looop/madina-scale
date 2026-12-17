@@ -16,6 +16,11 @@ export default defineNuxtConfig({
     public: {
       // Same-origin URL: Nuxt proxies these requests to Laravel.
       apiBase: process.env.NUXT_PUBLIC_API_BASE || '/api/v1/storefront',
+      gtmId: process.env.NUXT_PUBLIC_GTM_ID || '',
+      ga4MeasurementId: process.env.NUXT_PUBLIC_GA4_MEASUREMENT_ID || '',
+      googleAdsConversionId: process.env.NUXT_PUBLIC_GOOGLE_ADS_CONVERSION_ID || '',
+      googleAdsPurchaseLabel: process.env.NUXT_PUBLIC_GOOGLE_ADS_PURCHASE_LABEL || '',
+      metaPixelId: process.env.NUXT_PUBLIC_META_PIXEL_ID || '',
       reverbAppKey: process.env.NUXT_PUBLIC_REVERB_APP_KEY || '',
       reverbHost: process.env.NUXT_PUBLIC_REVERB_HOST || 'localhost',
       reverbPort: process.env.NUXT_PUBLIC_REVERB_PORT || '8080',

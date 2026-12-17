@@ -1,5 +1,6 @@
 <script setup lang="ts">
 const route = useRoute()
+const marketing = useMarketingTracking()
 const paymentStatus = computed(() => String(route.query.payment || 'unpaid'))
 const awaitingBankVerification = computed(() => paymentStatus.value === 'awaiting_verification')
 const paymentPending = computed(() => ['pending', 'unpaid'].includes(paymentStatus.value))
@@ -38,6 +39,46 @@ async function retryOnlinePayment() {
     retryingPayment.value = false
   }
 }
+
+onMounted(() => {
+  const eventId = String(route.query.event_id || '')
+  const method = String(route.query.method || '')
+  const payment = String(route.query.payment || '')
+  const isCodOrder = method === 'cash_on_delivery'
+  const verifiedPrepaid = method === 'sslcommerz' && payment === 'paid'
+  if (!eventId || (!isCodOrder && !verifiedPrepaid)) return
+
+  let userData: Record<string, string> = {}
+  let items: Array<Record<string, any>> = []
+  const orderNumber = String(route.query.order || '')
+  try {
+    const stored = sessionStorage.getItem(`madina-enhanced-userdata:${orderNumber}`)
+    if (stored) {
+      userData = JSON.parse(stored)
+      sessionStorage.removeItem(`madina-enhanced-userdata:${orderNumber}`)
+    }
+    const storedItems = sessionStorage.getItem(`madina-purchase-items:${orderNumber}`)
+    if (storedItems) {
+      items = JSON.parse(storedItems)
+      sessionStorage.removeItem(`madina-purchase-items:${orderNumber}`)
+    }
+  } catch { /* Optional browser-side match/item data is not required for server conversion delivery. */ }
+
+  marketing.trackPurchase({
+    event_id: eventId,
+    transaction_id: orderNumber,
+    value: Number(route.query.value || 0),
+    currency: String(route.query.currency || 'BDT'),
+    user_data: userData,
+    items,
+    ecommerce: {
+      transaction_id: orderNumber,
+      value: Number(route.query.value || 0),
+      currency: String(route.query.currency || 'BDT'),
+      items,
+    },
+  })
+})
 
 useSeoMeta({
   title: 'Order received | MADINA Scale',

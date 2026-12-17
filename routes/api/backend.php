@@ -448,6 +448,7 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::put('/marketing/coupons/{coupon}', [MarketingController::class, 'updateCoupon'])->middleware('permission:system.marketing.update');
     Route::delete('/marketing/coupons/{coupon}', [MarketingController::class, 'deleteCoupon'])->middleware('permission:system.marketing.delete');
     Route::get('/marketing/analytics', [MarketingController::class, 'analytics'])->middleware('permission:system.marketing.view');
+    Route::get('/marketing/measurement-health', [MarketingController::class, 'measurementHealth'])->middleware('permission:system.marketing.view'); 
     Route::post('/marketing/campaigns/{campaign}/events', [MarketingController::class, 'track'])
         ->middleware(['permission:system.marketing.view', 'throttle:120,1']);
     Route::get('/analytics/overview', [BusinessAnalyticsController::class, 'data'])->middleware('permission:system.analytics.view');

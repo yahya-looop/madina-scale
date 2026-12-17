@@ -503,6 +503,10 @@ class StorefrontPaymentService
                 ]),
             ])->save();
 
+            if ($safe && $fullyCovered) {
+                app(\App\Services\MarketingMeasurementService::class)->recordPurchaseIfEligible($order->fresh());
+            }
+
             return $safe;
         }, 3);
     }

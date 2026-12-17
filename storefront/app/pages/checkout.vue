@@ -11,6 +11,7 @@ type CheckoutForm = {
 }
 
 const { cart: cartState, loading, error, refresh } = useStorefrontCart()
+const marketing = useMarketingTracking()
 // The cart composable may be undefined briefly during SSR/initial hydration.
 // Normalize it once so the checkout and delivery calculator always receive a safe shape.
 const cart = computed(() => {
@@ -69,6 +70,49 @@ const fieldErrors = ref<Record<string, string[]>>({})
 const orderAttemptKey = ref('')
 const money = (value: number) =>
   `৳${Number(value || 0).toLocaleString('en-BD', { maximumFractionDigits: 2 })}`
+
+const checkoutEventItems = computed(() => cart.value.items.map((item: any) => ({
+  item_id: String(item.variant_id || item.product_variant_id || ''),
+  item_name: String(item.product_name || 'Product'),
+  price: Number(item.price || 0),
+  quantity: Number(item.quantity || 1),
+})))
+
+onMounted(() => {
+  if (cart.value.items.length) {
+    marketing.track('begin_checkout', {
+      currency: 'BDT',
+      value: Number(cart.value.subtotal || 0),
+      items: checkoutEventItems.value,
+    })
+    marketing.track('add_payment_info', {
+      currency: 'BDT',
+      value: Number(cart.value.subtotal || 0),
+      payment_type: paymentMethod.value,
+      items: checkoutEventItems.value,
+    })
+  }
+})
+
+watch(() => [form.district, form.area], ([district, area], previous) => {
+  if ((district || area) && (district !== previous?.[0] || area !== previous?.[1])) {
+    marketing.track('add_shipping_info', {
+      currency: 'BDT',
+      value: Number(cart.value.subtotal || 0),
+      shipping_tier: 'standard',
+      items: checkoutEventItems.value,
+    })
+  }
+})
+
+watch(paymentMethod, (method) => {
+  marketing.track('add_payment_info', {
+    currency: 'BDT',
+    value: Number(cart.value.subtotal || 0),
+    payment_type: method,
+    items: checkoutEventItems.value,
+  })
+})
 
 // Bangladesh administrative reference data (MIT licensed).
 // Division files are loaded on demand from the maintained GitHub dataset.
@@ -241,6 +285,7 @@ function clearFieldError(field: string) {
 async function revokeCheckoutDraft(phone: string): Promise<boolean> {
   if (!phone) return true
   try {
+    await marketing.syncContext().catch(() => undefined)
     const config = useRuntimeConfig()
     const token = await $fetch<{ token: string }>(
       `${config.public.apiBase}/csrf-token`,
@@ -356,6 +401,7 @@ async function placeOrder() {
   submitting.value = true
 
   try {
+    await marketing.syncContext().catch(() => undefined)
     const config = useRuntimeConfig()
     const token = await $fetch<{ token: string }>(
       `${config.public.apiBase}/csrf-token`,
@@ -366,7 +412,7 @@ async function placeOrder() {
       orderAttemptKey.value = crypto.randomUUID()
     }
 
-    const result = await $fetch<{ data: { order_number: string; payment_status?: string | null; redirect_url?: string | null; payment_error?: string | null } }>(
+    const result = await $fetch<{ data: { order_number: string; payment_status?: string | null; redirect_url?: string | null; payment_error?: string | null; marketing_event_id?: string | null; grand_total?: string | number | null } }>(
       `${config.public.apiBase}/checkout`,
       {
         method: 'POST',
@@ -390,13 +436,27 @@ async function placeOrder() {
       },
     )
 
+    try {
+      sessionStorage.setItem(`madina-purchase-items:${result.data.order_number}`, JSON.stringify(checkoutEventItems.value))
+    } catch { /* Browser-side item details are optional; the backend remains the reporting authority. */ }
+
+    if (marketing.consent.value?.marketing && form.customer_phone && crypto?.subtle) {
+      try {
+        const normalized = normalizedPhone.value.replace(/\\D+/g, '')
+        const e164 = normalized.startsWith('0') ? `88${normalized}` : normalized
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(e164))
+        const hashedPhone = Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('')
+        sessionStorage.setItem(`madina-enhanced-userdata:${result.data.order_number}`, JSON.stringify({ sha256_phone_number: hashedPhone }))
+      } catch { /* Enhanced conversion matching is optional and must not block checkout. */ }
+    }
+
     if (paymentMethod.value === 'sslcommerz' && result.data.redirect_url) {
       window.location.assign(result.data.redirect_url)
       return
     }
 
     await navigateTo(
-      `/order-success?order=${encodeURIComponent(result.data.order_number)}&payment=${encodeURIComponent(result.data.payment_status || 'unpaid')}&method=${encodeURIComponent(paymentMethod.value)}`,
+      `/order-success?order=${encodeURIComponent(result.data.order_number)}&payment=${encodeURIComponent(result.data.payment_status || 'unpaid')}&method=${encodeURIComponent(paymentMethod.value)}&event_id=${encodeURIComponent(result.data.marketing_event_id || '')}&value=${encodeURIComponent(String(result.data.grand_total || payableTotal.value))}&currency=BDT`,
     )
     if (result.data.payment_error) {
       message.value = result.data.payment_error

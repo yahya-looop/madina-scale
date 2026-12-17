@@ -268,6 +268,12 @@ class SalesReturnService
                 'disposition_totals' => collect($returnLines)->groupBy('disposition')->map(fn ($items) => $items->sum(fn ($item) => (float) $item['quantity']))->all(),
             ]);
 
+            app(\App\Services\MarketingMeasurementService::class)->recordRefund(
+                $order,
+                (string) $total,
+                (string) $return->return_number,
+            );
+
             return $return->fresh(['items.orderItem', 'journalEntry']);
         }, 3);
     }

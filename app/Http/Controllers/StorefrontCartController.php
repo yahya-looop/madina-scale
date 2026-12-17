@@ -282,8 +282,10 @@ class StorefrontCartController extends Controller
         $addressLine = trim((string) ($data['address_line'] ?? ''));
         $district = trim((string) ($data['district'] ?? ''));
 
+        $marketingContext = app(\App\Services\MarketingMeasurementService::class)->snapshotFromSession($request);
+
         [$customer, $order, $orderAlreadyExisted] = DB::transaction(function () use (
-            $identityService, $phone, $customerName, $orders, $location, $data, $addressLine,
+            $identityService, $phone, $customerName, $orders, $location, $data, $addressLine, $marketingContext,
             $district, $deliveryQuote, $cart, $request
         ): array {
             $customer = $identityService->resolveCheckout($phone, $customerName);
@@ -304,6 +306,9 @@ class StorefrontCartController extends Controller
                 ]))), 0, 1000) ?: null,
                 'channel' => 'storefront',
                 'source_type' => 'storefront',
+                'marketing_attribution' => $marketingContext['attribution'],
+                'marketing_consent' => $marketingContext['consent'],
+                'marketing_session_hash' => hash('sha256', $request->session()->getId()),
                 'payment_method' => $data['payment_method'],
                 'payment_status' => $data['payment_method'] === 'sslcommerz' ? 'pending' : 'unpaid',
                 'payment_details' => $data['payment_method'] === 'sslcommerz' ? [
@@ -318,6 +323,14 @@ class StorefrontCartController extends Controller
                     'quantity' => $item['quantity'],
                 ])->values()->all(),
             ], null, true);
+
+            if (! $orderAlreadyExisted) {
+                $order->forceFill([
+                    'marketing_attribution' => $marketingContext['attribution'],
+                    'marketing_consent' => $marketingContext['consent'],
+                    'marketing_session_hash' => hash('sha256', $request->session()->getId()),
+                ])->save();
+            }
 
             return [$customer, $order, $orderAlreadyExisted];
         });
@@ -372,6 +385,14 @@ class StorefrontCartController extends Controller
         }
 
         $order = $order->fresh();
+        if (! $orderAlreadyExisted && $order->payment_method === 'cash_on_delivery') {
+            try {
+                app(\App\Services\MarketingMeasurementService::class)->recordPurchaseIfEligible($order);
+                $order->refresh();
+            } catch (\Throwable $exception) {
+                report($exception);
+            }
+        }
         try {
             app(\App\Services\AbandonedCheckoutService::class)->markOrdered(
                 $request->session()->getId(),
@@ -386,6 +407,7 @@ class StorefrontCartController extends Controller
         $request->session()->forget('storefront_cart');
         $request->session()->put('storefront_last_order', [
             'order_number' => $order->order_number,
+            'marketing_event_id' => $order->marketing_event_id,
             'customer_phone' => $phone,
             'grand_total' => $order->grand_total,
             'payment_method' => $order->payment_method,
@@ -412,6 +434,7 @@ class StorefrontCartController extends Controller
 
         return response()->json(['message' => 'Your order has been placed.', 'data' => [
             'order_number' => $order->order_number,
+            'marketing_event_id' => $order->marketing_event_id,
             'customer_phone' => $phone,
             'grand_total' => $order->grand_total,
             'payment_method' => $order->payment_method,

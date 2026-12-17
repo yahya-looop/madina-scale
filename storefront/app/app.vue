@@ -48,5 +48,6 @@ onMounted(applyDesign)
 <template>
   <NuxtLayout>
     <NuxtPage />
+    <MarketingConsentBanner />
   </NuxtLayout>
 </template>

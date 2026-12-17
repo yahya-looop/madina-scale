@@ -110,6 +110,42 @@ class MarketingController extends Controller
         return response()->json(['ok' => true], 201);
     }
 
+    public function measurementHealth(): JsonResponse
+    {
+        $counts = \App\Models\MarketingEventOutbox::query()
+            ->selectRaw('status, COUNT(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        return response()->json([
+            'providers' => [
+                'gtm' => ['configured' => filled(config('services.marketing.gtm_id'))],
+                'ga4' => [
+                    'configured' => filled(config('services.ga4.measurement_id')) && filled(config('services.ga4.api_secret')),
+                    'measurement_id_configured' => filled(config('services.ga4.measurement_id')),
+                    'api_secret_configured' => filled(config('services.ga4.api_secret')),
+                ],
+                'google_ads' => [
+                    'configured' => filled(config('services.google_ads.conversion_id')) && filled(config('services.google_ads.purchase_label')),
+                ],
+                'meta' => [
+                    'configured' => filled(config('services.meta.pixel_id')) && filled(config('services.meta.access_token')),
+                    'pixel_id_configured' => filled(config('services.meta.pixel_id')),
+                    'access_token_configured' => filled(config('services.meta.access_token')),
+                ],
+            ],
+            'outbox' => [
+                'pending' => (int) ($counts['pending'] ?? 0),
+                'processing' => (int) ($counts['processing'] ?? 0),
+                'failed' => (int) ($counts['failed'] ?? 0),
+                'delivered' => (int) ($counts['delivered'] ?? 0),
+                'skipped' => (int) ($counts['skipped'] ?? 0), 
+                'revoked' => (int) ($counts['revoked'] ?? 0),
+            ],
+            'last_delivery_at' => \App\Models\MarketingEventOutbox::query()->whereNotNull('delivered_at')->max('delivered_at'),
+        ]);
+    }
+
     public function analytics(): JsonResponse
     {
         $rows = MarketingCampaign::query()->withCount(['events as impressions_count' => fn ($q) => $q->where('event_type', 'impression'), 'events as clicks_count' => fn ($q) => $q->where('event_type', 'click'), 'events as conversions_count' => fn ($q) => $q->where('event_type', 'conversion')])->withSum(['events as conversion_value' => fn ($q) => $q->where('event_type', 'conversion')], 'value')->latest()->get();
