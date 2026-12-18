@@ -18,6 +18,7 @@ const { add } = useStorefrontCart()
 const marketing = useMarketingTracking()
 const adding = ref(false)
 const added = ref(false)
+const buyingNow = ref(false)
 const message = ref('')
 const hasDiscount = computed(() =>
   Boolean(props.product.has_flash_sale) &&
@@ -67,6 +68,25 @@ async function addToCart() {
     adding.value = false
   }
 }
+
+async function buyNow() {
+  if (!props.product.default_variant_id || props.product.in_stock === false || buyingNow.value) return
+  buyingNow.value = true
+  message.value = ''
+  try {
+    await add(props.product.default_variant_id, 1)
+    marketing.track('add_to_cart', {
+      currency: 'BDT',
+      value: Number(props.product.price || 0),
+      items: [{ item_id: String(props.product.default_variant_id), item_name: props.product.name, price: Number(props.product.price || 0), quantity: 1 }],
+    })
+    await navigateTo('/checkout')
+  } catch (cause: any) {
+    message.value = cause?.data?.message || 'Unable to start checkout. Please try again.'
+  } finally {
+    buyingNow.value = false
+  }
+}
 </script>
 
 <template>
@@ -93,15 +113,35 @@ async function addToCart() {
       </div>
       <p v-if="product.stock_status === 'in_stock'" class="mt-2 text-xs font-semibold text-emerald-700">In stock</p>
       <p v-else-if="product.stock_status === 'out_of_stock'" class="mt-2 text-xs font-semibold text-rose-700">Currently out of stock</p>
-      <button
-        class="btn-primary product-card__action"
-        type="button"
-        :disabled="!product.default_variant_id || product.in_stock === false || adding"
-        @click="addToCart"
-      >
-        {{ adding ? 'Adding…' : added ? 'Added to cart' : product.in_stock === false ? 'Out of stock' : product.default_variant_id ? 'Add to cart' : 'Unavailable' }}
-      </button>
+      <div class="product-card__actions">
+        <button
+          class="product-card__buy-now"
+          type="button"
+          :disabled="!product.default_variant_id || product.in_stock === false || buyingNow"
+          @click="buyNow"
+        >
+          {{ buyingNow ? 'Opening checkout…' : 'Buy Now' }}
+        </button>
+        <button
+          class="btn-primary product-card__action"
+          type="button"
+          :disabled="!product.default_variant_id || product.in_stock === false || adding"
+          @click="addToCart"
+        >
+          {{ adding ? 'Adding…' : added ? 'Added to cart' : product.in_stock === false ? 'Out of stock' : product.default_variant_id ? 'Add to Cart' : 'Unavailable' }}
+        </button>
+      </div>
       <p v-if="message" class="product-card__feedback" :class="{ 'is-error': !added }" role="status">{{ message }}</p>
     </div>
   </article>
 </template>
+
+<style scoped>
+.product-card__actions{display:grid;gap:7px;margin-top:10px}
+.product-card__actions button{width:100%;min-height:36px;border-radius:9px;font-size:12px;font-weight:800}
+.product-card__buy-now{border:1px solid #086b3d;background:#086b3d;color:#fff;transition:transform .16s ease,box-shadow .16s ease}
+.product-card__buy-now:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 5px 14px #086b3d25}
+.product-card__buy-now:disabled{opacity:.55;cursor:not-allowed}
+.product-card__actions .product-card__action{margin-top:0;border:1px solid #078744;background:#fff;color:#078744}
+.product-card__actions .product-card__action:hover:not(:disabled){background:#effaf3}
+</style>

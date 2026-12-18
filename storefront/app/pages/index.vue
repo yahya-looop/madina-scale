@@ -1,300 +1,310 @@
 <script setup lang="ts">
-type Category = {
-  id: number
-  name: string
-  slug: string
-  image_url: string | null
-  children?: Category[]
-}
-type Product = {
-  id: number
-  name: string
-  slug: string
-  category: string | null
-  image_url: string | null
-  price: number | string | null
-  regular_price: number | string | null
-  has_flash_sale: boolean
-  default_variant_id: number | null
-  in_stock?: boolean | null
-  stock_status?: 'in_stock' | 'out_of_stock' | 'untracked'
-}
-type Banner = {
-  id: number
-  title: string
-  image_url: string
-  alt_text: string | null
-  link_url: string | null
-  placement: string
-}
-type FlashSaleItem = {
-  id: number
-  product_name: string
-  product_slug: string
-  image_url?: string | null
-  regular_price: number | string
-  sale_price: number | string
-}
-type FlashSale = {
-  id: number
-  title: string
-  slug: string
-  tagline: string | null
-  description: string | null
-  banner_image: string | null
-  ends_at: string
-  items: FlashSaleItem[]
+import type { UiIconName } from '../types/icons'
+type Banner = { id: number; title: string; image_url: string; alt_text: string | null; link_url: string | null; placement: string }
+type Product = { id: number; name: string; slug: string; category: string | null; image_url: string | null; price: number | string | null; regular_price: number | string | null; has_flash_sale: boolean; default_variant_id: number | null; in_stock?: boolean | null; stock_status?: 'in_stock' | 'out_of_stock' | 'untracked' }
+type FlashSaleItem = { id: number; product_variant_id: number; product_name: string; product_slug: string; image_url?: string | null; regular_price: number | string; sale_price: number | string; quantity_remaining?: number | null }
+type FlashSale = { id: number; title: string; slug: string; tagline: string | null; description: string | null; banner_image: string | null; starts_at: string; ends_at: string; items: FlashSaleItem[] }
+type HomepageSettings = {
+  hero_image_url: string; hero_title: string; hero_description: string
+  primary_cta_label: string; primary_cta_url: string; secondary_cta_label: string; secondary_cta_url: string
+  show_trust_highlights: boolean; show_flash_sales: boolean; show_featured_products: boolean
+  flash_sales_title: string; featured_products_title: string; featured_products_description: string; featured_products_limit: number
+  trust_highlights: { title: string; subtitle: string; icon: UiIconName }[]
+  commitment_title: string; commitment_description: string; commitment_link_label: string; commitment_link_url: string
+  why_title: string; why_points: string[]
+  support_title: string; support_description: string; support_cta_label: string; support_cta_url: string
 }
 type ListResponse<T> = { data: T[]; current_page?: number; last_page?: number; total?: number }
-
 const config = useRuntimeConfig()
 const { locale, t } = useStorefrontLocale()
 const marketing = useMarketingTracking()
+const now = ref(Date.now())
+const activeBannerIndex = ref(0)
+let countdownTimer: ReturnType<typeof setInterval> | undefined
+let bannerTimer: ReturnType<typeof setInterval> | undefined
 
-const { data: bannerResponse } =
+const defaultHomepage: HomepageSettings = {
+  hero_image_url: '', hero_title: 'Smart Weighing Solutions for a Better Tomorrow',
+  hero_description: 'Discover our wide range of digital and industrial weighing scales with advanced features.',
+  primary_cta_label: 'Shop Now', primary_cta_url: '/products',
+  secondary_cta_label: 'Watch Video', secondary_cta_url: '',
+  show_trust_highlights: true, show_flash_sales: true, show_featured_products: true,
+  flash_sales_title: 'Flash Sale', featured_products_title: 'Our Featured Products',
+  featured_products_description: 'Top selling products from Madina Scale', featured_products_limit: 5,
+  trust_highlights: [
+    { title: 'Free Delivery', subtitle: 'On Advance Payment', icon: 'truck' },
+    { title: 'Secure Payment', subtitle: 'SSL Encrypted', icon: 'credit-card' },
+    { title: '7 Days Return', subtitle: 'Easy Return Policy', icon: 'refresh-ccw' },
+    { title: '24/7 Support', subtitle: 'Always Here', icon: 'headset' },
+  ],
+  commitment_title: 'Our Commitment', commitment_description: 'Quality products, reliable service and customer satisfaction.',
+  commitment_link_label: 'Learn More', commitment_link_url: '/pages/about',
+  why_title: 'Why Choose Madina Scale?', why_points: ['Premium Quality Products', 'Competitive Pricing', 'Professional Support'],
+  support_title: 'Need Help?', support_description: 'Our support team is ready to assist you 24/7.',
+  support_cta_label: 'Contact Us', support_cta_url: '/contact',
+}
+const { data: settingsResponse } = await useFetch<{ data: { homepage?: Partial<HomepageSettings> } }>(
+  `${config.public.apiBase}/cms/site-settings`, { key: 'storefront-homepage-settings', default: () => ({ data: {} }) },
+)
+const homepage = computed<HomepageSettings>(() => ({ ...defaultHomepage, ...(settingsResponse.value?.data?.homepage ?? {}) }))
+const { data: bannerResponse, pending: bannersPending, error: bannersError, refresh: refreshBanners } =
   await useFetch<{ data: Banner[] }>(`${config.public.apiBase}/cms/banners`, {
-    key: 'storefront-homepage-banners',
-    query: { placement: 'homepage' },
-    default: () => ({ data: [] }),
-  })
-const { data: categoryResponse, pending: categoriesPending, error: categoriesError, refresh: refreshCategories } =
-  await useFetch<{ data: Category[] }>(`${config.public.apiBase}/categories`, {
-    key: 'storefront-homepage-categories',
-    default: () => ({ data: [] }),
+    key: 'storefront-homepage-banners', query: { placement: 'homepage' }, default: () => ({ data: [] }),
   })
 const { data: productResponse, pending: productsPending, error: productsError, refresh: refreshProducts } =
   await useFetch<ListResponse<Product>>(`${config.public.apiBase}/products`, {
-    key: 'storefront-homepage-new-arrivals',
-    query: { page: 1, per_page: 8, sort: 'newest' },
+    key: 'storefront-homepage-featured-products',
+    query: computed(() => ({ page: 1, per_page: Math.min(12, Math.max(1, Number(homepage.value.featured_products_limit) || 5)), sort: 'relevance' })),
     default: () => ({ data: [], current_page: 1, last_page: 1, total: 0 }),
   })
 const { data: flashResponse, pending: flashPending, error: flashError, refresh: refreshFlashSales } =
   await useFetch<{ data: FlashSale[] }>(`${config.public.apiBase}/flash-sales`, {
-    key: 'storefront-homepage-flash-sales',
-    default: () => ({ data: [] }),
+    key: 'storefront-homepage-flash-sales', default: () => ({ data: [] }),
   })
-
 const banners = computed(() => bannerResponse.value?.data ?? [])
-const categories = computed(() => categoryResponse.value?.data ?? [])
+const heroBanner = computed(() => banners.value[activeBannerIndex.value] ?? null)
+const heroImage = computed(() => heroBanner.value?.image_url || homepage.value.hero_image_url || '')
+const heroImageStyle = computed(() => heroImage.value ? { backgroundImage: `url(${JSON.stringify(heroImage.value)})` } : undefined)
+const heroTitle = computed(() => heroBanner.value?.title || homepage.value.hero_title)
+const heroTarget = computed(() => heroBanner.value?.link_url || homepage.value.primary_cta_url || '/products')
 const products = computed(() => productResponse.value?.data ?? [])
-const flashSales = computed(() => (flashResponse.value?.data ?? []).filter(sale => sale.items?.length))
-const heroBanner = computed(() => banners.value[0] ?? null)
+const flashSales = computed(() => (flashResponse.value?.data ?? []).filter(sale => sale.items?.length && new Date(sale.ends_at).getTime() > now.value))
 const featuredSale = computed(() => flashSales.value[0] ?? null)
-const saleProducts = computed(() => featuredSale.value?.items.slice(0, 4) ?? [])
+const saleProducts = computed(() => featuredSale.value?.items.slice(0, 3) ?? [])
+const saleCountdown = computed(() => {
+  if (!featuredSale.value) return { days: '00', hours: '00', minutes: '00', seconds: '00' }
+  const seconds = Math.max(0, Math.floor((new Date(featuredSale.value.ends_at).getTime() - now.value) / 1000))
+  return {
+    days: String(Math.floor(seconds / 86400)).padStart(2, '0'),
+    hours: String(Math.floor((seconds % 86400) / 3600)).padStart(2, '0'),
+    minutes: String(Math.floor((seconds % 3600) / 60)).padStart(2, '0'),
+    seconds: String(seconds % 60).padStart(2, '0'),
+  }
+})
+const heroExternal = computed(() => /^https?:\/\//i.test(heroTarget.value))
+const heroInternalTarget = computed(() => heroExternal.value ? '/products' : (heroTarget.value.startsWith('/') && !heroTarget.value.startsWith('//') ? heroTarget.value : '/products'))
+const secondCtaExternal = computed(() => /^https?:\/\//i.test(homepage.value.secondary_cta_url || ''))
+const secondCtaInternal = computed(() => (homepage.value.secondary_cta_url || '').startsWith('/') ? homepage.value.secondary_cta_url : '/products')
+const bottomSupportExternal = computed(() => /^https?:\/\//i.test(homepage.value.support_cta_url || ''))
+const bottomSupportInternal = computed(() => (homepage.value.support_cta_url || '').startsWith('/') ? homepage.value.support_cta_url : '/contact')
+const commitmentTarget = computed(() => homepage.value.commitment_link_url?.startsWith('/') ? homepage.value.commitment_link_url : '/pages/about')
+
 function money(value: number | string | null | undefined): string {
   if (value === null || value === undefined || value === '') return t('Contact for price', 'দাম জানতে যোগাযোগ করুন')
   const amount = Number(value)
   return Number.isFinite(amount) ? `৳${amount.toLocaleString(locale.value === 'bn' ? 'bn-BD' : 'en-BD', { maximumFractionDigits: 2 })}` : t('Contact for price', 'দাম জানতে যোগাযোগ করুন')
 }
-function safeBannerTarget(value: string | null): string {
-  if (!value) return '/products'
-  if (/^https?:\/\//i.test(value)) return value
-  if (value.startsWith('/') && !value.startsWith('//')) return value
-  return '/products'
+function discountPercent(regular: number | string, sale: number | string): number {
+  const r = Number(regular), s = Number(sale)
+  return Number.isFinite(r) && r > s && r > 0 ? Math.round(((r - s) / r) * 100) : 0
 }
-function bannerIsExternal(value: string | null): boolean {
-  return Boolean(value && /^https?:\/\//i.test(value))
-}
-function trackProductList(items: Product[], listName: string) {
+function trackList(items: Product[], listName: string) {
   if (!items.length) return
-  marketing.track('view_item_list', {
-    item_list_name: listName,
-    items: items.slice(0, 20).map(item => ({
-      item_id: String(item.default_variant_id || item.id),
-      item_name: item.name,
-      item_category: item.category || undefined,
-      price: Number(item.price || 0),
-    })),
-  })
+  marketing.track('view_item_list', { item_list_name: listName, items: items.slice(0, 20).map(item => ({
+    item_id: String(item.default_variant_id || item.id), item_name: item.name,
+    item_category: item.category || undefined, price: Number(item.price || 0),
+  })) })
 }
-watch(products, items => trackProductList(items, 'Homepage new arrivals'), { immediate: true })
-
+watch(products, items => trackList(items, homepage.value.featured_products_title), { immediate: true })
+function selectSaleItem(item: FlashSaleItem) {
+  marketing.track('select_item', { item_list_name: 'Homepage Flash Sale', items: [{ item_id: String(item.product_variant_id), item_name: item.product_name, price: Number(item.sale_price || 0) }] })
+}
+function selectBanner(index: number) { activeBannerIndex.value = index }
+function nextBanner() { if (banners.value.length > 1) activeBannerIndex.value = (activeBannerIndex.value + 1) % banners.value.length }
+function previousBanner() { if (banners.value.length > 1) activeBannerIndex.value = (activeBannerIndex.value - 1 + banners.value.length) % banners.value.length }
+onMounted(() => {
+  countdownTimer = setInterval(() => { now.value = Date.now() }, 1000)
+  bannerTimer = setInterval(nextBanner, 6500)
+})
+onBeforeUnmount(() => {
+  if (countdownTimer) clearInterval(countdownTimer)
+  if (bannerTimer) clearInterval(bannerTimer)
+})
 useSeoMeta({
   title: 'MADINA Scale | Professional Weighing Solutions in Bangladesh',
-  description: 'Explore digital weighing scales, commercial scales and professional weighing solutions from MADINA Scale. Shop trusted weighing products in Bangladesh.',
+  description: 'Shop digital, retail, commercial and industrial weighing scales from MADINA Scale.',
   ogTitle: 'MADINA Scale | Professional Weighing Solutions',
-  ogDescription: 'Explore digital weighing scales and professional weighing solutions from MADINA Scale.',
+  ogDescription: 'Explore trusted weighing solutions for business and industry.',
   ogType: 'website',
 })
 </script>
 
 <template>
-  <main class="home-page">
-    <section class="home-hero" aria-label="Welcome to MADINA Scale">
-      <div class="home-container home-hero__inner">
-        <div v-if="heroBanner" class="home-hero__banner">
-          <img :src="heroBanner.image_url" :alt="heroBanner.alt_text || heroBanner.title" fetchpriority="high">
-          <div class="home-hero__shade" />
-          <div class="home-hero__copy">
-            <span class="home-eyebrow">{{ t('WEIGHING A BETTER TOMORROW', 'আগামীর নির্ভুল ওজন') }}</span>
-            <h1>{{ heroBanner.title }}</h1>
-            <p>{{ t('Explore dependable weighing solutions for retail, business and industry.', 'খুচরা ব্যবসা, বাণিজ্য ও শিল্পের জন্য নির্ভরযোগ্য ওজন পরিমাপের সমাধান দেখুন।') }}</p>
-            <NuxtLink v-if="!bannerIsExternal(heroBanner.link_url)" :to="safeBannerTarget(heroBanner.link_url)" class="home-primary-cta">
-              {{ t('Explore products', 'পণ্য দেখুন') }} <UiIcon name="arrow-right" :size="17" />
-            </NuxtLink>
-            <a v-else :href="safeBannerTarget(heroBanner.link_url)" target="_blank" rel="noopener noreferrer" class="home-primary-cta">
-              {{ t('Explore products', 'পণ্য দেখুন') }} <UiIcon name="arrow-up-right" :size="17" />
-            </a>
+  <main class="ms-home">
+    <section class="ms-hero" aria-label="MADINA Scale homepage hero">
+      <div class="ms-hero__image" :style="heroImageStyle" />
+      <div class="ms-container ms-hero__content">
+        <span class="ms-eyebrow">{{ t('Premium Quality', 'প্রিমিয়াম কোয়ালিটি') }}</span>
+        <h1>{{ heroTitle }}</h1>
+        <p>{{ homepage.hero_description }}</p>
+        <div class="ms-hero__actions">
+          <a v-if="heroExternal" :href="heroTarget" target="_blank" rel="noopener noreferrer" class="ms-btn ms-btn--primary">{{ homepage.primary_cta_label }} <UiIcon name="arrow-right" :size="17" /></a>
+          <NuxtLink v-else :to="heroInternalTarget" class="ms-btn ms-btn--primary">{{ homepage.primary_cta_label }} <UiIcon name="arrow-right" :size="17" /></NuxtLink>
+          <a v-if="homepage.secondary_cta_label && secondCtaExternal" :href="homepage.secondary_cta_url" target="_blank" rel="noopener noreferrer" class="ms-btn ms-btn--play"><UiIcon name="arrow-right" :size="17" />{{ homepage.secondary_cta_label }}</a>
+          <NuxtLink v-else-if="homepage.secondary_cta_label && homepage.secondary_cta_url" :to="secondCtaInternal" class="ms-btn ms-btn--play"><UiIcon name="arrow-right" :size="17" />{{ homepage.secondary_cta_label }}</NuxtLink>
+        </div>
+      </div>
+      <template v-if="banners.length > 1">
+        <button class="ms-hero__arrow ms-hero__arrow--prev" type="button" aria-label="Previous banner" @click="previousBanner"><UiIcon name="arrow-right" :size="21" /></button>
+        <button class="ms-hero__arrow ms-hero__arrow--next" type="button" aria-label="Next banner" @click="nextBanner"><UiIcon name="arrow-right" :size="21" /></button>
+        <div class="ms-hero__dots"><button v-for="(banner,index) in banners" :key="banner.id" type="button" :aria-label="`Show banner ${index + 1}`" :class="{ active: index === activeBannerIndex }" @click="selectBanner(index)" /></div>
+      </template>
+    </section>
+
+    <section v-if="homepage.show_trust_highlights" class="ms-benefits ms-container" aria-label="Store benefits">
+      <div v-for="(benefit,index) in homepage.trust_highlights.slice(0,4)" :key="`${benefit.title}-${index}`" class="ms-benefit">
+        <span class="ms-benefit__icon"><UiIcon :name="benefit.icon || 'check'" :size="24" /></span>
+        <span><strong>{{ benefit.title }}</strong><small>{{ benefit.subtitle }}</small></span>
+      </div>
+    </section>
+
+    <section v-if="homepage.show_flash_sales && featuredSale" class="ms-flash ms-container" aria-labelledby="ms-flash-title">
+      <div class="ms-flash__intro">
+        <span class="ms-flash__bolt"><UiIcon name="zap" :size="42" /></span>
+        <h2 id="ms-flash-title">{{ homepage.flash_sales_title }}</h2>
+        <p>{{ featuredSale.tagline || featuredSale.description || t('Grab the best deals with limited time offers!', 'সীমিত সময়ের বিশেষ অফারগুলো দেখে নিন!') }}</p>
+        <div class="ms-countdown-label"><UiIcon name="history" :size="17" /> {{ t('Ends In:', 'শেষ হবে:') }}</div>
+        <div class="ms-countdown">
+          <div><strong>{{ saleCountdown.days }}</strong><small>{{ t('Days', 'দিন') }}</small></div>
+          <div><strong>{{ saleCountdown.hours }}</strong><small>{{ t('Hours', 'ঘণ্টা') }}</small></div>
+          <div><strong>{{ saleCountdown.minutes }}</strong><small>{{ t('Min', 'মিনিট') }}</small></div>
+          <div><strong>{{ saleCountdown.seconds }}</strong><small>{{ t('Sec', 'সেকেন্ড') }}</small></div>
+        </div>
+        <NuxtLink to="/flash-sales" class="ms-flash__all">{{ t('View All Flash Sales', 'সব ফ্ল্যাশ সেল দেখুন') }} <UiIcon name="arrow-right" :size="16" /></NuxtLink>
+      </div>
+      <div class="ms-flash__products">
+        <article v-for="item in saleProducts" :key="item.id" class="ms-sale-card">
+          <span class="ms-sale-card__discount" v-if="discountPercent(item.regular_price,item.sale_price)">-{{ discountPercent(item.regular_price,item.sale_price) }}%</span>
+          <NuxtLink :to="`/products/${item.product_slug}`" class="ms-sale-card__image" @click="selectSaleItem(item)">
+            <StorefrontImage :src="item.image_url || null" :alt="item.image_url ? item.product_name : ''" kind="product" label="Flash sale product" dimensions="600 × 600 px" ratio="1 / 1" :width="600" :height="600" />
+          </NuxtLink>
+          <NuxtLink :to="`/products/${item.product_slug}`" class="ms-sale-card__name">{{ item.product_name }}</NuxtLink>
+          <div class="ms-sale-card__price"><strong>{{ money(item.sale_price) }}</strong><del>{{ money(item.regular_price) }}</del></div>
+          <div class="ms-sale-card__actions">
+            <FlashSaleBuyActions :variant-id="item.product_variant_id" :product-name="item.product_name" :price="Number(item.sale_price)" />
           </div>
-        </div>
-        <div v-else class="home-hero__fallback">
-          <div class="home-hero__fallback-copy">
-            <span class="home-eyebrow">{{ t('MADINA SCALE · WEIGHING A BETTER TOMORROW', 'মদিনা স্কেল · নির্ভুল ওজন, নির্ভরতার প্রতিশ্রুতি') }}</span>
-            <h1>{{ t('Precision you can trust. Solutions built for your business.', 'নির্ভুলতায় আস্থা। আপনার ব্যবসার জন্য সঠিক সমাধান।') }}</h1>
-            <p>{{ t('Discover digital, retail and commercial weighing solutions from MADINA Scale.', 'মদিনা স্কেলের ডিজিটাল, রিটেইল ও কমার্শিয়াল ওজন মাপার পণ্য আবিষ্কার করুন।') }}</p>
-            <NuxtLink to="/products" class="home-primary-cta">{{ t('Shop all products', 'সব পণ্য দেখুন') }} <UiIcon name="arrow-right" :size="17" /></NuxtLink>
-          </div>
-          <div class="home-hero__visual" aria-hidden="true">
-            <span class="home-hero__orbit home-hero__orbit--one" />
-            <span class="home-hero__orbit home-hero__orbit--two" />
-            <span class="home-hero__scale"><UiIcon name="scale" :size="88" /></span>
-          </div>
-        </div>
+        </article>
       </div>
+      <div v-if="saleProducts.length === 0 && flashPending" class="ms-inline-state">{{ t('Loading flash sale offers…', 'ফ্ল্যাশ সেল লোড হচ্ছে…') }}</div>
     </section>
+    <section v-else-if="homepage.show_flash_sales && flashPending" class="ms-flash-placeholder ms-container"><span class="ms-flash__bolt"><UiIcon name="zap" :size="30" /></span><span>{{ t('Loading current flash sales…', 'চলমান ফ্ল্যাশ সেল খোঁজা হচ্ছে…') }}</span></section>
+    <section v-else-if="homepage.show_flash_sales && flashError" class="ms-inline-state ms-container"><span>{{ t('Flash sales could not be loaded.', 'ফ্ল্যাশ সেল লোড করা যায়নি।') }}</span><button type="button" @click="refreshFlashSales()">{{ t('Retry', 'আবার চেষ্টা করুন') }}</button></section>
 
-    <section class="home-benefits" aria-label="Shopping benefits">
-      <div class="home-container home-benefits__grid">
-        <div><span class="home-benefit-icon"><UiIcon name="check" :size="21" /></span><span><strong>{{ t('Trusted solutions', 'বিশ্বস্ত সমাধান') }}</strong><small>{{ t('For business and industry', 'ব্যবসা ও শিল্পের জন্য') }}</small></span></div>
-        <div><span class="home-benefit-icon"><UiIcon name="headset" :size="21" /></span><span><strong>{{ t('Expert assistance', 'বিশেষজ্ঞ সহায়তা') }}</strong><small>{{ t('Support when you need it', 'প্রয়োজনে সহায়তা') }}</small></span></div>
-        <div><span class="home-benefit-icon"><UiIcon name="truck" :size="21" /></span><span><strong>{{ t('Order tracking', 'অর্ডার ট্র্যাকিং') }}</strong><small>{{ t('Stay updated on delivery', 'ডেলিভারির খবর জানুন') }}</small></span></div>
-        <div><span class="home-benefit-icon"><UiIcon name="shield-check" :size="21" /></span><span><strong>{{ t('Warranty support', 'ওয়ারেন্টি সাপোর্ট') }}</strong><small>{{ t('After-sales care', 'বিক্রয়-পরবর্তী সেবা') }}</small></span></div>
+    <section v-if="homepage.show_featured_products" class="ms-featured ms-container" aria-labelledby="ms-featured-title">
+      <div class="ms-section-head">
+        <div><span class="ms-section-kicker">{{ t('MADE FOR YOUR BUSINESS', 'আপনার ব্যবসার জন্য') }}</span><h2 id="ms-featured-title">{{ homepage.featured_products_title }}</h2><p>{{ homepage.featured_products_description }}</p></div>
+        <NuxtLink to="/products" class="ms-view-all">{{ t('View All Products', 'সব পণ্য দেখুন') }} <UiIcon name="arrow-right" :size="16" /></NuxtLink>
       </div>
-    </section>
-
-    <section class="home-section home-container" aria-labelledby="home-categories-title">
-      <div class="home-section-heading">
-        <div><span class="home-section-kicker">{{ t('FIND WHAT YOU NEED', 'আপনার প্রয়োজনীয় পণ্য খুঁজুন') }}</span><h2 id="home-categories-title">{{ t('Shop by category', 'ক্যাটাগরি অনুযায়ী কিনুন') }}</h2><p>{{ t('Explore our range of weighing solutions.', 'আমাদের বিভিন্ন ধরনের ওজন পরিমাপের সমাধান দেখুন।') }}</p></div>
-        <NuxtLink to="/products" class="home-text-link">{{ t('All categories & products', 'সব ক্যাটাগরি ও পণ্য') }} <UiIcon name="arrow-right" :size="16" /></NuxtLink>
-      </div>
-      <div v-if="categories.length" class="home-category-grid">
-        <NuxtLink v-for="category in categories.slice(0, 8)" :key="category.id" :to="{ path: '/products', query: { category: category.slug } }" class="home-category-card">
-          <span class="home-category-card__image">
-            <img v-if="category.image_url" :src="category.image_url" :alt="category.name" loading="lazy">
-            <UiIcon v-else name="scale" :size="34" />
-          </span>
-          <strong>{{ category.name }}</strong>
-          <span>{{ t('Explore products', 'পণ্য দেখুন') }} <UiIcon name="arrow-right" :size="14" /></span>
-        </NuxtLink>
-      </div>
-      <div v-else-if="categoriesPending" class="home-inline-state">{{ t('Loading categories…', 'ক্যাটাগরি লোড হচ্ছে…') }}</div>
-      <div v-else-if="categoriesError" class="home-inline-state home-inline-state--error"><span>{{ t('Categories are temporarily unavailable.', 'ক্যাটাগরি আপাতত পাওয়া যাচ্ছে না।') }}</span><button type="button" @click="refreshCategories()">{{ t('Retry', 'আবার চেষ্টা করুন') }}</button></div>
-      <div v-else class="home-inline-state">{{ t('Categories will appear here when published.', 'ক্যাটাগরি প্রকাশিত হলে এখানে দেখা যাবে।') }}</div>
-    </section>
-
-    <section v-if="featuredSale" class="home-sale-section">
-      <div class="home-container">
-        <div class="home-sale-banner" :style="{ backgroundImage: featuredSale.banner_image ? `linear-gradient(90deg, rgba(5,52,32,.94), rgba(5,52,32,.58)), url('${featuredSale.banner_image.replace(/['\\]/g, '')}')` : undefined }">
-          <div><span class="home-section-kicker home-section-kicker--light"><UiIcon name="zap" :size="14" /> {{ t('LIMITED-TIME OFFERS', 'সীমিত সময়ের অফার') }}</span><h2>{{ featuredSale.title }}</h2><p>{{ featuredSale.tagline || featuredSale.description || t('Explore selected products at special prices.', 'বিশেষ দামে নির্বাচিত পণ্যগুলো দেখুন।') }}</p></div>
-          <NuxtLink to="/flash-sales" class="home-sale-cta">{{ t('View flash deals', 'ফ্ল্যাশ ডিল দেখুন') }} <UiIcon name="arrow-right" :size="16" /></NuxtLink>
-        </div>
-        <div v-if="saleProducts.length" class="home-sale-products">
-          <article v-for="item in saleProducts" :key="item.id" class="home-sale-product">
-            <NuxtLink :to="`/products/${item.product_slug}`" class="home-sale-product__image"><StorefrontImage :src="item.image_url || null" :alt="item.image_url ? item.product_name : ''" kind="product" label="Flash sale product" dimensions="600 × 600 px" ratio="1 / 1" :width="600" :height="600" /></NuxtLink>
-            <div><NuxtLink :to="`/products/${item.product_slug}`" class="home-sale-product__name">{{ item.product_name }}</NuxtLink><strong>{{ money(item.sale_price) }}</strong><del>{{ money(item.regular_price) }}</del></div>
-          </article>
-        </div>
-      </div>
-    </section>
-    <section v-else-if="flashPending" class="home-section home-container"><div class="home-inline-state">{{ t('Checking current offers…', 'চলমান অফার খোঁজা হচ্ছে…') }}</div></section>
-    <section v-else-if="flashError" class="home-section home-container"><div class="home-inline-state home-inline-state--error"><span>{{ t('Offers could not be loaded.', 'অফার লোড করা যায়নি।') }}</span><button type="button" @click="refreshFlashSales()">{{ t('Retry', 'আবার চেষ্টা করুন') }}</button></div></section>
-
-    <section class="home-section home-container" aria-labelledby="home-products-title">
-      <div class="home-section-heading">
-        <div><span class="home-section-kicker">{{ t('JUST ARRIVED', 'নতুন সংযোজন') }}</span><h2 id="home-products-title">{{ t('New arrivals', 'নতুন পণ্য') }}</h2><p>{{ t('Take a look at the latest products in our catalogue.', 'আমাদের ক্যাটালগের সর্বশেষ পণ্যগুলো দেখুন।') }}</p></div>
-        <NuxtLink to="/products?sort=newest" class="home-text-link">{{ t('View all products', 'সব পণ্য দেখুন') }} <UiIcon name="arrow-right" :size="16" /></NuxtLink>
-      </div>
-      <div v-if="products.length" class="product-grid home-product-grid">
+      <div v-if="products.length" class="ms-featured__grid">
         <ProductCard v-for="product in products" :key="product.id" :product="product" />
       </div>
-      <div v-else-if="productsPending" class="home-inline-state">{{ t('Loading latest products…', 'সর্বশেষ পণ্য লোড হচ্ছে…') }}</div>
-      <div v-else-if="productsError" class="home-inline-state home-inline-state--error"><span>{{ t('Products could not be loaded.', 'পণ্য লোড করা যায়নি।') }}</span><button type="button" @click="refreshProducts()">{{ t('Retry', 'আবার চেষ্টা করুন') }}</button></div>
-      <div v-else class="home-inline-state">{{ t('Products will appear here when published.', 'পণ্য প্রকাশিত হলে এখানে দেখা যাবে।') }} <NuxtLink to="/products">{{ t('Browse catalogue', 'ক্যাটালগ দেখুন') }}</NuxtLink></div>
+      <div v-else-if="productsPending" class="ms-inline-state">{{ t('Loading featured products…', 'পছন্দের পণ্য লোড হচ্ছে…') }}</div>
+      <div v-else-if="productsError" class="ms-inline-state"><span>{{ t('Products could not be loaded.', 'পণ্য লোড করা যায়নি।') }}</span><button type="button" @click="refreshProducts()">{{ t('Retry', 'আবার চেষ্টা করুন') }}</button></div>
+      <div v-else class="ms-inline-state">{{ t('Products will appear here when published.', 'পণ্য প্রকাশিত হলে এখানে দেখা যাবে।') }}</div>
     </section>
 
-    <section v-if="banners.length > 1" class="home-promo-section home-container" aria-label="More promotions">
-      <a v-for="banner in banners.slice(1, 3)" :key="banner.id" :href="safeBannerTarget(banner.link_url)" :target="bannerIsExternal(banner.link_url) ? '_blank' : undefined" :rel="bannerIsExternal(banner.link_url) ? 'noopener noreferrer' : undefined" class="home-promo-banner">
-        <img :src="banner.image_url" :alt="banner.alt_text || banner.title" loading="lazy">
-        <span>{{ banner.title }}</span>
-      </a>
-    </section>
-
-    <section class="home-cta-section">
-      <div class="home-container home-cta-section__inner">
-        <div><span class="home-section-kicker home-section-kicker--light">{{ t('NEED HELP CHOOSING?', 'সঠিক পণ্য বাছাইয়ে সহায়তা প্রয়োজন?') }}</span><h2>{{ t('Let’s find the right weighing solution for you.', 'আপনার প্রয়োজনের সঠিক ওজন মাপার সমাধান খুঁজে নিই।') }}</h2><p>{{ t('Talk to our team or track an existing order anytime.', 'আমাদের টিমের সঙ্গে কথা বলুন অথবা আপনার অর্ডার ট্র্যাক করুন।') }}</p></div>
-        <div class="home-cta-actions"><NuxtLink to="/contact" class="home-primary-cta">{{ t('Contact our team', 'যোগাযোগ করুন') }} <UiIcon name="arrow-right" :size="16" /></NuxtLink><NuxtLink to="/track-order" class="home-secondary-cta">{{ t('Track an order', 'অর্ডার ট্র্যাক করুন') }}</NuxtLink></div>
-      </div>
+    <section class="ms-bottom-panels ms-container">
+      <article class="ms-info-panel ms-info-panel--commit">
+        <span class="ms-info-panel__icon"><UiIcon name="handshake" :size="38" /></span>
+        <div><h3>{{ homepage.commitment_title }}</h3><p>{{ homepage.commitment_description }}</p><NuxtLink :to="commitmentTarget">{{ homepage.commitment_link_label }} <UiIcon name="arrow-right" :size="14" /></NuxtLink></div>
+      </article>
+      <article class="ms-info-panel ms-info-panel--why">
+        <span class="ms-info-panel__icon"><UiIcon name="shield-check" :size="40" /></span>
+        <div><h3>{{ homepage.why_title }}</h3><ul><li v-for="(point,index) in homepage.why_points" :key="index"><UiIcon name="check" :size="15" />{{ point }}</li></ul></div>
+      </article>
+      <article class="ms-info-panel ms-info-panel--support">
+        <span class="ms-info-panel__icon"><UiIcon name="headset" :size="40" /></span>
+        <div><h3>{{ homepage.support_title }}</h3><p>{{ homepage.support_description }}</p>
+          <a v-if="bottomSupportExternal" :href="homepage.support_cta_url" target="_blank" rel="noopener noreferrer" class="ms-support-btn">{{ homepage.support_cta_label }} <UiIcon name="arrow-right" :size="14" /></a>
+          <NuxtLink v-else :to="bottomSupportInternal" class="ms-support-btn">{{ homepage.support_cta_label }} <UiIcon name="arrow-right" :size="14" /></NuxtLink>
+        </div>
+      </article>
     </section>
   </main>
 </template>
 
 <style scoped>
-.home-page{background:#fff;color:var(--ink-900);padding-bottom:0}
-.home-container{width:min(var(--container-width,1440px),calc(100% - 64px));margin-inline:auto}
-.home-hero{padding:24px 0 0}
-.home-hero__banner,.home-hero__fallback{position:relative;isolation:isolate;display:flex;align-items:center;min-height:390px;overflow:hidden;border-radius:22px;background:linear-gradient(115deg,#064b2d,#087a48 62%,#16865a);color:#fff;box-shadow:0 18px 48px rgba(4,75,45,.14)}
-.home-hero__banner>img{position:absolute;z-index:-2;inset:0;width:100%;height:100%;object-fit:cover}
-.home-hero__shade{position:absolute;z-index:-1;inset:0;background:linear-gradient(90deg,rgba(3,42,25,.91),rgba(3,42,25,.67) 54%,rgba(3,42,25,.12))}
-.home-hero__copy,.home-hero__fallback-copy{position:relative;z-index:1;max-width:760px;padding:clamp(28px,5vw,68px)}
-.home-eyebrow,.home-section-kicker{display:inline-flex;align-items:center;gap:7px;color:var(--brand-700);font-size:10px;font-weight:900;letter-spacing:.16em}
-.home-eyebrow{color:#c8f2d9}
-.home-hero h1{max-width:760px;margin:15px 0 13px;color:#fff;font-size:clamp(32px,4.6vw,58px);font-weight:900;line-height:1.08;letter-spacing:-1.8px}
-.home-hero p{max-width:590px;margin:0 0 24px;color:#e7f5ec;font-size:15px;line-height:1.75}
-.home-primary-cta,.home-secondary-cta{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:46px;padding:0 19px;border:1px solid transparent;border-radius:999px;background:#fff;color:#075c37;font-size:13px;font-weight:850;transition:transform .18s ease,box-shadow .18s ease}
-.home-primary-cta:hover,.home-secondary-cta:hover{transform:translateY(-2px);box-shadow:0 8px 22px rgba(0,0,0,.15)}
-.home-hero__visual{position:absolute;right:7%;top:50%;display:grid;place-items:center;width:300px;aspect-ratio:1;transform:translateY(-50%)}
-.home-hero__orbit{position:absolute;aspect-ratio:1;border:1px solid rgba(255,255,255,.19);border-radius:50%}
-.home-hero__orbit--one{width:78%}.home-hero__orbit--two{width:100%}
-.home-hero__scale{display:grid;place-items:center;width:116px;height:116px;border:1px solid rgba(255,255,255,.3);border-radius:30px;background:rgba(255,255,255,.13);color:#fff;transform:rotate(-8deg);backdrop-filter:blur(10px)}
-.home-benefits{border-bottom:1px solid var(--line);background:#fbfdfb}
-.home-benefits__grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;padding-block:22px}
-.home-benefits__grid>div{display:flex;align-items:center;gap:12px;min-width:0}
-.home-benefit-icon{display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:13px;background:#eaf5ee;color:var(--brand-700)}
-.home-benefits strong,.home-benefits small{display:block}.home-benefits strong{color:var(--ink-900);font-size:12px;font-weight:850}.home-benefits small{margin-top:3px;color:var(--ink-500);font-size:10px}
-.home-section{padding-block:52px}
-.home-section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:22px}
-.home-section-heading h2{margin:7px 0 5px;color:var(--ink-900);font-size:clamp(23px,2.5vw,30px);font-weight:900;letter-spacing:-.8px}
-.home-section-heading p{margin:0;color:var(--ink-500);font-size:13px}
-.home-text-link{display:inline-flex;align-items:center;gap:7px;flex:none;color:var(--brand-700);font-size:12px;font-weight:850}
-.home-text-link:hover{text-decoration:underline}
-.home-category-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px}
-.home-category-card{display:flex;min-width:0;flex-direction:column;align-items:flex-start;gap:9px;padding:16px;border:1px solid var(--line);border-radius:15px;background:#fff;transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
-.home-category-card:hover{transform:translateY(-3px);border-color:#b9d8c3;box-shadow:0 12px 28px rgba(16,24,40,.07)}
-.home-category-card__image{display:grid;place-items:center;width:100%;aspect-ratio:1.8/1;overflow:hidden;border-radius:10px;background:#f2f7f3;color:var(--brand-700)}
-.home-category-card__image img{width:100%;height:100%;object-fit:contain;padding:8px}
-.home-category-card>strong{color:var(--ink-900);font-size:14px;font-weight:850}
-.home-category-card>span:last-child{display:inline-flex;align-items:center;gap:5px;color:var(--brand-700);font-size:11px;font-weight:800}
-.home-sale-section{padding-block:14px 46px}
-.home-sale-banner{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:176px;padding:28px 34px;border-radius:18px;background-color:#075b38;background-position:center;background-size:cover;color:#fff}
-.home-section-kicker--light{color:#c7efd7}
-.home-sale-banner h2{margin:9px 0 6px;color:#fff;font-size:clamp(23px,3vw,34px);font-weight:900}
-.home-sale-banner p{max-width:680px;margin:0;color:#e4f4e9;font-size:13px;line-height:1.65}
-.home-sale-cta{display:inline-flex;align-items:center;gap:8px;flex:none;min-height:43px;padding:0 17px;border-radius:999px;background:#fff;color:#075b38;font-size:12px;font-weight:850}
-.home-sale-products{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:15px}
-.home-sale-product{display:flex;align-items:center;gap:12px;min-width:0;padding:11px;border:1px solid var(--line);border-radius:13px;background:#fff}
-.home-sale-product__image{display:block;flex:none;width:82px;aspect-ratio:1;overflow:hidden;border-radius:9px;background:#f5f8f6}
-.home-sale-product__image :deep(.storefront-image),.home-sale-product__image :deep(.image-placeholder){width:100%;height:100%}
-.home-sale-product>div{display:flex;min-width:0;flex-direction:column;align-items:flex-start;gap:4px}
-.home-sale-product__name{display:-webkit-box;overflow:hidden;color:var(--ink-900);font-size:11px;font-weight:800;line-height:1.4;-webkit-box-orient:vertical;-webkit-line-clamp:2}
-.home-sale-product strong{color:var(--brand-700);font-size:13px;font-weight:900}
-.home-sale-product del{color:var(--ink-500);font-size:10px}
-.home-product-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
-.home-inline-state{display:flex;align-items:center;justify-content:center;gap:12px;min-height:110px;padding:22px;border:1px dashed var(--line);border-radius:14px;background:#fbfdfb;color:var(--ink-500);font-size:13px;text-align:center}
-.home-inline-state button,.home-inline-state a{color:var(--brand-700);font-weight:850;text-decoration:underline}
-.home-inline-state--error{color:#a43d35}
-.home-promo-section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding-bottom:50px}
-.home-promo-banner{position:relative;display:block;min-height:150px;overflow:hidden;border-radius:15px;background:#eaf3ed}
-.home-promo-banner::after{position:absolute;inset:0;background:linear-gradient(90deg,rgba(4,55,32,.72),rgba(4,55,32,.08));content:""}
-.home-promo-banner img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .3s ease}
-.home-promo-banner:hover img{transform:scale(1.035)}
-.home-promo-banner span{position:absolute;z-index:1;left:20px;bottom:18px;color:#fff;font-size:19px;font-weight:900}
-.home-cta-section{padding-block:38px;background:linear-gradient(110deg,#064b2d,#087a48);color:#fff}
-.home-cta-section__inner{display:flex;align-items:center;justify-content:space-between;gap:26px}
-.home-cta-section h2{max-width:700px;margin:8px 0;color:#fff;font-size:clamp(23px,3vw,34px);font-weight:900;line-height:1.2}
-.home-cta-section p{margin:0;color:#e1f3e8;font-size:13px}
-.home-cta-actions{display:flex;flex:none;flex-wrap:wrap;gap:10px}
-.home-secondary-cta{border-color:rgba(255,255,255,.45);background:transparent;color:#fff}
-@media(max-width:1000px){.home-benefits__grid{grid-template-columns:repeat(2,minmax(0,1fr))}.home-category-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.home-product-grid,.home-sale-products{grid-template-columns:repeat(3,minmax(0,1fr))}.home-hero__visual{right:3%;opacity:.55}}
-@media(max-width:720px){.home-container{width:min(100% - 32px,var(--container-width,1440px))}.home-hero{padding-top:14px}.home-hero__banner,.home-hero__fallback{min-height:340px;border-radius:16px}.home-hero__copy,.home-hero__fallback-copy{padding:26px}.home-hero h1{font-size:34px;letter-spacing:-1px}.home-hero p{font-size:13px}.home-hero__visual{right:-70px;width:220px;opacity:.25}.home-benefits__grid{gap:15px;padding-block:17px}.home-benefits__grid>div{gap:8px}.home-benefit-icon{width:36px;height:36px}.home-benefits strong{font-size:11px}.home-benefits small{font-size:9px}.home-section{padding-block:36px}.home-section-heading{align-items:flex-start}.home-section-heading h2{font-size:23px}.home-section-heading p{max-width:310px;font-size:11px}.home-text-link{font-size:10px}.home-category-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.home-category-card{padding:11px}.home-category-card>strong{font-size:12px}.home-sale-banner{align-items:flex-start;flex-direction:column;padding:23px;gap:17px}.home-sale-products,.home-product-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.home-sale-product{align-items:flex-start;flex-direction:column}.home-sale-product__image{width:100%}.home-promo-section{grid-template-columns:1fr;padding-bottom:34px}.home-cta-section__inner{align-items:flex-start;flex-direction:column}.home-cta-actions{width:100%}}
-@media(max-width:420px){.home-section-heading{flex-direction:column;gap:12px}.home-benefits__grid{grid-template-columns:repeat(2,minmax(0,1fr))}.home-sale-products,.home-product-grid{gap:9px}}
+.ms-home{--ms-green:#078744;--ms-dark:#063d2d;--ms-muted:#667085;color:#102a24;background:#fff;padding:0 0 34px}
+.ms-container{width:min(1440px,calc(100% - 40px));margin-inline:auto}
+.ms-hero{position:relative;isolation:isolate;min-height:440px;overflow:hidden;background:linear-gradient(110deg,#eaf9ef 0%,#f8fcf9 54%,#d9f5e3 100%);border-bottom:1px solid #e4f2e9}
+.ms-hero::before{position:absolute;z-index:-1;inset:0;background:radial-gradient(ellipse at 4% 15%,rgba(122,231,157,.24),transparent 34%),linear-gradient(135deg,rgba(255,255,255,.45),transparent 55%);content:"";pointer-events:none}
+.ms-hero__image{position:absolute;z-index:-2;inset:0;background-position:right center;background-size:68% 100%;background-repeat:no-repeat;transition:background-image .25s ease}
+.ms-hero::after{position:absolute;z-index:-1;inset:0;background:linear-gradient(90deg,#effaf3 0%,rgba(239,250,243,.98) 34%,rgba(239,250,243,.72) 47%,rgba(239,250,243,0) 67%);content:"";pointer-events:none}
+.ms-hero__content{position:relative;z-index:1;width:min(1440px,calc(100% - 40px));min-height:440px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:48px 5.5% 66px}
+.ms-eyebrow{display:inline-flex;align-items:center;gap:7px;padding:8px 16px;border:1px solid rgba(255,255,255,.72);border-radius:999px;background:linear-gradient(135deg,#079b50,#0a8745);color:#fff;font-size:12px;font-weight:850;letter-spacing:.02em;box-shadow:0 8px 22px rgba(7,135,68,.16)}
+.ms-hero h1{max-width:590px;margin:16px 0 14px;color:#082f26;font-size:clamp(36px,4.35vw,62px);line-height:1.02;letter-spacing:-2.1px;font-weight:950;text-wrap:balance;text-shadow:0 1px 0 rgba(255,255,255,.25)}
+.ms-hero p{max-width:490px;margin:0;color:#233f37;font-size:clamp(14px,1.25vw,17px);line-height:1.7;font-weight:520}
+.ms-hero__content>*{max-width:49%}
+.ms-hero__actions{display:flex;align-items:center;gap:14px;margin-top:20px}
+.ms-btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:48px;padding:0 22px;border-radius:999px;font-size:13px;font-weight:850;transition:transform .18s ease,box-shadow .18s ease,background .18s ease}
+.ms-btn:hover{transform:translateY(-2px);box-shadow:0 10px 24px #052c1c24}
+.ms-btn:focus-visible,.ms-hero__arrow:focus-visible,.ms-hero__dots button:focus-visible{outline:3px solid #ffcf4a;outline-offset:3px}
+.ms-btn--primary{background:#078744;color:#fff}
+.ms-btn--play{background:#ffffffd9;border:1px solid #c8e6d2;color:#064b32}
+.ms-hero__arrow{position:absolute;z-index:2;top:50%;display:grid;place-items:center;width:44px;height:44px;border:1px solid #e1eee6;border-radius:50%;background:#ffffffed;color:#08783e;box-shadow:0 8px 24px #123b2520;transform:translateY(-50%);cursor:pointer;transition:transform .18s ease,box-shadow .18s ease}
+.ms-hero__arrow:hover{transform:translateY(-50%) scale(1.07);box-shadow:0 12px 28px #123b2528}
+.ms-hero__arrow--prev{left:14px}.ms-hero__arrow--prev :deep(svg){transform:rotate(180deg)}.ms-hero__arrow--next{right:14px}
+.ms-hero__dots{position:absolute;z-index:2;bottom:18px;left:50%;display:flex;gap:9px;transform:translateX(-50%);padding:8px 12px;border:1px solid #ffffffa8;border-radius:999px;background:#ffffffa8;backdrop-filter:blur(10px)}
+.ms-hero__dots button{width:8px;height:8px;border:0;border-radius:50%;background:#aebdb6;cursor:pointer}
+.ms-hero__dots button.active{width:22px;border-radius:9px;background:#08783e}
+.ms-benefits{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin-top:14px;padding:10px 8px;border:1px solid #e6f0ea;border-radius:18px;background:#f8fbf9;box-shadow:0 4px 16px #173d2510}
+.ms-benefit{display:flex;align-items:center;gap:11px;padding:8px 18px;border-right:1px solid #e0eae4}
+.ms-benefit:last-child{border:0}
+.ms-benefit__icon{display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:50%;background:#e5f5eb;color:#078744}
+.ms-benefit strong,.ms-benefit small{display:block}
+.ms-benefit strong{font-size:13px;font-weight:850;color:#12392d}
+.ms-benefit small{margin-top:3px;color:#667085;font-size:11px}
+.ms-flash{display:grid;grid-template-columns:minmax(240px,.92fr) minmax(0,2.08fr);gap:16px;margin-top:18px;padding:18px;border-radius:20px;background:radial-gradient(circle at 12% 0%,#1baa57,#08743a 50%,#baf0c6 145%);box-shadow:0 12px 28px #07874420}
+.ms-flash__intro{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:12px 8px;color:#fff}
+.ms-flash__bolt{display:grid;place-items:center;width:48px;height:48px;border-radius:14px;background:#ffffff24;color:#ffdf36}
+.ms-flash__intro h2{margin:9px 0 5px;color:#fff;font-size:clamp(25px,2.7vw,36px);font-weight:950;letter-spacing:-.8px}
+.ms-flash__intro p{max-width:260px;margin:0;color:#e8fff0;font-size:13px;line-height:1.5}
+.ms-countdown-label{display:flex;align-items:center;gap:6px;margin-top:14px;padding:6px 10px;border-radius:8px;background:#ffdc37;color:#173b20;font-size:11px;font-weight:900}
+.ms-countdown{display:flex;gap:7px;margin-top:8px}
+.ms-countdown>div{display:flex;min-width:49px;flex-direction:column;align-items:center;padding:7px 6px;border-radius:10px;background:#fff;color:#0b5734}
+.ms-countdown strong{font-size:20px;line-height:1.1;font-weight:950}.ms-countdown small{margin-top:2px;font-size:9px;font-weight:750}
+.ms-flash__all{display:inline-flex;align-items:center;gap:7px;margin-top:14px;padding:10px 14px;border-radius:999px;background:#fff;color:#08743a;font-size:11px;font-weight:900}
+.ms-flash__products{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:stretch}
+.ms-sale-card{position:relative;display:flex;min-width:0;flex-direction:column;padding:10px;border:1px solid #e5eee8;border-radius:15px;background:#fff;box-shadow:0 6px 16px #002c1518}
+.ms-sale-card__discount{position:absolute;z-index:1;top:9px;left:9px;padding:5px 8px;border-radius:999px;background:#079b50;color:#fff;font-size:10px;font-weight:900}
+.ms-sale-card__image{display:block;width:100%;aspect-ratio:1.12;overflow:hidden;border-radius:10px;background:#f8faf9}
+.ms-sale-card__image :deep(.storefront-image),.ms-sale-card__image :deep(.image-placeholder){width:100%;height:100%}
+.ms-sale-card__name{display:-webkit-box;min-height:36px;overflow:hidden;margin-top:7px;color:#17392e;font-size:12px;font-weight:850;line-height:1.35;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.ms-sale-card__price{display:flex;align-items:baseline;gap:7px;margin:5px 0 8px}
+.ms-sale-card__price strong{color:#078744;font-size:16px;font-weight:950}
+.ms-sale-card__price del{color:#8a9690;font-size:10px}
+.ms-sale-card__actions{margin-top:auto}
+.ms-sale-card__actions :deep(.sale-actions){display:grid;gap:5px}
+.ms-sale-card__actions :deep(button){width:100%;min-height:31px;border-radius:8px;font-size:10px;font-weight:850}
+.ms-flash-placeholder{display:flex;align-items:center;gap:15px;margin-top:18px;padding:25px;border-radius:18px;background:#eaf8ef;color:#075b35;font-weight:800}
+.ms-section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin-bottom:16px}
+.ms-featured{padding-top:30px}
+.ms-section-kicker{color:#078744;font-size:10px;font-weight:900;letter-spacing:.13em}
+.ms-section-head h2{margin:5px 0 3px;color:#092f26;font-size:clamp(23px,2.5vw,31px);font-weight:950;letter-spacing:-.8px}
+.ms-section-head p{margin:0;color:#667085;font-size:12px}
+.ms-view-all{display:inline-flex;align-items:center;gap:7px;flex:none;color:#078744;font-size:12px;font-weight:900}
+.ms-featured__grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:13px}
+.ms-featured__grid :deep(.product-card){height:100%;border:1px solid #e5eee8;border-radius:15px;background:#fff;box-shadow:0 5px 16px #183c2610;overflow:hidden}
+.ms-featured__grid :deep(.product-card__media){display:block;aspect-ratio:1.1;background:#f8faf9}
+.ms-featured__grid :deep(.product-card__media .storefront-image){width:100%;height:100%}
+.ms-featured__grid :deep(.product-card__body){padding:11px}
+.ms-featured__grid :deep(.product-card__name){min-height:34px;font-size:12px;line-height:1.35}
+.ms-featured__grid :deep(.product-card__action){min-height:34px}
+.ms-bottom-panels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin-top:24px}
+.ms-info-panel{display:flex;align-items:center;gap:14px;min-width:0;padding:18px;border:1px solid #e2f0e7;border-radius:17px;background:linear-gradient(135deg,#effaf3,#e2f6e9)}
+.ms-info-panel--why{background:linear-gradient(135deg,#edf9ef,#dff5e5)}
+.ms-info-panel--support{background:linear-gradient(135deg,#e9f7f7,#e0f5ec)}
+.ms-info-panel__icon{display:grid;place-items:center;flex:none;width:64px;height:64px;border-radius:50%;background:#ffffffa8;color:#078744}
+.ms-info-panel h3{margin:0 0 6px;color:#103a2e;font-size:14px;font-weight:900}
+.ms-info-panel p{margin:0;color:#52665d;font-size:11px;line-height:1.5}
+.ms-info-panel a{display:inline-flex;align-items:center;gap:5px;margin-top:9px;color:#078744;font-size:11px;font-weight:900}
+.ms-info-panel ul{display:grid;gap:5px;margin:0;padding:0;list-style:none}
+.ms-info-panel li{display:flex;align-items:center;gap:6px;color:#496358;font-size:10px;font-weight:700}
+.ms-info-panel li :deep(svg){color:#07964b}
+.ms-support-btn{padding:7px 11px;border-radius:999px;background:#078744;color:#fff!important}
+.ms-inline-state{display:flex;align-items:center;justify-content:center;gap:10px;min-height:85px;padding:18px;border:1px dashed #cbded1;border-radius:13px;color:#667085;font-size:12px;text-align:center}
+.ms-inline-state button{color:#078744;font-weight:850;text-decoration:underline}
+@media(max-width:1050px){.ms-hero,.ms-hero__content{min-height:390px}.ms-hero__content{padding-left:5%;padding-right:5%}.ms-hero__image{background-size:64% 100%}.ms-hero h1{max-width:52%}.ms-hero p{max-width:46%}.ms-featured__grid{grid-template-columns:repeat(3,minmax(0,1fr))}.ms-benefit{padding-inline:10px}.ms-flash{grid-template-columns:1fr}.ms-flash__intro{display:grid;grid-template-columns:auto 1fr;column-gap:12px}.ms-flash__intro h2{align-self:end}.ms-flash__intro p,.ms-countdown-label,.ms-countdown,.ms-flash__all{grid-column:1/-1}}
+@media(max-width:720px){.ms-container{width:calc(100% - 24px)}.ms-hero{min-height:490px}.ms-hero__image{background-position:center bottom;background-size:100% 52%}.ms-hero::after{background:linear-gradient(180deg,#effaf3 0%,rgba(239,250,243,.98) 43%,rgba(239,250,243,.84) 55%,rgba(239,250,243,.02) 78%,rgba(239,250,243,0) 100%)}.ms-hero__content{width:100%;min-height:490px;justify-content:flex-start;padding:34px 30px 235px}.ms-hero__content>*{max-width:100%}.ms-hero h1{max-width:100%;margin:12px 0 10px;font-size:clamp(30px,8vw,40px);letter-spacing:-1.1px}.ms-hero p{max-width:100%;font-size:13px;line-height:1.55}.ms-hero__actions{flex-wrap:wrap;gap:9px;margin-top:16px}.ms-btn{min-height:42px;padding-inline:16px;font-size:12px}.ms-hero__arrow{top:61%;width:34px;height:34px}.ms-hero__arrow--prev{left:9px}.ms-hero__arrow--next{right:9px}.ms-hero__dots{bottom:12px}.ms-benefits{grid-template-columns:repeat(2,minmax(0,1fr));padding:7px}.ms-benefit{padding:8px;border-right:0}.ms-benefit__icon{width:35px;height:35px}.ms-benefit strong{font-size:11px}.ms-benefit small{font-size:9px}.ms-flash{padding:12px;gap:10px}.ms-flash__intro{padding:8px 5px}.ms-flash__products{grid-template-columns:repeat(2,minmax(0,1fr))}.ms-sale-card:last-child:nth-child(odd){display:none}.ms-sale-card{padding:7px}.ms-sale-card__name{font-size:10px}.ms-sale-card__price strong{font-size:13px}.ms-countdown>div{min-width:42px}.ms-countdown strong{font-size:17px}.ms-section-head{align-items:flex-start}.ms-section-head h2{font-size:22px}.ms-section-head p{font-size:10px}.ms-view-all{font-size:10px}.ms-featured__grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.ms-featured__grid :deep(.product-card__body){padding:8px}.ms-bottom-panels{grid-template-columns:1fr;gap:9px}.ms-info-panel{padding:14px}.ms-info-panel__icon{width:52px;height:52px}}
+@media(max-width:380px){.ms-hero{min-height:470px}.ms-hero__content{min-height:470px;padding-inline:22px;padding-bottom:220px}.ms-hero h1{font-size:29px}.ms-hero__image{background-size:100% 48%}.ms-featured__grid{gap:7px}.ms-benefit{gap:6px}.ms-benefit__icon{width:31px;height:31px}}
 </style>
