@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { usePage } from '@inertiajs/vue3';
 import Sidebar from '@/components/layout/Sidebar.vue';
 import Topbar from '@/components/layout/Topbar.vue';
@@ -15,6 +15,7 @@ interface ErpLayoutProps {
 const props = defineProps<ErpLayoutProps>();
 
 const collapsed = ref(false);
+const SIDEBAR_STORAGE_KEY = 'madina-scale-sidebar-collapsed';
 const mobileOpen = ref(false);
 const chatOpen = ref(false);
 const calendarOpen = ref(false);
@@ -24,7 +25,15 @@ function openCalendarFromDashboard(): void {
     calendarOpen.value = true;
     chatOpen.value = false;
 }
-onMounted(() => window.addEventListener('workspace:open-calendar', openCalendarFromDashboard));
+onMounted(() => {
+    collapsed.value = localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1';
+    window.addEventListener('workspace:open-calendar', openCalendarFromDashboard);
+});
+watch(collapsed, (value) => {
+    if (typeof window !== 'undefined') {
+        localStorage.setItem(SIDEBAR_STORAGE_KEY, value ? '1' : '0');
+    }
+});
 onBeforeUnmount(() => window.removeEventListener('workspace:open-calendar', openCalendarFromDashboard));
 
 const { mode, setTheme } = useTheme();

@@ -6,12 +6,13 @@ import Icon from '@/components/dashboard/Icon.vue';
 import { useAuthorization } from '@/composables/useAuthorization';
 import { primaryNavigation, type NavigationItem } from '@/config/navigation';
 
-defineProps<{ collapsed: boolean; mobileOpen: boolean }>();
+const props = defineProps<{ collapsed: boolean; mobileOpen: boolean }>();
 
 const emit = defineEmits<{ closeMobile: []; toggle: [] }>();
 const page = usePage();
 const { isDeveloper, can } = useAuthorization();
 const manualOpenGroups = ref<string[]>([]);
+const flyoutGroup = ref<string | null>(null);
 
 const appVersion = computed<string>(() => {
     const version = import.meta.env.VITE_APP_VERSION;
@@ -147,13 +148,24 @@ function isGroupOpen(item: NavigationItem): boolean {
 }
 
 function toggleGroup(item: NavigationItem): void {
-    if (!item.expandable || hasActiveChild(item)) return;
+    if (!item.expandable) return;
+
+    // In compact mode, open a floating section panel instead of hiding
+    // the child routes behind an inaccessible collapsed navigation.
+    if (props.collapsed) {
+        flyoutGroup.value = flyoutGroup.value === item.label ? null : item.label;
+        return;
+    }
+
+    flyoutGroup.value = null;
+    if (hasActiveChild(item)) return;
     manualOpenGroups.value = isGroupOpen(item)
         ? manualOpenGroups.value.filter((label) => label !== item.label)
         : [...manualOpenGroups.value, item.label];
 }
 
 function handleNavigation(): void {
+    flyoutGroup.value = null;
     emit('closeMobile');
 }
 
@@ -205,7 +217,8 @@ function itemHref(item: NavigationItem): string {
                         'has-active-child': hasActiveChild(item),
                     }"
                     type="button"
-                    :aria-expanded="isGroupOpen(item)"
+                    :title="collapsed ? item.label : undefined"
+                    :aria-expanded="collapsed ? flyoutGroup === item.label : isGroupOpen(item)"
                     :aria-controls="`sidebar-group-${item.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`"
                     @click="toggleGroup(item)"
                 >
@@ -230,6 +243,7 @@ function itemHref(item: NavigationItem): string {
                         'is-disabled': !item.href,
                     }"
                     :href="itemHref(item)"
+                    :title="collapsed ? item.label : undefined"
                     :aria-current="isPathActive(item) ? 'page' : undefined"
                     :aria-disabled="!item.href ? 'true' : undefined"
                     @click="item.href ? handleNavigation() : undefined"
@@ -272,6 +286,32 @@ function itemHref(item: NavigationItem): string {
                                     class="nav-badge nav-sub-badge"
                                     >{{ child.badge }}</span
                                 >
+                            </Link>
+                        </template>
+                    </div>
+                </Transition>
+
+                <Transition name="sidebar-flyout">
+                    <div
+                        v-if="collapsed && flyoutGroup === item.label && hasChildren(item)"
+                        class="sidebar-compact-flyout"
+                        role="group"
+                        :aria-label="`${item.label} navigation`"
+                    >
+                        <strong class="sidebar-compact-flyout-title">{{ item.label }}</strong>
+                        <template
+                            v-for="child in item.children"
+                            :key="child.label"
+                        >
+                            <Link
+                                v-if="canView(child)"
+                                class="sidebar-compact-flyout-link"
+                                :class="{ active: isPathActive(child) }"
+                                :href="itemHref(child)"
+                                @click="flyoutGroup = null; handleNavigation()"
+                            >
+                                <Icon :name="child.icon" :size="16" />
+                                <span>{{ child.label }}</span>
                             </Link>
                         </template>
                     </div>
@@ -488,6 +528,69 @@ function itemHref(item: NavigationItem): string {
     font-size: 10px;
     font-weight: 500;
     line-height: 1.2;
+}
+/* Compact icon-rail submenu, matching the reference workspace pattern. */
+.sidebar-compact-flyout {
+    position: fixed;
+    z-index: 80;
+    left: 82px;
+    width: 246px;
+    max-height: min(72vh, 620px);
+    overflow: auto;
+    padding: 12px;
+    border: 1px solid rgba(148, 163, 184, .2);
+    border-radius: 14px;
+    background: #101d2b;
+    color: #e8f0f7;
+    box-shadow: 0 18px 48px rgba(2, 8, 23, .32);
+}
+.sidebar-compact-flyout-title {
+    display: block;
+    padding: 4px 8px 10px;
+    color: #93a6b9;
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+}
+.sidebar-compact-flyout-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 39px;
+    padding: 0 9px;
+    border-radius: 9px;
+    color: #c0ccda;
+    font-size: 12px;
+    font-weight: 600;
+    text-decoration: none;
+}
+.sidebar-compact-flyout-link:hover,
+.sidebar-compact-flyout-link.active {
+    color: #fff;
+    background: rgba(9, 169, 110, .2);
+}
+.sidebar-compact-flyout-link.active {
+    box-shadow: inset 3px 0 #12c982;
+}
+.sidebar-flyout-enter-active,
+.sidebar-flyout-leave-active {
+    transition: opacity .14s ease, transform .14s ease;
+}
+.sidebar-flyout-enter-from,
+.sidebar-flyout-leave-to {
+    opacity: 0;
+    transform: translateX(-5px);
+}
+.erp-sidebar.is-mobile-open .sidebar-compact-flyout {
+    display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+    .sidebar-compact-flyout,
+    .sidebar-flyout-enter-active,
+    .sidebar-flyout-leave-active {
+        transition: none;
+    }
 }
 @media (prefers-reduced-motion: reduce) {
     .nav-chevron,
