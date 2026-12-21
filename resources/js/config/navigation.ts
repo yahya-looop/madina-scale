@@ -13,26 +13,26 @@ export const primaryNavigation: NavigationItem[] = [
     {
         label: 'Dashboard',
         href: '/backend/dashboard',
-        icon: 'dashboard',
+        icon: 'layout-dashboard',
         permission: 'system.dashboard.view',
     },
 
     {
         label: 'Sales',
-        icon: 'sales',
+        icon: 'shopping-cart',
         expandable: true,
         permission: 'system.sales.view',
         children: [
             {
                 label: 'Sales Orders',
                 href: '/backend/orders',
-                icon: 'orders',
+                icon: 'receipt-2',
                 permission: 'system.orders.view',
             },
             {
                 label: 'Sales Returns',
                 href: '/backend/sales-returns',
-                icon: 'undo-2',
+                icon: 'truck-return',
                 permission: 'system.sales_returns.view',
             },
         ],
@@ -40,7 +40,7 @@ export const primaryNavigation: NavigationItem[] = [
 
     {
         label: 'Product Management',
-        icon: 'products',
+        icon: 'box-seam',
         expandable: true,
         permission: 'system.products.view',
 
@@ -48,35 +48,35 @@ export const primaryNavigation: NavigationItem[] = [
             {
                 label: 'Products',
                 href: '/backend/products',
-                icon: 'products',
+                icon: 'cube-plus',
                 permission: 'system.products.view',
             },
 
             {
                 label: 'Categories',
                 href: '/backend/product-categories',
-                icon: 'chart-column-stacked',
+                icon: 'list-search',
                 permission: 'system.products.categories.view',
             },
 
             {
                 label: 'Brands',
                 href: '/backend/brands',
-                icon: 'brand',
+                icon: 'tag-off',
                 permission: 'system.products.brands.view',
             },
 
             {
                 label: 'Units',
                 href: '/backend/units',
-                icon: 'combine',
+                icon: 'ruler-2',
                 permission: 'system.products.units.view',
             },
 
             {
                 label: 'Attributes',
                 href: '/backend/attributes',
-                icon: 'book-heart',
+                icon: 'clipboard-text',
                 permission: 'system.products.attributes.view',
             },
         ],
@@ -84,7 +84,7 @@ export const primaryNavigation: NavigationItem[] = [
 
     {
         label: 'Inventory',
-        icon: 'inventory',
+        icon: 'building-warehouse',
         expandable: true,
         permission: 'system.inventory.view',
 
@@ -92,7 +92,7 @@ export const primaryNavigation: NavigationItem[] = [
             {
                 label: 'Stock Overview',
                 href: '/backend/inventory',
-                icon: 'boxes',
+                icon: 'box-multiple',
                 permission: 'system.inventory.view',
             },
             {
@@ -104,19 +104,19 @@ export const primaryNavigation: NavigationItem[] = [
             {
                 label: 'Stock Movements',
                 href: '/backend/inventory/movements',
-                icon: 'history',
+                icon: 'arrows-left-right',
                 permission: 'system.inventory.view',
             },
             {
                 label: 'Stock Operations',
                 href: '/backend/inventory/operations',
-                icon: 'settings-2',
+                icon: 'adjustments-alt',
                 permission: 'system.inventory.view',
             },
             {
                 label: 'Reservations',
                 href: '/backend/inventory/reservations',
-                icon: 'clipboard-list',
+                icon: 'calendar-check',
                 permission: 'system.inventory.view',
             },
         ],
@@ -124,26 +124,26 @@ export const primaryNavigation: NavigationItem[] = [
 
     {
         label: 'Customers',
-        icon: 'customers',
+        icon: 'user-square-rounded',
         expandable: true,
         permission: 'system.customers.view',
         children: [
             {
                 label: 'Customer List',
                 href: '/backend/customers',
-                icon: 'customers',
+                icon: 'user-check',
                 permission: 'system.customers.view',
             },
             {
                 label: 'Customer Groups',
                 href: '/backend/customer-groups',
-                icon: 'users',
+                icon: 'list-details',
                 permission: 'system.customers.view',
             },
             {
                 label: 'Customer Segments',
                 href: '/backend/customer-segments',
-                icon: 'filter',
+                icon: 'filter-x',
                 permission: 'system.customers.view',
             },
         ],
@@ -151,14 +151,14 @@ export const primaryNavigation: NavigationItem[] = [
 
     {
         label: 'Sales CRM',
-        icon: 'customers',
+        icon: 'list-check',
         expandable: true,
         permission: 'system.crm.leads.view',
         children: [
             {
                 label: 'Lead Management',
                 href: '/backend/sales-crm/leads',
-                icon: 'users',
+                icon: 'user-plus',
                 permission: 'system.crm.leads.view',
             },
         ],
@@ -166,7 +166,7 @@ export const primaryNavigation: NavigationItem[] = [
 
     {
         label: 'B2B & Wholesale',
-        icon: 'wholesale',
+        icon: 'building-factory',
         href: '/backend/b2b',
         permission: 'system.b2b.view',
     },
@@ -174,20 +174,20 @@ export const primaryNavigation: NavigationItem[] = [
     {
         label: 'Pricing & Promotions',
         href: '/backend/pricing',
-        icon: 'pricing',
+        icon: 'tags-off',
         permission: 'system.pricing.view',
     },
 
     {
         label: 'Accounts & Finance',
-        icon: 'wallet',
+        icon: 'building-bank',
         expandable: true,
         permission: 'system.finance.view',
         children: [
             {
                 label: 'Finance Overview',
                 href: '/backend/finance',
-                icon: 'chart-no-axes-combined',
+                icon: 'chart-infographic',
                 permission: 'system.finance.view',
             },
         ],
@@ -195,14 +195,14 @@ export const primaryNavigation: NavigationItem[] = [
 
     {
         label: 'Procurement & Suppliers',
-        icon: 'shopping-cart',
+        icon: 'shopping-bag',
         expandable: true,
         permission: 'system.procurement.view',
         children: [
             {
                 label: 'Procurement Overview',
                 href: '/backend/procurement',
-                icon: 'layout-dashboard',
+                icon: 'inbox-off',
                 permission: 'system.procurement.view',
             },
         ],
@@ -210,20 +210,20 @@ export const primaryNavigation: NavigationItem[] = [
 
     {
         label: 'Shipping & Delivery',
-        icon: 'shipping',
+        icon: 'truck-delivery',
         expandable: true,
         permission: 'system.shipping.view',
         children: [
             {
                 label: 'Delivery Dashboard',
                 href: '/backend/shipping-delivery',
-                icon: 'truck',
+                icon: 'route-square',
                 permission: 'system.shipping.view',
             },
             {
                 label: 'Delivery Partners',
                 href: '/backend/shipping-delivery/courier-providers',
-                icon: 'truck',
+                icon: 'truck-loading',
                 permission: 'system.shipping.view',
             },
         ],
@@ -232,33 +232,33 @@ export const primaryNavigation: NavigationItem[] = [
     {
         label: 'Payments',
         href: '/backend/payments',
-        icon: 'payments',
+        icon: 'credit-card',
         permission: 'system.payments.view',
     },
 
     {
         label: 'Warranty & Service',
         href: '/backend/warranty-service',
-        icon: 'service',
+        icon: 'checkup-list',
         permission: 'system.warranty.view',
     },
 
     {
         label: 'Website Management',
-        icon: 'globe',
+        icon: 'layout-grid',
         expandable: true,
         permission: 'system.content.view',
         children: [
             {
                 label: 'Website Overview',
                 href: '/backend/website',
-                icon: 'layout-dashboard',
+                icon: 'home-2',
                 permission: 'system.content.view',
             },
             {
                 label: 'Homepage Builder',
                 href: '/backend/website/homepage',
-                icon: 'panels-top-left',
+                icon: 'box-model',
                 permission: 'system.content.view',
             },
             {
@@ -276,101 +276,101 @@ export const primaryNavigation: NavigationItem[] = [
             {
                 label: 'Design System',
                 href: '/backend/website/design-system',
-                icon: 'palette',
+                icon: 'adjustments-horizontal',
                 permission: 'system.content.view',
             },
             {
                 label: 'Content Pages',
                 href: '/backend/content/pages',
-                icon: 'cms',
+                icon: 'file-pencil',
                 permission: 'system.content.view',
             },
             {
                 label: 'Media Library',
                 href: '/backend/content/media',
-                icon: 'image',
+                icon: 'photo-plus',
                 permission: 'system.content.view',
             },
             {
                 label: 'Banner Management',
                 href: '/backend/content/banners',
-                icon: 'image',
+                icon: 'photo-off',
                 permission: 'system.content.view',
             },
             {
                 label: 'Reusable Sections',
                 href: '/backend/content/sections',
-                icon: 'layout',
+                icon: 'stack-2',
                 permission: 'system.content.view',
             },
             {
                 label: 'SEO Management',
                 href: '/backend/seo',
-                icon: 'seo',
+                icon: 'scan-eye',
                 permission: 'system.seo.view',
             },
         ],
     },
     {
         label: 'Marketing',
-        icon: 'marketing',
+        icon: 'bell-ringing',
         expandable: true,
         permission: 'system.marketing.view',
         children: [
             {
                 label: 'Marketing Overview',
                 href: '/backend/marketing',
-                icon: 'dashboard',
+                icon: 'chart-dots',
                 permission: 'system.marketing.view',
             },
             {
                 label: 'Campaigns',
                 href: '/backend/marketing/campaigns',
-                icon: 'target',
+                icon: 'direction-sign',
                 permission: 'system.marketing.view',
             },
             {
                 label: 'Coupons & Offers',
                 href: '/backend/marketing/coupons',
-                icon: 'tag',
+                icon: 'receipt-tax',
                 permission: 'system.marketing.view',
             },
         ],
     },
     {
         label: 'Analytics',
-        icon: 'analytics',
+        icon: 'chart-bar',
         expandable: true,
         permission: 'system.analytics.view',
         children: [
             {
                 label: 'Analytics Overview',
                 href: '/backend/analytics',
-                icon: 'chart-column',
+                icon: 'chart-pie',
                 permission: 'system.analytics.view',
             },
             {
                 label: 'Sales Analytics',
                 href: '/backend/analytics/sales',
-                icon: 'sales',
+                icon: 'chart-line',
                 permission: 'system.analytics.view',
             },
             {
                 label: 'Website Analytics',
                 href: '/backend/analytics/website',
-                icon: 'globe',
+                icon: 'chart-arrows-vertical',
                 permission: 'system.analytics.view',
             },
             {
                 label: 'Marketing Analytics',
                 href: '/backend/analytics/marketing',
-                icon: 'megaphone',
+                icon: 'activity-heartbeat',
                 permission: 'system.analytics.view',
             },
             {
                 label: 'Reports',
                 href: '/backend/reports',
-                icon: 'reports',
+                icon: 'file-chart',
                 permission: 'system.reports.view',
             },
         ],
@@ -378,14 +378,14 @@ export const primaryNavigation: NavigationItem[] = [
 
     {
         label: 'Team & Users',
-        icon: 'users',
+        icon: 'user-cog',
         expandable: true,
 
         children: [
             {
                 label: 'Users',
                 href: '/backend/users',
-                icon: 'users',
+                icon: 'user-x',
                 permission: 'system.users.view',
             },
         ],
@@ -393,35 +393,35 @@ export const primaryNavigation: NavigationItem[] = [
 
     {
         label: 'Settings',
-        icon: 'settings',
+        icon: 'settings-cog',
         expandable: true,
 
         children: [
             {
                 label: 'Role & Permissions',
                 href: '/backend/settings/roles-permissions',
-                icon: 'users',
+                icon: 'shield-check',
                 permission: 'system.roles.view',
             },
 
             {
                 label: 'System',
                 href: '/backend/settings/system',
-                icon: 'settings',
+                icon: 'server-cog',
                 permission: 'system.settings.view',
             },
 
             {
                 label: 'Locations',
                 href: '/backend/locations',
-                icon: 'map-pin',
+                icon: 'map-pins',
                 permission: 'system.locations.view',
             },
 
             {
                 label: 'Activity Logs',
                 href: '/backend/settings/activity-logs',
-                icon: 'activity',
+                icon: 'file-time',
                 permission: 'system.activity_logs.view',
             },
         ],
@@ -429,7 +429,7 @@ export const primaryNavigation: NavigationItem[] = [
 
     {
         label: 'Developer',
-        icon: 'developer',
+        icon: 'file-code',
         expandable: true,
         permission: 'system.system.view',
         developerOnly: true,
@@ -438,13 +438,13 @@ export const primaryNavigation: NavigationItem[] = [
             {
                 label: 'API & Providers',
                 href: '/backend/developer/api-providers',
-                icon: 'plug-zap',
+                icon: 'git-branch',
                 permission: 'system.api_providers.view',
             },
             {
                 label: 'Module Management',
                 href: '/backend/developer/modules',
-                icon: 'developer',
+                icon: 'layout-list',
                 permission: 'system.modules.view',
             },
         ],

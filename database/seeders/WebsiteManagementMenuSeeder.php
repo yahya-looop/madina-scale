@@ -21,7 +21,7 @@ class WebsiteManagementMenuSeeder extends Seeder
             'key' => 'content',
             'label' => 'Website Management',
             'route' => null,
-            'icon' => 'globe',
+            'icon' => 'layout-grid',
             'permission' => 'system.content.view',
             'module_id' => $moduleId,
             'parent_id' => null,
@@ -32,16 +32,16 @@ class WebsiteManagementMenuSeeder extends Seeder
         ])->save();
 
         $children = [
-            ['label' => 'Website Overview', 'route' => '/backend/website', 'icon' => 'layout-dashboard', 'permission' => 'system.content.view'],
-            ['label' => 'Homepage Builder', 'route' => '/backend/website/homepage', 'icon' => 'panels-top-left', 'permission' => 'system.content.view'],
+            ['label' => 'Website Overview', 'route' => '/backend/website', 'icon' => 'home-2', 'permission' => 'system.content.view'],
+            ['label' => 'Homepage Builder', 'route' => '/backend/website/homepage', 'icon' => 'box-model', 'permission' => 'system.content.view'],
             ['label' => 'All Website Pages', 'route' => '/backend/website/pages', 'icon' => 'file-text', 'permission' => 'system.content.view'],
             ['label' => 'Website Settings', 'route' => '/backend/website/settings', 'icon' => 'settings-2', 'permission' => 'system.content.view'],
-            ['label' => 'Design System', 'route' => '/backend/website/design-system', 'icon' => 'palette', 'permission' => 'system.content.view'],
-            ['label' => 'Content Pages', 'route' => '/backend/content/pages', 'icon' => 'cms', 'permission' => 'system.content.view'],
-            ['label' => 'Media Library', 'route' => '/backend/content/media', 'icon' => 'image', 'permission' => 'system.content.view'],
-            ['label' => 'Banner Management', 'route' => '/backend/content/banners', 'icon' => 'image', 'permission' => 'system.content.view'],
-            ['label' => 'Reusable Sections', 'route' => '/backend/content/sections', 'icon' => 'layout', 'permission' => 'system.content.view'],
-            ['label' => 'SEO Management', 'route' => '/backend/seo', 'icon' => 'seo', 'permission' => 'system.seo.view'],
+            ['label' => 'Design System', 'route' => '/backend/website/design-system', 'icon' => 'adjustments-horizontal', 'permission' => 'system.content.view'],
+            ['label' => 'Content Pages', 'route' => '/backend/content/pages', 'icon' => 'file-pencil', 'permission' => 'system.content.view'],
+            ['label' => 'Media Library', 'route' => '/backend/content/media', 'icon' => 'photo-plus', 'permission' => 'system.content.view'],
+            ['label' => 'Banner Management', 'route' => '/backend/content/banners', 'icon' => 'photo-off', 'permission' => 'system.content.view'],
+            ['label' => 'Reusable Sections', 'route' => '/backend/content/sections', 'icon' => 'stack-2', 'permission' => 'system.content.view'],
+            ['label' => 'SEO Management', 'route' => '/backend/seo', 'icon' => 'scan-eye', 'permission' => 'system.seo.view'],
         ];
 
         $keepKeys = [];

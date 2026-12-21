@@ -14,80 +14,80 @@ class MenuRegistrySeeder extends Seeder
 
         /** @var array<int, array{label:string,icon:string,module:string,route?:string,permission?:string,developer_only?:bool,children?:array<int,array{label:string,route:string,icon:string,permission?:string,module:string,developer_only?:bool}>}> $definitions */
         $definitions = [
-            ['label' => 'Dashboard', 'icon' => 'dashboard', 'permission' => 'system.dashboard.view', 'module' => 'dashboard', 'route' => '/backend/dashboard'],
-            ['label' => 'Sales', 'icon' => 'sales', 'module' => 'sales', 'children' => [
-                ['label' => 'Sales Orders', 'route' => '/backend/orders', 'icon' => 'orders', 'permission' => 'system.orders.view', 'module' => 'orders'],
-                ['label' => 'Sales Returns', 'route' => '/backend/sales-returns', 'icon' => 'undo-2', 'permission' => 'system.sales_returns.view', 'module' => 'finance'],
+            ['label' => 'Dashboard', 'icon' => 'layout-dashboard', 'permission' => 'system.dashboard.view', 'module' => 'dashboard', 'route' => '/backend/dashboard'],
+            ['label' => 'Sales', 'icon' => 'shopping-cart', 'module' => 'sales', 'children' => [
+                ['label' => 'Sales Orders', 'route' => '/backend/orders', 'icon' => 'receipt-2', 'permission' => 'system.orders.view', 'module' => 'orders'],
+                ['label' => 'Sales Returns', 'route' => '/backend/sales-returns', 'icon' => 'truck-return', 'permission' => 'system.sales_returns.view', 'module' => 'finance'],
             ]],
-            ['label' => 'Product Management', 'icon' => 'products', 'module' => 'products', 'children' => [
-                ['label' => 'Products', 'route' => '/backend/products', 'icon' => 'products', 'permission' => 'system.products.view', 'module' => 'products'],
-                ['label' => 'Categories', 'route' => '/backend/product-categories', 'icon' => 'chart-column-stacked', 'permission' => 'system.products.categories.view', 'module' => 'products'],
-                ['label' => 'Brands', 'route' => '/backend/brands', 'icon' => 'brand', 'permission' => 'system.products.brands.view', 'module' => 'products'],
-                ['label' => 'Units', 'route' => '/backend/units', 'icon' => 'combine', 'permission' => 'system.products.units.view', 'module' => 'products'],
-                ['label' => 'Attributes', 'route' => '/backend/attributes', 'icon' => 'book-heart', 'permission' => 'system.products.attributes.view', 'module' => 'products'],
+            ['label' => 'Product Management', 'icon' => 'box-seam', 'module' => 'products', 'children' => [
+                ['label' => 'Products', 'route' => '/backend/products', 'icon' => 'cube-plus', 'permission' => 'system.products.view', 'module' => 'products'],
+                ['label' => 'Categories', 'route' => '/backend/product-categories', 'icon' => 'list-search', 'permission' => 'system.products.categories.view', 'module' => 'products'],
+                ['label' => 'Brands', 'route' => '/backend/brands', 'icon' => 'tag-off', 'permission' => 'system.products.brands.view', 'module' => 'products'],
+                ['label' => 'Units', 'route' => '/backend/units', 'icon' => 'ruler-2', 'permission' => 'system.products.units.view', 'module' => 'products'],
+                ['label' => 'Attributes', 'route' => '/backend/attributes', 'icon' => 'clipboard-text', 'permission' => 'system.products.attributes.view', 'module' => 'products'],
             ]],
-            ['label' => 'Inventory', 'icon' => 'inventory', 'module' => 'inventory', 'children' => [
-                ['label' => 'Stock Overview', 'route' => '/backend/inventory', 'icon' => 'boxes', 'permission' => 'system.inventory.view', 'module' => 'inventory'],
+            ['label' => 'Inventory', 'icon' => 'building-warehouse', 'module' => 'inventory', 'children' => [
+                ['label' => 'Stock Overview', 'route' => '/backend/inventory', 'icon' => 'box-multiple', 'permission' => 'system.inventory.view', 'module' => 'inventory'],
                 ['label' => 'Low Stock', 'route' => '/backend/inventory/low-stock', 'icon' => 'alert-triangle', 'permission' => 'system.inventory.view', 'module' => 'inventory'],
-                ['label' => 'Stock Movements', 'route' => '/backend/inventory/movements', 'icon' => 'history', 'permission' => 'system.inventory.view', 'module' => 'inventory'],
-                ['label' => 'Stock Operations', 'route' => '/backend/inventory/operations', 'icon' => 'settings-2', 'permission' => 'system.inventory.view', 'module' => 'inventory'],
-                ['label' => 'Reservations', 'route' => '/backend/inventory/reservations', 'icon' => 'clipboard-list', 'permission' => 'system.inventory.view', 'module' => 'inventory'],
+                ['label' => 'Stock Movements', 'route' => '/backend/inventory/movements', 'icon' => 'arrows-left-right', 'permission' => 'system.inventory.view', 'module' => 'inventory'],
+                ['label' => 'Stock Operations', 'route' => '/backend/inventory/operations', 'icon' => 'adjustments-alt', 'permission' => 'system.inventory.view', 'module' => 'inventory'],
+                ['label' => 'Reservations', 'route' => '/backend/inventory/reservations', 'icon' => 'calendar-check', 'permission' => 'system.inventory.view', 'module' => 'inventory'],
             ]],
-            ['label' => 'Customers', 'icon' => 'customers', 'module' => 'customers', 'children' => [
-                ['label' => 'Customer List', 'route' => '/backend/customers', 'icon' => 'customers', 'permission' => 'system.customers.view', 'module' => 'customers'],
+            ['label' => 'Customers', 'icon' => 'user-square-rounded', 'module' => 'customers', 'children' => [
+                ['label' => 'Customer List', 'route' => '/backend/customers', 'icon' => 'user-check', 'permission' => 'system.customers.view', 'module' => 'customers'],
             ]],
-            ['label' => 'Sales CRM', 'icon' => 'customers', 'module' => 'crm', 'children' => [
-                ['label' => 'Lead Management', 'route' => '/backend/sales-crm/leads', 'icon' => 'users', 'permission' => 'system.crm.leads.view', 'module' => 'crm'],
+            ['label' => 'Sales CRM', 'icon' => 'list-check', 'module' => 'crm', 'children' => [
+                ['label' => 'Lead Management', 'route' => '/backend/sales-crm/leads', 'icon' => 'user-plus', 'permission' => 'system.crm.leads.view', 'module' => 'crm'],
             ]],
-            ['label' => 'B2B & Wholesale', 'route' => '/backend/b2b', 'icon' => 'wholesale', 'permission' => 'system.b2b.view', 'module' => 'b2b'],
-            ['label' => 'Pricing & Promotions', 'route' => '/backend/pricing', 'icon' => 'pricing', 'permission' => 'system.pricing.view', 'module' => 'pricing'],
-            ['label' => 'Accounts & Finance', 'icon' => 'wallet', 'module' => 'finance', 'children' => [
-                ['label' => 'Finance Overview', 'route' => '/backend/finance', 'icon' => 'chart-no-axes-combined', 'permission' => 'system.finance.view', 'module' => 'finance'],
+            ['label' => 'B2B & Wholesale', 'route' => '/backend/b2b', 'icon' => 'building-factory', 'permission' => 'system.b2b.view', 'module' => 'b2b'],
+            ['label' => 'Pricing & Promotions', 'route' => '/backend/pricing', 'icon' => 'tags-off', 'permission' => 'system.pricing.view', 'module' => 'pricing'],
+            ['label' => 'Accounts & Finance', 'icon' => 'building-bank', 'module' => 'finance', 'children' => [
+                ['label' => 'Finance Overview', 'route' => '/backend/finance', 'icon' => 'chart-infographic', 'permission' => 'system.finance.view', 'module' => 'finance'],
             ]],
-            ['label' => 'Procurement & Suppliers', 'icon' => 'shopping-cart', 'module' => 'procurement', 'children' => [
-                ['label' => 'Procurement Overview', 'route' => '/backend/procurement', 'icon' => 'layout-dashboard', 'permission' => 'system.procurement.view', 'module' => 'procurement'],
+            ['label' => 'Procurement & Suppliers', 'icon' => 'shopping-bag', 'module' => 'procurement', 'children' => [
+                ['label' => 'Procurement Overview', 'route' => '/backend/procurement', 'icon' => 'inbox-off', 'permission' => 'system.procurement.view', 'module' => 'procurement'],
             ]],
-            ['label' => 'Shipping & Delivery', 'icon' => 'shipping', 'module' => 'shipping', 'children' => [
-                ['label' => 'Delivery Dashboard', 'route' => '/backend/shipping-delivery', 'icon' => 'truck', 'permission' => 'system.shipping.view', 'module' => 'shipping'],
-                ['label' => 'Delivery Partners', 'route' => '/backend/shipping-delivery/courier-providers', 'icon' => 'truck', 'permission' => 'system.shipping.view', 'module' => 'shipping'],
+            ['label' => 'Shipping & Delivery', 'icon' => 'truck-delivery', 'module' => 'shipping', 'children' => [
+                ['label' => 'Delivery Dashboard', 'route' => '/backend/shipping-delivery', 'icon' => 'route-square', 'permission' => 'system.shipping.view', 'module' => 'shipping'],
+                ['label' => 'Delivery Partners', 'route' => '/backend/shipping-delivery/courier-providers', 'icon' => 'truck-loading', 'permission' => 'system.shipping.view', 'module' => 'shipping'],
             ]],
-            ['label' => 'Payments', 'route' => '/backend/payments', 'icon' => 'payments', 'permission' => 'system.payments.view', 'module' => 'payments'],
-            ['label' => 'Warranty & Service', 'route' => '/backend/warranty-service', 'icon' => 'service', 'permission' => 'system.warranty.view', 'module' => 'warranty'],
-            ['label' => 'Website Management', 'icon' => 'globe', 'module' => 'content', 'children' => [
-                ['label' => 'Design System', 'route' => '/backend/website/design-system', 'icon' => 'palette', 'permission' => 'system.content.view', 'module' => 'content'],
-                ['label' => 'Content Pages', 'route' => '/backend/content/pages', 'icon' => 'cms', 'permission' => 'system.content.view', 'module' => 'content'],
-                ['label' => 'Media Library', 'route' => '/backend/content/media', 'icon' => 'image', 'permission' => 'system.content.view', 'module' => 'content'],
-                ['label' => 'Banner Management', 'route' => '/backend/content/banners', 'icon' => 'image', 'permission' => 'system.content.view', 'module' => 'content'],
-                ['label' => 'Reusable Sections', 'route' => '/backend/content/sections', 'icon' => 'layout', 'permission' => 'system.content.view', 'module' => 'content'],
-                ['label' => 'SEO Management', 'route' => '/backend/seo', 'icon' => 'seo', 'permission' => 'system.seo.view', 'module' => 'seo'],
+            ['label' => 'Payments', 'route' => '/backend/payments', 'icon' => 'credit-card', 'permission' => 'system.payments.view', 'module' => 'payments'],
+            ['label' => 'Warranty & Service', 'route' => '/backend/warranty-service', 'icon' => 'checkup-list', 'permission' => 'system.warranty.view', 'module' => 'warranty'],
+            ['label' => 'Website Management', 'icon' => 'layout-grid', 'module' => 'content', 'children' => [
+                ['label' => 'Design System', 'route' => '/backend/website/design-system', 'icon' => 'adjustments-horizontal', 'permission' => 'system.content.view', 'module' => 'content'],
+                ['label' => 'Content Pages', 'route' => '/backend/content/pages', 'icon' => 'file-pencil', 'permission' => 'system.content.view', 'module' => 'content'],
+                ['label' => 'Media Library', 'route' => '/backend/content/media', 'icon' => 'photo-plus', 'permission' => 'system.content.view', 'module' => 'content'],
+                ['label' => 'Banner Management', 'route' => '/backend/content/banners', 'icon' => 'photo-off', 'permission' => 'system.content.view', 'module' => 'content'],
+                ['label' => 'Reusable Sections', 'route' => '/backend/content/sections', 'icon' => 'stack-2', 'permission' => 'system.content.view', 'module' => 'content'],
+                ['label' => 'SEO Management', 'route' => '/backend/seo', 'icon' => 'scan-eye', 'permission' => 'system.seo.view', 'module' => 'seo'],
             ]],
-            ['label' => 'Marketing', 'icon' => 'marketing', 'module' => 'marketing', 'children' => [
-                ['label' => 'Marketing Overview', 'route' => '/backend/marketing', 'icon' => 'dashboard', 'permission' => 'system.marketing.view', 'module' => 'marketing'],
-                ['label' => 'Campaigns', 'route' => '/backend/marketing/campaigns', 'icon' => 'target', 'permission' => 'system.marketing.view', 'module' => 'marketing'],
-                ['label' => 'Coupons & Offers', 'route' => '/backend/marketing/coupons', 'icon' => 'tag', 'permission' => 'system.marketing.view', 'module' => 'marketing'],
+            ['label' => 'Marketing', 'icon' => 'bell-ringing', 'module' => 'marketing', 'children' => [
+                ['label' => 'Marketing Overview', 'route' => '/backend/marketing', 'icon' => 'chart-dots', 'permission' => 'system.marketing.view', 'module' => 'marketing'],
+                ['label' => 'Campaigns', 'route' => '/backend/marketing/campaigns', 'icon' => 'direction-sign', 'permission' => 'system.marketing.view', 'module' => 'marketing'],
+                ['label' => 'Coupons & Offers', 'route' => '/backend/marketing/coupons', 'icon' => 'receipt-tax', 'permission' => 'system.marketing.view', 'module' => 'marketing'],
             ]],
-            ['label' => 'Analytics', 'icon' => 'analytics', 'module' => 'analytics', 'children' => [
-                ['label' => 'Analytics Overview', 'route' => '/backend/analytics', 'icon' => 'chart-column', 'permission' => 'system.analytics.view', 'module' => 'analytics'],
-                ['label' => 'Sales Analytics', 'route' => '/backend/analytics/sales', 'icon' => 'sales', 'permission' => 'system.analytics.view', 'module' => 'analytics'],
-                ['label' => 'Website Analytics', 'route' => '/backend/analytics/website', 'icon' => 'globe', 'permission' => 'system.analytics.view', 'module' => 'analytics'],
-                ['label' => 'Marketing Analytics', 'route' => '/backend/analytics/marketing', 'icon' => 'megaphone', 'permission' => 'system.analytics.view', 'module' => 'analytics'],
-                ['label' => 'Reports', 'route' => '/backend/reports', 'icon' => 'reports', 'permission' => 'system.reports.view', 'module' => 'analytics'],
+            ['label' => 'Analytics', 'icon' => 'chart-bar', 'module' => 'analytics', 'children' => [
+                ['label' => 'Analytics Overview', 'route' => '/backend/analytics', 'icon' => 'chart-pie', 'permission' => 'system.analytics.view', 'module' => 'analytics'],
+                ['label' => 'Sales Analytics', 'route' => '/backend/analytics/sales', 'icon' => 'chart-line', 'permission' => 'system.analytics.view', 'module' => 'analytics'],
+                ['label' => 'Website Analytics', 'route' => '/backend/analytics/website', 'icon' => 'chart-arrows-vertical', 'permission' => 'system.analytics.view', 'module' => 'analytics'],
+                ['label' => 'Marketing Analytics', 'route' => '/backend/analytics/marketing', 'icon' => 'activity-heartbeat', 'permission' => 'system.analytics.view', 'module' => 'analytics'],
+                ['label' => 'Reports', 'route' => '/backend/reports', 'icon' => 'file-chart', 'permission' => 'system.reports.view', 'module' => 'analytics'],
             ]],
-            ['label' => 'Team & Users', 'icon' => 'users', 'module' => 'teams', 'children' => [
-                ['label' => 'Users', 'route' => '/backend/users', 'icon' => 'users', 'permission' => 'system.users.view', 'module' => 'teams'],
+            ['label' => 'Team & Users', 'icon' => 'user-cog', 'module' => 'teams', 'children' => [
+                ['label' => 'Users', 'route' => '/backend/users', 'icon' => 'user-x', 'permission' => 'system.users.view', 'module' => 'teams'],
             ]],
-            ['label' => 'Settings', 'icon' => 'settings', 'module' => 'settings', 'children' => [
-                ['label' => 'Role & Permissions', 'route' => '/backend/settings/roles-permissions', 'icon' => 'users', 'permission' => 'system.roles.view', 'module' => 'settings'],
-                ['label' => 'System', 'route' => '/backend/settings/system', 'icon' => 'settings', 'permission' => 'system.settings.view', 'module' => 'settings'],
-                ['label' => 'Locations', 'route' => '/backend/locations', 'icon' => 'map-pin', 'permission' => 'system.locations.view', 'module' => 'settings'],
-                ['label' => 'Activity Logs', 'route' => '/backend/settings/activity-logs', 'icon' => 'activity', 'permission' => 'system.activity_logs.view', 'module' => 'settings'],
+            ['label' => 'Settings', 'icon' => 'settings-cog', 'module' => 'settings', 'children' => [
+                ['label' => 'Role & Permissions', 'route' => '/backend/settings/roles-permissions', 'icon' => 'shield-check', 'permission' => 'system.roles.view', 'module' => 'settings'],
+                ['label' => 'System', 'route' => '/backend/settings/system', 'icon' => 'server-cog', 'permission' => 'system.settings.view', 'module' => 'settings'],
+                ['label' => 'Locations', 'route' => '/backend/locations', 'icon' => 'map-pins', 'permission' => 'system.locations.view', 'module' => 'settings'],
+                ['label' => 'Activity Logs', 'route' => '/backend/settings/activity-logs', 'icon' => 'file-time', 'permission' => 'system.activity_logs.view', 'module' => 'settings'],
             ]],
-            ['label' => 'Messaging', 'icon' => 'messages-square', 'module' => 'messaging', 'route' => '/backend/messaging', 'permission' => 'system.messaging.view'],
-            ['label' => 'Developer', 'icon' => 'developer', 'module' => 'system', 'developer_only' => true, 'children' => [
-                ['label' => 'Developer Console', 'route' => '/backend/developer/console', 'icon' => 'layout-dashboard', 'permission' => 'system.system.view', 'module' => 'system'],
-                ['label' => 'API & Providers', 'route' => '/backend/developer/api-providers', 'icon' => 'plug-zap', 'permission' => 'system.api_providers.view', 'module' => 'api-providers'],
-                ['label' => 'Module Management', 'route' => '/backend/developer/modules', 'icon' => 'layers', 'permission' => 'system.modules.view', 'module' => 'modules'],
-                ['label' => 'Feature Flags', 'route' => '/backend/developer/feature-flags', 'icon' => 'flag', 'permission' => 'system.system.manage', 'module' => 'system'],
+            ['label' => 'Messaging', 'icon' => 'message-circle', 'module' => 'messaging', 'route' => '/backend/messaging', 'permission' => 'system.messaging.view'],
+            ['label' => 'Developer', 'icon' => 'file-code', 'module' => 'system', 'developer_only' => true, 'children' => [
+                ['label' => 'Developer Console', 'route' => '/backend/developer/console', 'icon' => 'device-desktop', 'permission' => 'system.system.view', 'module' => 'system'],
+                ['label' => 'API & Providers', 'route' => '/backend/developer/api-providers', 'icon' => 'git-branch', 'permission' => 'system.api_providers.view', 'module' => 'api-providers'],
+                ['label' => 'Module Management', 'route' => '/backend/developer/modules', 'icon' => 'layout-list', 'permission' => 'system.modules.view', 'module' => 'modules'],
+                ['label' => 'Feature Flags', 'route' => '/backend/developer/feature-flags', 'icon' => 'list-numbers', 'permission' => 'system.system.manage', 'module' => 'system'],
                 ['label' => 'Menu Registry', 'route' => '/backend/developer/menu-registry', 'icon' => 'list-tree', 'permission' => 'system.system.manage', 'module' => 'system'],
             ]],
         ];
@@ -106,6 +106,7 @@ class MenuRegistrySeeder extends Seeder
             }
             $parent->forceFill([
                 'key' => $parentKey,
+                'icon' => $definition['icon'],
                 'parent_id' => null,
                 'module_id' => $modules[$definition['module']] ?? null,
                 'route' => $definition['route'] ?? null,
@@ -127,6 +128,7 @@ class MenuRegistrySeeder extends Seeder
                 }
                 $item->forceFill([
                     'key' => $childKey,
+                    'icon' => $child['icon'],
                     'parent_id' => $parent->id,
                     'module_id' => $modules[$child['module']] ?? null,
                     'route' => $child['route'],
