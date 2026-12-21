@@ -99,7 +99,7 @@ onMounted(async () => { await loadFinanceOptions(); await load(); });
 <template>
     <Head title="Courier COD Settlements" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="space-y-5 p-4 md:p-6">
+        <div class="space-y-5 p-4 md:p-6 order-master-page">
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <div><h1 class="text-2xl font-bold text-slate-900 dark:text-white">Courier COD Settlements</h1><p class="mt-1 text-sm text-slate-500">Import courier statements, match consignment records and reconcile actual payouts.</p></div>
                 <a href="/templates/steadfast-cod-settlement-template.csv" download class="rounded-lg border px-3 py-2 text-sm font-medium">Download CSV template</a>

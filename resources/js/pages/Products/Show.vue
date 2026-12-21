@@ -446,7 +446,7 @@ onMounted(() => {
     <Head :title="product ? `${product.name} - Product` : 'Product'" />
 
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="product-show-page">
+        <div class="product-show-page order-master-page">
             <!-- =========================================================
 
            PAGE HEADER

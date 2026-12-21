@@ -85,7 +85,7 @@ onMounted(() => {
 <template>
     <Head title="Developer Console" />
     <ErpLayout>
-        <div class="space-y-5 p-4 md:p-6">
+        <div class="space-y-5 p-4 md:p-6 order-master-page">
             <header class="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <p

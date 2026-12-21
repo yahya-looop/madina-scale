@@ -394,7 +394,7 @@ onMounted(() => {
 <template>
     <Head title="Pricing & Promotions" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="pricing-page">
+        <div class="pricing-page order-master-page">
             <header class="pricing-hero">
                 <div class="pricing-hero-main">
                     <nav class="pricing-breadcrumb" aria-label="Breadcrumb">

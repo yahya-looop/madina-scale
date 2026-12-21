@@ -480,7 +480,7 @@ onMounted(() => {
     <Head title="Customers" /><ErpLayout
         :user-name="props.userName"
         :user-email="props.userEmail"
-        ><main class="customers-page">
+        ><main class="customers-page order-master-page">
             <header class="page-head">
                 <div>
                     <div class="crumb">

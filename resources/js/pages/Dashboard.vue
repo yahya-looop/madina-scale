@@ -253,7 +253,7 @@ function viewStore(): void {
 
 <template>
     <ErpLayout :user-name="user.name" :user-email="user.email">
-        <div class="dashboard-page">
+        <div class="dashboard-page order-master-page">
             <!-- Focus-first welcome hero -->
             <section class="dashboard-hero dashboard-hero-focus">
                 <div class="hero-copy">

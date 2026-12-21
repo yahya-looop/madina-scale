@@ -1004,7 +1004,7 @@ onMounted(() => {
 <template>
     <Head title="Stock Operations" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <main class="inventory-page">
+        <main class="inventory-page order-master-page">
             <header class="page-header">
                 <div class="page-heading">
                     <div class="breadcrumb">

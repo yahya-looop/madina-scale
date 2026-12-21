@@ -570,7 +570,7 @@ onMounted(() => {
     <Head title="Products" />
 
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="products-page">
+        <div class="products-page order-master-page">
             <!-- =========================================================
 
                  PAGE HEADER

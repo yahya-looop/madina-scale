@@ -875,7 +875,7 @@ onMounted(async () => {
 <template>
     <Head title="Orders Management" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <section class="orders-page">
+        <section class="orders-page order-master-page">
             <header class="orders-hero">
                 <div>
                     <div class="orders-breadcrumb">

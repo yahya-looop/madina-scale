@@ -436,7 +436,7 @@ onMounted(() => {
     <Head title="Edit Location" />
 
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="location-edit-page">
+        <div class="location-edit-page order-master-page">
             <header class="page-header">
                 <div>
                     <div class="breadcrumb">

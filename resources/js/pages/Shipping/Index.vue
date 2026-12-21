@@ -257,7 +257,7 @@ onMounted(load);
 <template>
     <Head title="Shipping & Delivery" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="shipping-page space-y-5">
+        <div class="shipping-page space-y-5 order-master-page">
             <div
                 class="erp-page-header flex flex-wrap items-end justify-between gap-4"
             >

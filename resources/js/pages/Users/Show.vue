@@ -414,7 +414,7 @@ onMounted(() => {
     <Head :title="user ? `User — ${user.name}` : 'User Details'" />
 
     <ErpLayout :user-name="authUser.name" :user-email="authUser.email">
-        <div class="user-show-page">
+        <div class="user-show-page order-master-page">
             <!-- Loading -->
 
             <section

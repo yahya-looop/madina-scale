@@ -748,7 +748,7 @@ onMounted(() => {
 <template>
     <Head title="B2B & Wholesale" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <main class="b2b-page">
+        <main class="b2b-page order-master-page">
             <header class="page-head">
                 <div>
                     <div class="crumb">

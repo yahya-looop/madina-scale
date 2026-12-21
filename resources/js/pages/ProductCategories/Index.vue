@@ -261,7 +261,7 @@ onMounted(load);
 <template>
     <Head title="Product Categories" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <main class="master-page">
+        <main class="master-page order-master-page">
             <header class="page-header">
                 <div class="page-heading">
                     <div class="breadcrumb">

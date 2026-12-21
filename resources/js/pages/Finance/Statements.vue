@@ -109,7 +109,7 @@ onMounted(load);
 <template>
     <Head title="Financial Statements" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="mx-auto max-w-7xl space-y-6 p-4 md:p-6">
+        <div class="mx-auto max-w-7xl space-y-6 p-4 md:p-6 order-master-page">
             <div class="flex flex-wrap items-center justify-between gap-3"><div><h1 class="text-2xl font-semibold text-slate-900">Financial Statements & Period Close</h1><p class="mt-1 text-sm text-slate-500">Ledger-backed statements and controlled accounting period management.</p></div><button class="rounded-lg border px-4 py-2 text-sm" :disabled="loading" @click="load">Refresh</button></div>
             <div v-if="error" class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{{ error }}</div><div v-if="success" class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">{{ success }}</div>
             <section class="rounded-xl border bg-white p-4 shadow-sm"><div class="mb-4 flex flex-wrap items-end gap-3"><label class="text-sm">From<input v-model="filters.from" type="date" class="mt-1 block rounded-lg border-slate-300"></label><label class="text-sm">To<input v-model="filters.to" type="date" class="mt-1 block rounded-lg border-slate-300"></label><button class="rounded-lg bg-slate-900 px-4 py-2 text-sm text-white" :disabled="loading" @click="load">Generate statements</button></div>

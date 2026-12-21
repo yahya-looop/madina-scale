@@ -44,7 +44,7 @@ const money = (v: number) =>
 </script>
 <template>
     <ErpLayout
-        ><div class="analytics-page space-y-5">
+        ><div class="analytics-page space-y-5 order-master-page">
             <header
                 class="erp-page-header flex flex-wrap items-end justify-between gap-3"
             >

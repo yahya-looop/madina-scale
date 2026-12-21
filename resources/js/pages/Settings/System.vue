@@ -1179,7 +1179,7 @@ onMounted(() => {
     <Head title="Settings Center" />
 
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="settings-page">
+        <div class="settings-page order-master-page">
             <header class="page-header">
                 <div class="page-heading">
                     <div class="breadcrumb">

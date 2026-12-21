@@ -609,7 +609,7 @@ onMounted(() => {
     <Head title="Activity Logs" />
 
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="activity-page">
+        <div class="activity-page order-master-page">
             <!-- ============================================================ -->
             <!-- Page Header                                                   -->
             <!-- ============================================================ -->

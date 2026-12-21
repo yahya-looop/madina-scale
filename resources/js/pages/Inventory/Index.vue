@@ -637,7 +637,7 @@ onMounted(() => {
     <Head title="Stock Overview" />
 
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="inventory-page">
+        <div class="inventory-page order-master-page">
             <!-- Page header -->
             <header class="page-header">
                 <div class="page-heading">

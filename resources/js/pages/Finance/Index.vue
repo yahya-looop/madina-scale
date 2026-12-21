@@ -589,17 +589,14 @@ onMounted(load);
 <template>
     <Head title="Accounts & Finance" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="finance-page">
-            <header class="page-heading erp-page-header">
+        <div class="finance-page order-master-page">
+            <header class="finance-hero">
                 <div class="erp-page-heading">
-                    <nav class="erp-page-breadcrumb" aria-label="Breadcrumb">
-                        <span>Workspace</span><span aria-hidden="true">›</span
-                        ><span>Accounts & Finance</span>
+                    <nav class="finance-breadcrumb" aria-label="Breadcrumb">
+                        <a href="/backend/dashboard">Workspace</a><Icon name="chevron-right" :size="13" /><strong>Accounts & Finance</strong>
                     </nav>
-                    <div class="erp-page-title-line">
-                        <span class="erp-page-title-icon"
-                            ><Icon name="wallet" :size="20"
-                        /></span>
+                    <div class="finance-title-line">
+                        <span class="finance-title-icon"><Icon name="wallet" :size="23" /></span>
                         <div>
                             <p class="eyebrow">FINANCE MANAGEMENT</p>
                             <h1>Accounts & Finance</h1>
@@ -610,7 +607,7 @@ onMounted(load);
                         </div>
                     </div>
                 </div>
-                <div class="heading-actions">
+                <div class="finance-header-actions">
                     <a v-if="can('system.finance.view')" href="/backend/finance/statements" class="btn btn-secondary">Financial statements & periods</a>
                     <button
                         v-if="
@@ -657,7 +654,7 @@ onMounted(load);
             <div v-if="success" class="notice notice-success">
                 {{ success }}
             </div>
-            <div class="toolbar">
+            <div class="finance-toolbar">
                 <div class="tabs">
                     <button
                         v-for="item in [
@@ -2052,6 +2049,46 @@ th {
 }
 .danger {
     color: #b42318;
+}
+/* Finance overview — aligned with the Orders master-page hierarchy. */
+.finance-page { gap: 18px; }
+.finance-page .finance-hero {
+    display:flex; align-items:flex-end; justify-content:space-between; gap:20px;
+    flex-wrap:wrap; padding: 2px 0 4px; border:0; background:transparent;
+}
+.finance-page .erp-page-heading { display:flex; flex-direction:column; gap:10px; min-width:260px; }
+.finance-page .finance-breadcrumb { display:flex; align-items:center; gap:8px; color:#7b8798; font-size:12px; font-weight:600; }
+.finance-page .finance-breadcrumb a { color:#64748b; text-decoration:none; }
+.finance-page .finance-breadcrumb a:hover { color:#0f9f6e; }
+.finance-page .finance-breadcrumb strong { color:#475569; font-weight:650; }
+.finance-page .finance-title-line { display:flex; align-items:center; gap:13px; }
+.finance-page .finance-title-icon { display:grid; place-items:center; width:48px; height:48px; flex:0 0 48px; border:1px solid #ccebdd; border-radius:14px; background:#eaf8f1; color:#079669; }
+.finance-page .finance-title-line h1 { margin:1px 0 3px; color:#172033; font-size:25px; line-height:1.2; font-weight:750; letter-spacing:-.035em; }
+.finance-page .finance-title-line .subtitle { margin:0; color:#748094; font-size:13px; }
+.finance-page .finance-header-actions { display:flex; justify-content:flex-end; align-items:center; gap:8px; flex-wrap:wrap; max-width:100%; }
+.finance-page .finance-header-actions .btn { min-height:40px; padding:9px 13px; border-radius:9px; font-size:12px; font-weight:700; }
+.finance-page .finance-header-actions .btn-primary { background:#079b6b; border-color:#079b6b; color:#fff; }
+.finance-page .finance-header-actions .btn-primary:hover { background:#07865f; }
+.finance-page .finance-header-actions .btn-secondary { background:#fff; border-color:#e1e7ef; color:#273449; }
+.finance-page .finance-toolbar { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; padding:12px 14px; border:1px solid #e6eaf0; border-radius:13px; background:#fff; box-shadow:0 2px 8px #14233b08; }
+.finance-page .finance-toolbar .tabs { flex:1 1 560px; min-width:0; border:0; }
+.finance-page .finance-toolbar .tabs button { padding:11px 13px; border-bottom:2px solid transparent; border-radius:7px 7px 0 0; }
+.finance-page .finance-toolbar .tabs button.active { color:#0d5ca8; border-bottom-color:#0d5ca8; background:#f7faff; }
+.finance-page .finance-toolbar select { min-width:210px; min-height:39px; border-radius:9px; font-size:12px; }
+.finance-page .kpi-grid { gap:14px; }
+.finance-page .kpi, .finance-page .panel { border-color:#e5eaf1; border-radius:14px; box-shadow:0 2px 8px #14233b08; }
+.finance-page .kpi { padding:18px; }
+.finance-page .kpi strong { color:#172033; font-size:25px; letter-spacing:-.03em; }
+.finance-page .panel { margin-top:0; padding:20px; }
+.finance-page .panel-heading { padding-bottom:13px; border-bottom:1px solid #edf0f4; }
+.finance-page table th { padding:11px 12px; background:#f7f9fc; }
+.finance-page table td { padding:12px; }
+.finance-page table tbody tr:hover { background:#f8fafc; }
+@media (max-width: 760px) {
+    .finance-page .finance-hero { align-items:flex-start; flex-direction:column; }
+    .finance-page .finance-header-actions { justify-content:flex-start; width:100%; }
+    .finance-page .finance-toolbar .tabs { flex-basis:100%; overflow-x:auto; flex-wrap:nowrap; }
+    .finance-page .finance-toolbar select { width:100%; }
 }
 @media (max-width: 760px) {
     .page-heading {

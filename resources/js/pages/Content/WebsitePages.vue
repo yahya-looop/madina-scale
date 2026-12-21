@@ -58,7 +58,7 @@ function sourceClass(value: string) {
 
 <template>
   <ErpLayout>
-    <main class="inventory-page">
+    <main class="inventory-page order-master-page">
       <div class="breadcrumbs"><a href="/backend">Workspace</a><Icon name="chevron-right" :size="13"/><a href="/backend/website">Website Management</a><Icon name="chevron-right" :size="13"/> All Website Pages</div>
       <header class="page-heading">
         <div class="heading-icon"><Icon name="globe" :size="23"/></div>

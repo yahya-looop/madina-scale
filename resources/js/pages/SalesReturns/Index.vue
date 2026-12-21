@@ -184,7 +184,7 @@ onMounted(load);
 <template>
     <Head title="Sales Returns & Refunds" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <section class="sr-page">
+        <section class="sr-page order-master-page">
             <header class="sr-header">
                 <div>
                     <nav class="sr-crumb" aria-label="Breadcrumb">

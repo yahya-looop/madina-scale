@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
+import Icon from '@/components/dashboard/Icon.vue';
 
 interface Props {
     userName?: string;
@@ -1102,31 +1103,33 @@ onMounted(load);
 <template>
     <Head title="Procurement & Suppliers" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="space-y-6 p-4 md:p-6">
-            <div class="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                    <p class="text-sm font-medium text-[var(--ms-primary)]">
-                        Operations / Supply Chain
-                    </p>
-                    <h1
-                        class="mt-1 text-2xl font-bold text-slate-900 dark:text-white"
-                    >
-                        Procurement & Suppliers
-                    </h1>
-                    <p class="mt-1 text-sm text-slate-500">
-                        Manage supplier records, purchasing, receiving and
-                        accounts payable.
-                    </p>
+        <section class="procurement-page order-master-page">
+            <header class="procurement-hero">
+                <div class="procurement-heading">
+                    <nav class="procurement-breadcrumb" aria-label="Breadcrumb">
+                        <a href="/backend/dashboard">Workspace</a>
+                        <Icon name="chevron-right" :size="13" />
+                        <strong>Procurement & Suppliers</strong>
+                    </nav>
+                    <div class="procurement-title">
+                        <span class="procurement-title-icon">
+                            <Icon name="truck" :size="24" />
+                        </span>
+                        <div>
+                            <h1>Procurement & Suppliers</h1>
+                            <p>Manage supplier records, purchasing, receiving and accounts payable.</p>
+                        </div>
+                    </div>
                 </div>
-                <div class="flex flex-wrap gap-2">
+                <div class="procurement-header-actions">
                     <button
-                        class="rounded-lg border px-3 py-2 text-sm"
+                        class="procurement-secondary"
                         @click="openSupplier"
                     >
-                        Add Supplier
+                        <Icon name="plus" :size="16" /> Add Supplier
                     </button>
                     <button
-                        class="rounded-lg border px-3 py-2 text-sm"
+                        class="procurement-secondary"
                         @click="
                             requisitionItems = [
                                 {
@@ -1138,10 +1141,10 @@ onMounted(load);
                             showRequisition = true;
                         "
                     >
-                        New Requisition
+                        <Icon name="plus" :size="16" /> New Requisition
                     </button>
                     <button
-                        class="rounded-lg bg-[var(--ms-primary)] px-3 py-2 text-sm font-semibold text-white"
+                        class="procurement-primary"
                         @click="
                             orderItems = [
                                 {
@@ -1167,10 +1170,10 @@ onMounted(load);
                             showOrder = true;
                         "
                     >
-                        Create Purchase Order
+                        <Icon name="plus" :size="16" /> Create Purchase Order
                     </button>
                 </div>
-            </div>
+            </header>
             <div
                 v-if="error"
                 class="rounded-lg border border-[var(--ms-danger)] bg-[var(--ms-danger-soft)] p-3 text-sm text-[var(--ms-danger)]"
@@ -1183,9 +1186,9 @@ onMounted(load);
             >
                 {{ success }}
             </div>
-            <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div class="procurement-kpi-grid">
                 <div
-                    class="rounded-xl border bg-white p-4 dark:border-slate-700 dark:bg-slate-900"
+                    class="procurement-kpi"
                 >
                     <p class="text-xs text-slate-500">Active suppliers</p>
                     <p class="mt-2 text-2xl font-bold">
@@ -1193,7 +1196,7 @@ onMounted(load);
                     </p>
                 </div>
                 <div
-                    class="rounded-xl border bg-white p-4 dark:border-slate-700 dark:bg-slate-900"
+                    class="procurement-kpi"
                 >
                     <p class="text-xs text-slate-500">Open purchase orders</p>
                     <p class="mt-2 text-2xl font-bold">
@@ -1201,7 +1204,7 @@ onMounted(load);
                     </p>
                 </div>
                 <div
-                    class="rounded-xl border bg-white p-4 dark:border-slate-700 dark:bg-slate-900"
+                    class="procurement-kpi"
                 >
                     <p class="text-xs text-slate-500">
                         Invoices awaiting payment
@@ -1211,7 +1214,7 @@ onMounted(load);
                     </p>
                 </div>
                 <div
-                    class="rounded-xl border bg-white p-4 dark:border-slate-700 dark:bg-slate-900"
+                    class="procurement-kpi"
                 >
                     <p class="text-xs text-slate-500">Outstanding payable</p>
                     <p class="mt-2 text-2xl font-bold">
@@ -1226,9 +1229,7 @@ onMounted(load);
                     >Export suppliers CSV</a
                 >
             </div>
-            <div
-                class="flex flex-wrap gap-2 border-b pb-2 dark:border-slate-700"
-            >
+            <nav class="procurement-tabs" aria-label="Procurement sections">
                 <button
                     v-for="item in [
                         { id: 'suppliers', label: 'Suppliers' },
@@ -1241,12 +1242,8 @@ onMounted(load);
                         { id: 'grni', label: 'GRNI Reconciliation' },
                     ]"
                     :key="item.id"
-                    class="rounded-lg px-3 py-2 text-sm"
-                    :class="
-                        tab === item.id
-                            ? 'bg-[var(--ms-primary)] text-white'
-                            : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-                    "
+                    class="procurement-tab"
+                    :class="{ active: tab === item.id }"
                     @click="
                         tab = item.id as
                             | 'suppliers'
@@ -1261,7 +1258,7 @@ onMounted(load);
                 >
                     {{ item.label }}
                 </button>
-            </div>
+            </nav>
             <div
                 v-if="loading"
                 class="py-12 text-center text-sm text-slate-500"
@@ -3082,6 +3079,6 @@ onMounted(load);
                     </div>
                 </div>
             </div>
-        </div>
+        </section>
     </ErpLayout>
 </template>

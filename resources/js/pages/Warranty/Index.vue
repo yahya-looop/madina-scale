@@ -361,7 +361,7 @@ onMounted(load);
 <template>
     <Head title="Warranty & Service" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="warranty-page space-y-5">
+        <div class="warranty-page space-y-5 order-master-page">
             <div
                 class="erp-page-header flex flex-col justify-between gap-4 sm:flex-row sm:items-end"
             >

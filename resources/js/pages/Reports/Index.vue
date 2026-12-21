@@ -353,7 +353,7 @@ onMounted(() => {
     <Head title="Reports & Analytics" />
 
     <ErpLayout :user-name="userName" :user-email="userEmail">
-        <div class="reports-page space-y-5">
+        <div class="reports-page space-y-5 order-master-page">
             <div
                 class="reports-content mx-auto w-full max-w-[1600px] space-y-5"
             >

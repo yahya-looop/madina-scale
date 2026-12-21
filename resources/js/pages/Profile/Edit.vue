@@ -53,7 +53,7 @@ function formatDate(value: string | null) {
 <template>
     <Head title="My Profile & Account" />
     <ErpLayout :user-name="profile.name" :user-email="profile.email">
-        <div class="account-page">
+        <div class="account-page order-master-page">
             <header class="account-heading">
                 <div>
                     <div class="account-breadcrumb"><span>Workspace</span><Icon name="chevron-right" :size="13"/><strong>My account</strong></div>

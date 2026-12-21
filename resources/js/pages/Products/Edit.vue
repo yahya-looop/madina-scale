@@ -906,7 +906,7 @@ onBeforeUnmount(() => {
     />
 
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="product-edit-page">
+        <div class="product-edit-page order-master-page">
             <!-- =========================================================
            HEADER
            ========================================================= -->

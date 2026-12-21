@@ -24,7 +24,7 @@ onMounted(load);
 </script>
 <template>
 <ErpLayout>
- <main class="media-page">
+ <main class="media-page order-master-page">
   <header class="page-head"><div><div class="eyebrow">WEBSITE MANAGEMENT / ASSETS</div><h1>Media Library</h1><p>One place for every image used across your website. Upload once, reuse anywhere.</p></div>
    <label class="primary upload-button"><Icon name="upload" :size="16"/>{{ uploading?'Uploading…':'Upload images' }}<input type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" multiple hidden :disabled="uploading" @change="onFiles"></label>
   </header>

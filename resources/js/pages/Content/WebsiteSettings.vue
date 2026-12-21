@@ -81,7 +81,7 @@ onMounted(load);
 
 <template>
   <ErpLayout>
-    <div class="settings-page">
+    <div class="settings-page order-master-page">
       <header class="page-head">
         <div><div class="eyebrow">WEBSITE MANAGEMENT / CONFIGURATION</div><h1>Website Settings</h1><p>Control the storefront identity, announcement, navigation and footer.</p></div>
         <button class="save" :disabled="saving || loading" @click="save"><Icon name="save" :size="16"/>{{ saving ? 'Saving…' : 'Save settings' }}</button>

@@ -127,7 +127,7 @@ onMounted(load);
 </script>
 <template>
     <ErpLayout
-        ><div class="wrap">
+        ><div class="wrap order-master-page">
             <header class="erp-page-header">
                 <div class="erp-page-heading">
                     <nav class="erp-page-breadcrumb" aria-label="Breadcrumb">

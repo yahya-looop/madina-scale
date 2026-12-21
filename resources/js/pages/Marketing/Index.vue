@@ -174,7 +174,7 @@ onMounted(load);
 </script>
 <template>
     <ErpLayout
-        ><div class="marketing-page space-y-5">
+        ><div class="marketing-page space-y-5 order-master-page">
             <header
                 class="erp-page-header flex flex-wrap items-end justify-between gap-3"
             >

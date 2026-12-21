@@ -576,7 +576,7 @@ onMounted(load);
 
 <template>
   <ErpLayout
-    ><div class="cms-page">
+    ><div class="cms-page order-master-page">
       <header class="page-head erp-page-header">
         <div class="erp-page-heading">
           <nav class="erp-page-breadcrumb" aria-label="Breadcrumb">

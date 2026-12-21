@@ -79,7 +79,7 @@ onMounted(load);
 
 <template>
   <ErpLayout>
-    <main class="ds-page">
+    <main class="ds-page order-master-page">
       <header class="ds-heading">
         <div>
           <div class="eyebrow">WEBSITE MANAGEMENT / BRAND EXPERIENCE</div>

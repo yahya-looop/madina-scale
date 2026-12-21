@@ -9209,3 +9209,960 @@ select,textarea) {
 }
 
 .erp-sidebar.is-collapsed .sidebar-compact-flyout { top: 112px; }
+
+
+
+/* ==========================================================================
+   MADINA SCALE — ORDER MANAGEMENT MASTER DESIGN ALIGNMENT
+   Shared presentation layer for Laravel/Inertia backend pages.
+   Order Management remains the visual reference; page-specific workflows,
+   data structures and component behavior are intentionally untouched.
+   ========================================================================== */
+
+.erp-content {
+    --page-gap: 20px;
+    --page-radius: 16px;
+    --page-control-height: 40px;
+    color: var(--text-primary);
+}
+
+.erp-content > :where(main, section, div):not(.erp-page-shell) {
+    min-width: 0;
+}
+
+.erp-content :where(.erp-page-header, .page-header, .page-head, .page-heading,
+    .erp-page-heading, .ds-heading, .wm-heading, .content-heading) {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px 20px;
+    flex-wrap: wrap;
+    min-width: 0;
+    margin: 0 0 18px;
+}
+
+.erp-content :where(.erp-page-header h1, .page-header h1, .page-head h1,
+    .page-heading h1, .erp-page-heading h1, .ds-heading h1, .wm-heading h1,
+    .content-heading h1) {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: clamp(22px, 1.9vw, 28px);
+    font-weight: 760;
+    line-height: 1.2;
+    letter-spacing: -.035em;
+}
+
+.erp-content :where(.erp-page-header p, .page-header p, .page-head p,
+    .page-heading p, .erp-page-heading p, .ds-heading p, .wm-heading p,
+    .content-heading p) {
+    max-width: 760px;
+    margin: 6px 0 0;
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.65;
+}
+
+.erp-content :where(.erp-page-breadcrumb, .page-breadcrumb, .breadcrumbs,
+    .breadcrumb, .crumb) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin: 0 0 9px;
+    color: var(--text-tertiary);
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.erp-content :where(.erp-page-breadcrumb a, .page-breadcrumb a, .breadcrumbs a,
+    .breadcrumb a, .crumb a) {
+    color: var(--text-secondary);
+    text-decoration: none;
+    transition: color .15s ease;
+}
+.erp-content :where(.erp-page-breadcrumb a:hover, .page-breadcrumb a:hover,
+    .breadcrumbs a:hover, .breadcrumb a:hover, .crumb a:hover) {
+    color: var(--primary);
+}
+
+.erp-content :where(.page-actions, .page-header-actions, .heading-actions,
+    .header-actions, .toolbar-actions, .page-head-actions) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+}
+
+.erp-content :where(.panel, .card, .content-card, .settings-card, .form-card,
+    .summary-card, .metadata-card, .state-card, .account-panel, .preview-card,
+    .table-wrap, .table-container, .table-responsive, .ds-card, .analytics-card,
+    .report-card, .section-card, .orders-panel, .orders-metric-card,
+    .activity-card, .finance-card, .inventory-card, .customer-card,
+    .product-card, .module-card, .stat-card, .metric-card) {
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--page-radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+}
+
+.erp-content :where(.panel-header, .card-header, .content-card-header,
+    .section-header, .table-header, .orders-panel-head) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+    padding: 16px 18px;
+    border-bottom: 1px solid var(--border);
+}
+
+.erp-content :where(.panel-header h2, .card-header h2, .content-card-header h2,
+    .section-header h2, .table-header h2) {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: 15px;
+    font-weight: 720;
+    letter-spacing: -.02em;
+}
+
+.erp-content :where(.panel-header p, .card-header p, .content-card-header p,
+    .section-header p, .table-header p) {
+    margin: 4px 0 0;
+    color: var(--text-secondary);
+    font-size: 11px;
+    line-height: 1.55;
+}
+
+.erp-content :where(.toolbar, .table-toolbar, .filters, .filter-bar,
+    .list-toolbar, .orders-toolbar) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 9px;
+    min-width: 0;
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface-muted) 38%, var(--surface));
+}
+
+.erp-content :where(.search-box, .search-field, .table-search, .orders-search) {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: min(220px, 100%);
+    min-height: var(--page-control-height);
+    padding: 0 11px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text-secondary);
+}
+.erp-content :where(.search-box input, .search-field input, .table-search input,
+    .orders-search input) {
+    width: 100%;
+    min-width: 0;
+    min-height: 36px;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--text-primary);
+    box-shadow: none;
+}
+
+.erp-content :where(.btn, .btn-primary, .btn-secondary, .btn-success,
+    .btn-danger, .btn-outline, .action-btn, .orders-primary,
+    .orders-secondary, .orders-danger) {
+    min-height: 38px;
+    border-radius: 10px;
+    font-size: 12px;
+    font-weight: 680;
+    letter-spacing: -.005em;
+}
+
+.erp-content :where(.btn-primary, .btn-success, .orders-primary) {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--primary) 16%, transparent);
+}
+.erp-content :where(.btn-primary, .btn-success, .orders-primary):hover:not(:disabled) {
+    background: var(--primary-hover, var(--primary));
+    border-color: var(--primary-hover, var(--primary));
+}
+.erp-content :where(.btn-secondary, .btn-outline, .action-btn, .orders-secondary) {
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text-primary);
+}
+.erp-content :where(.btn-secondary, .btn-outline, .action-btn, .orders-secondary):hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--primary) 38%, var(--border-strong));
+    background: var(--surface-muted);
+}
+
+.erp-content :where(.stat-card, .metric-card, .summary-card, .orders-metric-card) {
+    padding: 16px 18px;
+}
+.erp-content :where(.stat-card strong, .metric-card strong, .summary-card strong) {
+    color: var(--text-primary);
+    font-size: clamp(20px, 1.8vw, 27px);
+    font-weight: 780;
+    letter-spacing: -.035em;
+    font-variant-numeric: tabular-nums;
+}
+.erp-content :where(.stat-card small, .metric-card small, .summary-card small,
+    .stat-label, .metric-label, .metric-foot) {
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+
+.erp-content :where(table) {
+    width: 100%;
+    min-width: 620px;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+.erp-content :where(thead th) {
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-muted);
+    color: var(--text-secondary);
+    font-size: 10px;
+    font-weight: 760;
+    letter-spacing: .065em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+.erp-content :where(tbody td) {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-secondary);
+    font-size: 12px;
+    vertical-align: middle;
+}
+.erp-content :where(tbody tr:last-child td) { border-bottom: 0; }
+.erp-content :where(tbody tr:hover td) {
+    background: color-mix(in srgb, var(--primary) 3%, var(--surface));
+}
+.erp-content :where(.table-wrap, .table-container, .table-responsive,
+    .orders-table-wrap) {
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    -webkit-overflow-scrolling: touch;
+}
+
+.erp-content :where(.badge, .status-badge, .pill, .status-pill,
+    .orders-status) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 22px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.25;
+    white-space: nowrap;
+}
+
+.erp-content :where(.form-group, .form-field, .field, .input-group) {
+    min-width: 0;
+}
+.erp-content :where(.form-group label, .form-field label, .field label,
+    .input-group label) {
+    display: inline-block;
+    margin-bottom: 6px;
+    color: var(--text-primary);
+    font-size: 11px;
+    font-weight: 680;
+}
+.erp-content :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+    select, textarea) {
+    min-height: var(--page-control-height);
+    border-radius: 10px;
+    font-size: 12px;
+}
+.erp-content :where(textarea) {
+    min-height: 88px;
+    line-height: 1.55;
+}
+.erp-content :where(.form-hint, .helper-text, .field-help, .form-text) {
+    display: block;
+    margin-top: 5px;
+    color: var(--text-tertiary);
+    font-size: 10px;
+    line-height: 1.5;
+}
+
+.erp-content :where(.modal, .modal-panel, .module-modal, .role-modal,
+    .stock-modal, .location-modal, .crm-modal, .detail-modal, .activity-modal,
+    .profile-modal, .product-details-modal, .delete-modal, .dialog-panel) {
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background: var(--surface);
+    box-shadow: 0 24px 80px rgb(10 20 35 / 22%);
+}
+.erp-content :where(.pagination, .table-pagination, .orders-pagination) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 13px 16px;
+    border-top: 1px solid var(--border);
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+.erp-content :where(.pagination button, .table-pagination button,
+    .orders-pagination button) {
+    min-height: 32px;
+    padding: 6px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text-primary);
+}
+
+@media (max-width: 760px) {
+    .erp-content { --page-gap: 14px; }
+    .erp-content :where(.erp-page-header, .page-header, .page-head, .page-heading,
+        .erp-page-heading, .ds-heading, .wm-heading, .content-heading) {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 11px;
+        margin-bottom: 14px;
+    }
+    .erp-content :where(.page-actions, .page-header-actions, .heading-actions,
+        .header-actions, .toolbar-actions, .page-head-actions) { width: 100%; }
+    .erp-content :where(.toolbar, .table-toolbar, .filters, .filter-bar,
+        .list-toolbar, .orders-toolbar) { align-items: stretch; }
+    .erp-content :where(.search-box, .search-field, .table-search, .orders-search) {
+        width: 100%;
+        min-width: 0;
+    }
+    .erp-content :where(.panel-header, .card-header, .content-card-header,
+        .section-header, .table-header, .orders-panel-head) {
+        align-items: flex-start;
+        flex-direction: column;
+        padding: 13px 14px;
+    }
+    .erp-content :where(.stat-card, .metric-card, .summary-card, .orders-metric-card) {
+        padding: 13px 14px;
+    }
+    .erp-content :where(.pagination, .table-pagination, .orders-pagination) {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .erp-content :where(*) { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+}
+
+
+
+/* ==========================================================================
+   Order Management visual language — shared backend page motion & surfaces
+   Scoped to Inertia content so storefront and ERP chrome remain untouched.
+   ========================================================================== */
+.erp-content {
+  --erp-master-radius: 16px;
+  --erp-master-control-radius: 10px;
+  --erp-master-motion: 180ms;
+}
+.erp-content :where(.orders-page, [class$="-page"], [class*="-page "]) {
+  animation: madina-page-enter 260ms cubic-bezier(.2,.75,.25,1) both;
+}
+.erp-content :where(.orders-panel, .orders-detail-card, .orders-metrics article,
+  .orders-dialog, .orders-overlay, .orders-cart, .orders-risk-card,
+  .orders-shipment-card, .orders-sms-log-card, .orders-record-card,
+  .orders-record-grid > *, .orders-history-list > *, .orders-timeline-item) {
+  transition:
+    border-color var(--erp-master-motion) ease,
+    box-shadow var(--erp-master-motion) ease,
+    background-color var(--erp-master-motion) ease,
+    transform var(--erp-master-motion) cubic-bezier(.2,.75,.25,1);
+}
+.erp-content :where(.orders-panel:hover, .orders-detail-card:hover,
+  .orders-metrics article:hover, .orders-risk-card:hover,
+  .orders-shipment-card:hover, .orders-record-card:hover) {
+  border-color: color-mix(in srgb, var(--primary, #3159c9) 22%, var(--border, #e2e8f0));
+  box-shadow: 0 10px 28px rgb(16 32 64 / 7%);
+}
+.erp-content :where(button, a, input, select, textarea, [role="button"]):focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--primary, #3159c9) 28%, transparent);
+  outline-offset: 2px;
+}
+.erp-content :where(button:not(:disabled), [role="button"], a) {
+  -webkit-tap-highlight-color: transparent;
+}
+.erp-content :where(.orders-row-actions button, .orders-pagination button,
+  .orders-close, .orders-secondary, .orders-primary, .orders-danger) {
+  transition:
+    transform var(--erp-master-motion) ease,
+    box-shadow var(--erp-master-motion) ease,
+    border-color var(--erp-master-motion) ease,
+    background-color var(--erp-master-motion) ease,
+    color var(--erp-master-motion) ease;
+}
+.erp-content :where(.orders-row-actions button:hover:not(:disabled),
+  .orders-pagination button:hover:not(:disabled), .orders-close:hover) {
+  transform: translateY(-1px);
+}
+.erp-content :where(.orders-overlay) {
+  animation: madina-overlay-enter 180ms ease both;
+}
+.erp-content :where(.orders-dialog) {
+  animation: madina-dialog-enter 220ms cubic-bezier(.2,.75,.25,1) both;
+  transform-origin: center;
+}
+.erp-content :where(.orders-notice, .orders-error) {
+  animation: madina-feedback-enter 200ms ease both;
+}
+.erp-content :where(.orders-table tbody tr) {
+  transition: background-color 140ms ease;
+}
+.erp-content :where(.orders-table tbody tr:hover) {
+  background: color-mix(in srgb, var(--primary, #3159c9) 4%, var(--card, #fff));
+}
+.erp-content :where(.orders-primary:hover:not(:disabled)) {
+  box-shadow: 0 8px 20px rgb(49 89 201 / 20%);
+}
+.erp-content :where(.orders-secondary:hover:not(:disabled)) {
+  border-color: color-mix(in srgb, var(--primary, #3159c9) 35%, var(--border, #dfe5ef));
+}
+@keyframes madina-page-enter {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes madina-overlay-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes madina-dialog-enter {
+  from { opacity: 0; transform: translateY(9px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes madina-feedback-enter {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .erp-content :where(*, *::before, *::after) {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: .01ms !important;
+  }
+}
+
+
+/* -------------------------------------------------------------------------
+   Order Management visual system — shared ERP page skin
+   Applied to every authenticated ERP page through .order-master-page.
+   This layer intentionally changes presentation only; page scripts, data,
+   routes, permissions and event handlers remain untouched.
+   ------------------------------------------------------------------------- */
+.order-master-page {
+    --om-ink: #172033;
+    --om-muted: #788397;
+    --om-line: #e2e8f0;
+    --om-soft: #f7f9fc;
+    --om-blue: #3159c9;
+    width: 100%;
+    max-width: 1600px;
+    margin-inline: auto;
+    padding: clamp(18px, 2.2vw, 32px) !important;
+    color: var(--foreground, var(--om-ink));
+    display: flow-root;
+    animation: om-page-enter .42s cubic-bezier(.2,.7,.25,1) both;
+}
+@keyframes om-page-enter {
+    from { opacity: 0; transform: translate3d(0, 9px, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.order-master-page :where(header.page-head, header.page-header, header.page-heading, header.erp-page-header, header.orders-hero, .page-head, .page-header, .erp-page-header, .reservation-page-header, .crm-heading, .sr-header, .pricing-hero, .wm-heading, .ds-heading, .account-heading, .reports-header) {
+    gap: 18px;
+    margin-bottom: 18px;
+}
+.order-master-page :where(.breadcrumb, .crumb, .erp-page-breadcrumb, .page-breadcrumb, .orders-breadcrumb, .reservation-breadcrumb, .sr-crumb, .account-breadcrumb) {
+    color: var(--muted-foreground, var(--om-muted));
+    font-size: 12px;
+    font-weight: 550;
+    letter-spacing: .01em;
+}
+.order-master-page :where(h1, .page-title, .heading-title, .orders-title h1, .title-line h1, .title-row h1, .page-heading h1, .erp-page-title) {
+    color: var(--foreground, var(--om-ink));
+    font-size: clamp(24px, 2.2vw, 32px);
+    font-weight: 750;
+    line-height: 1.18;
+    letter-spacing: -.04em;
+}
+.order-master-page :where(.title-icon, .hero-icon, .page-title-icon, .heading-icon, .erp-page-title-icon, .orders-title-icon, .reservation-page-icon, .sr-title-icon, .title-line > div:first-child) {
+    border-radius: 15px;
+}
+.order-master-page :where(.stat-card, .metric-card, .metric, .kpi-card, .orders-metric-card, .stat-grid > *, .stats-grid > *, .stats > *, .metrics > *, .kpi-grid > *, .crm-kpis > *, .sr-kpis > *, .reservation-stats > *, .wm-stats > *) {
+    border: 1px solid var(--border, var(--om-line));
+    border-radius: 16px;
+    background: var(--card, #fff);
+    box-shadow: 0 8px 24px #10204006;
+    transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease;
+}
+.order-master-page :where(.stat-card, .metric-card, .metric, .kpi-card, .orders-metric-card, .stat-grid > *, .stats-grid > *, .stats > *, .metrics > *, .kpi-grid > *, .crm-kpis > *, .sr-kpis > *, .reservation-stats > *, .wm-stats > *):hover {
+    transform: translateY(-2px);
+    border-color: #cbd8f5;
+    box-shadow: 0 13px 28px #1020400d;
+}
+.order-master-page :where(.panel, .card, .content-card, .workspace-card, .form-card, .form-shell, .table-card, .data-card, .section-card, .orders-panel, .crm-panel, .sr-panel, .settings-panel, .finance-panel, .report-card, .editor-card, .panel-card) {
+    border: 1px solid var(--border, var(--om-line));
+    border-radius: 18px;
+    background: var(--card, #fff);
+    box-shadow: 0 8px 24px #10204006;
+    overflow: hidden;
+}
+.order-master-page :where(.panel-header, .card-header, .section-heading, .panel-heading, .orders-panel-head, .crm-panel-head, .section-head) {
+    border-bottom: 1px solid var(--border, #e8edf4);
+    padding: 17px 20px;
+}
+.order-master-page :where(.toolbar, .table-toolbar, .filters, .filter-bar, .search-row, .orders-toolbar, .inventory-toolbar) {
+    gap: 10px;
+}
+.order-master-page :where(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), select, textarea) {
+    border-color: var(--border, #dfe5ef);
+    border-radius: 10px;
+    background-color: var(--card, #fff);
+    color: var(--foreground, var(--om-ink));
+    transition: border-color .16s ease, box-shadow .16s ease, background-color .16s ease;
+}
+.order-master-page :where(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), select, textarea):focus {
+    border-color: #7897ed;
+    outline: 0;
+    box-shadow: 0 0 0 3px #3159c91a;
+}
+.order-master-page :where(button, [role=button], a.btn, .btn, .button, .action-btn, .access-btn, .reservation-btn, .sr-btn, .crm-primary, .orders-primary, .primary-button, .secondary-button) {
+    transition: transform .16s ease, box-shadow .16s ease, filter .16s ease, border-color .16s ease;
+}
+.order-master-page :where(button:not(:disabled), [role=button], a.btn, .btn, .button, .action-btn, .access-btn, .reservation-btn, .sr-btn, .crm-primary, .orders-primary, .primary-button, .secondary-button):hover {
+    filter: brightness(1.025);
+}
+.order-master-page :where(button:focus-visible, a:focus-visible, [role=button]:focus-visible) {
+    outline: 3px solid #3159c94a;
+    outline-offset: 2px;
+}
+.order-master-page :where(table) {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+.order-master-page :where(thead th, table thead th) {
+    background: var(--muted, #f8fafc);
+    color: var(--muted-foreground, var(--om-muted));
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: .075em;
+    text-transform: uppercase;
+}
+.order-master-page :where(tbody td, table tbody td) {
+    border-top: 1px solid var(--border, #edf0f5);
+}
+.order-master-page :where(tbody tr) { transition: background-color .14s ease; }
+.order-master-page :where(tbody tr:hover) { background: color-mix(in srgb, var(--muted, #f8fafc) 65%, transparent); }
+.order-master-page :where(.notice, .alert, .feedback, .operation-message, .orders-notice, .crm-alert, .sr-alert, .reservation-notice) {
+    border-radius: 12px;
+}
+.order-master-page :where(.modal, .dialog, .drawer, .modal-card, .dialog-card, .orders-dialog, .access-modal, .form-modal) {
+    border: 1px solid var(--border, #dfe5ef);
+    border-radius: 20px;
+    box-shadow: 0 30px 100px #02081738;
+}
+.order-master-page :where(.modal-backdrop, .overlay, .dialog-backdrop, .orders-overlay) {
+    backdrop-filter: blur(5px);
+}
+.order-master-page :where(.tabs, .tab-list, .nav-tabs) { gap: 5px; }
+.order-master-page :where(.tab, .tab-button, .tabs button, .nav-tabs button) { transition: color .16s ease, background .16s ease, border-color .16s ease; }
+.order-master-page :where(.empty-state, .empty, .no-data) { border-radius: 16px; }
+@media (max-width: 760px) {
+    .order-master-page { padding: 16px !important; }
+    .order-master-page :where(.page-head, .page-header, .erp-page-header, .orders-hero) { align-items: stretch; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .order-master-page, .order-master-page *, .order-master-page *::before, .order-master-page *::after {
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+        transition-duration: .01ms !important;
+    }
+}
+
+
+/* Product Management: make every page header follow Orders Management geometry.
+   Breadcrumb occupies its own first row; icon/title occupy the second row.
+   Actions align to the bottom edge of the title block. */
+.erp-content :is(
+  .products-page,
+  .product-create-page,
+  .product-edit-page,
+  .product-show-page,
+  .master-page,
+  .attributes-page
+).order-master-page :is(.page-header,.header-main) {
+  display:flex !important;
+  align-items:flex-end !important;
+  justify-content:space-between !important;
+  gap:20px !important;
+  min-width:0;
+}
+.erp-content :is(
+  .products-page,
+  .product-create-page,
+  .product-edit-page,
+  .product-show-page,
+  .master-page,
+  .attributes-page
+).order-master-page :is(.page-heading,.header-copy) {
+  display:flex !important;
+  flex:1 1 auto !important;
+  flex-direction:column !important;
+  align-items:flex-start !important;
+  justify-content:flex-start !important;
+  min-width:0 !important;
+  gap:0 !important;
+}
+.erp-content :is(
+  .products-page,
+  .product-create-page,
+  .product-edit-page,
+  .product-show-page,
+  .master-page,
+  .attributes-page
+).order-master-page .breadcrumb {
+  order:0 !important;
+  display:flex !important;
+  align-items:center !important;
+  min-height:14px !important;
+  margin:0 0 14px !important;
+  line-height:14px !important;
+}
+.erp-content :is(
+  .products-page,
+  .product-create-page,
+  .product-edit-page,
+  .product-show-page,
+  .master-page,
+  .attributes-page
+).order-master-page :is(.title-row,.title-line) {
+  order:1 !important;
+  display:flex !important;
+  align-items:center !important;
+  gap:14px !important;
+  min-height:50px !important;
+  margin:0 !important;
+}
+.erp-content :is(
+  .products-page,
+  .product-create-page,
+  .product-edit-page,
+  .product-show-page,
+  .master-page,
+  .attributes-page
+).order-master-page :is(.title-icon,.page-title-icon,.orders-title-icon) {
+  flex:0 0 50px !important;
+  width:50px !important;
+  height:50px !important;
+  min-width:50px !important;
+  margin:0 !important;
+  border-radius:16px !important;
+}
+.erp-content :is(
+  .products-page,
+  .product-create-page,
+  .product-edit-page,
+  .product-show-page,
+  .master-page,
+  .attributes-page
+).order-master-page :is(.page-actions,.header-actions) {
+  display:flex !important;
+  flex:0 0 auto !important;
+  align-items:flex-end !important;
+  justify-content:flex-end !important;
+  gap:10px !important;
+  margin:0 0 4px auto !important;
+}
+.erp-content :is(
+  .products-page,
+  .product-create-page,
+  .product-edit-page,
+  .product-show-page,
+  .master-page,
+  .attributes-page
+).order-master-page :is(.page-actions button,.header-actions button,.btn) {
+  min-height:44px;
+}
+@media (max-width:760px) {
+  .erp-content :is(
+    .products-page,
+    .product-create-page,
+    .product-edit-page,
+    .product-show-page,
+    .master-page,
+    .attributes-page
+  ).order-master-page :is(.page-header,.header-main) {
+    align-items:flex-start !important;
+    flex-direction:column !important;
+  }
+  .erp-content :is(
+    .products-page,
+    .product-create-page,
+    .product-edit-page,
+    .product-show-page,
+    .master-page,
+    .attributes-page
+  ).order-master-page :is(.page-actions,.header-actions) {
+    width:100% !important;
+    margin:8px 0 0 !important;
+    justify-content:flex-start !important;
+  }
+}
+
+
+/* Accounts & Finance — Payments page master-header alignment */
+.erp-content .payments-page { display:flex; flex-direction:column; gap:18px; min-width:0; color:var(--ms-text-primary, #172033); }
+.erp-content .payments-page .payments-hero { display:flex; align-items:flex-end; justify-content:space-between; gap:20px; flex-wrap:wrap; padding:2px 0 4px; }
+.erp-content .payments-page .erp-page-heading { display:flex; flex-direction:column; gap:10px; min-width:260px; }
+.erp-content .payments-page .payments-breadcrumb { display:flex; align-items:center; gap:8px; color:#7b8798; font-size:12px; font-weight:600; }
+.erp-content .payments-page .payments-breadcrumb a { color:#64748b; text-decoration:none; }
+.erp-content .payments-page .payments-breadcrumb strong { color:#475569; font-weight:650; }
+.erp-content .payments-page .payments-title-line { display:flex; align-items:center; gap:13px; }
+.erp-content .payments-page .payments-title-icon { display:grid; place-items:center; width:48px; height:48px; flex:0 0 48px; border:1px solid #ccebdd; border-radius:14px; background:#eaf8f1; color:#079669; }
+.erp-content .payments-page .payments-title-line h1 { margin:1px 0 3px; color:#172033; font-size:25px; line-height:1.2; font-weight:750; letter-spacing:-.035em; }
+.erp-content .payments-page .payments-title-line p { margin:0; color:#748094; font-size:13px; }
+.erp-content .payments-page .payments-header-actions { display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:8px; }
+.erp-content .payments-page .payments-header-actions button { min-height:40px; border-radius:9px; padding:9px 14px; font-size:12px; font-weight:700; }
+.erp-content .payments-page > .grid > div { border-radius:14px; box-shadow:0 2px 8px #14233b08; }
+@media (max-width:760px) { .erp-content .payments-page .payments-hero { align-items:flex-start; flex-direction:column; } .erp-content .payments-page .payments-header-actions { justify-content:flex-start; width:100%; } }
+
+
+/* Accounts & Finance: use the same breadcrumb/title stack as Orders Management. */
+.erp-content .finance-page > .finance-hero {
+    display: flex !important;
+    align-items: flex-start !important;
+    justify-content: space-between !important;
+}
+.erp-content .finance-page > .finance-hero > .erp-page-heading {
+    display: flex !important;
+    flex: 1 1 auto !important;
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    justify-content: flex-start !important;
+    align-self: flex-start !important;
+    width: auto !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    text-align: left !important;
+}
+.erp-content .finance-page > .finance-hero > .erp-page-heading > .finance-breadcrumb {
+    position: static !important;
+    display: flex !important;
+    align-items: center !important;
+    align-self: flex-start !important;
+    justify-content: flex-start !important;
+    width: auto !important;
+    margin: 0 0 10px !important;
+    padding: 0 !important;
+    transform: none !important;
+    text-align: left !important;
+}
+.erp-content .finance-page > .finance-hero > .erp-page-heading > .finance-title-line {
+    display: flex !important;
+    align-self: flex-start !important;
+    justify-content: flex-start !important;
+    margin: 0 !important;
+}
+@media (max-width: 760px) {
+    .erp-content .finance-page > .finance-hero {
+        align-items: flex-start !important;
+        flex-direction: column !important;
+    }
+}
+
+
+/* Procurement & Suppliers — Orders Management visual system */
+.erp-content .procurement-page {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    padding: 0;
+}
+.erp-content .procurement-page .procurement-hero {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+    padding: 0 0 2px;
+}
+.erp-content .procurement-page .procurement-heading {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 260px;
+}
+.erp-content .procurement-page .procurement-breadcrumb {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    margin: 0;
+    color: #7b8798;
+    font-size: 12px;
+    font-weight: 600;
+}
+.erp-content .procurement-page .procurement-breadcrumb a {
+    color: #64748b;
+    text-decoration: none;
+}
+.erp-content .procurement-page .procurement-breadcrumb a:hover { color: #0f9f6e; }
+.erp-content .procurement-page .procurement-breadcrumb strong { color: #475569; font-weight: 650; }
+.erp-content .procurement-page .procurement-title {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+}
+.erp-content .procurement-page .procurement-title-icon {
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    flex: 0 0 48px;
+    border: 1px solid #ccebdd;
+    border-radius: 14px;
+    background: #eaf8f1;
+    color: #079669;
+}
+.erp-content .procurement-page .procurement-title h1 {
+    margin: 0 0 3px;
+    color: #172033;
+    font-size: 25px;
+    line-height: 1.2;
+    font-weight: 750;
+    letter-spacing: -.035em;
+}
+.erp-content .procurement-page .procurement-title p {
+    margin: 0;
+    color: #748094;
+    font-size: 13px;
+}
+.erp-content .procurement-page .procurement-header-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.erp-content .procurement-page .procurement-primary,
+.erp-content .procurement-page .procurement-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 40px;
+    padding: 9px 13px;
+    border: 1px solid #e1e7ef;
+    border-radius: 9px;
+    background: #fff;
+    color: #273449;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background .18s ease, border-color .18s ease, transform .18s ease;
+}
+.erp-content .procurement-page .procurement-primary {
+    border-color: #079b6b;
+    background: #079b6b;
+    color: #fff;
+}
+.erp-content .procurement-page .procurement-primary:hover { background: #07865f; border-color: #07865f; }
+.erp-content .procurement-page .procurement-secondary:hover { background: #f8fafc; border-color: #cbd5e1; }
+.erp-content .procurement-page .procurement-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+}
+.erp-content .procurement-page .procurement-kpi {
+    min-width: 0;
+    padding: 18px;
+    border: 1px solid #e5eaf1;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 2px 8px #14233b08;
+}
+.erp-content .procurement-page .procurement-kpi > p:first-child {
+    margin: 0;
+    color: #748094;
+    font-size: 12px;
+    font-weight: 600;
+}
+.erp-content .procurement-page .procurement-kpi > p:nth-child(2) {
+    margin: 10px 0 0;
+    color: #172033;
+    font-size: 25px;
+    line-height: 1.2;
+    font-weight: 750;
+    letter-spacing: -.03em;
+}
+.erp-content .procurement-page .procurement-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    padding: 8px 10px;
+    border: 1px solid #e6eaf0;
+    border-radius: 13px;
+    background: #fff;
+    box-shadow: 0 2px 8px #14233b08;
+    scrollbar-width: thin;
+}
+.erp-content .procurement-page .procurement-tab {
+    flex: 0 0 auto;
+    padding: 11px 13px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 7px 7px 0 0;
+    background: transparent;
+    color: #687487;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.erp-content .procurement-page .procurement-tab:hover { background: #f7f9fc; color: #334155; }
+.erp-content .procurement-page .procurement-tab.active {
+    border-bottom-color: #0d5ca8;
+    background: #f7faff;
+    color: #0d5ca8;
+}
+.erp-content .procurement-page table th {
+    padding: 11px 12px;
+    background: #f7f9fc;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .025em;
+}
+.erp-content .procurement-page table td { padding: 12px; }
+.erp-content .procurement-page table tbody tr:hover { background: #f8fafc; }
+@media (max-width: 1050px) {
+    .erp-content .procurement-page .procurement-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+    .erp-content .procurement-page .procurement-hero { align-items: flex-start; flex-direction: column; }
+    .erp-content .procurement-page .procurement-header-actions { justify-content: flex-start; width: 100%; }
+    .erp-content .procurement-page .procurement-kpi-grid { grid-template-columns: 1fr; }
+    .erp-content .procurement-page .procurement-heading { min-width: 0; width: 100%; }
+}

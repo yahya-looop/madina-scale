@@ -404,7 +404,7 @@ onMounted(() => {
     <Head title="Create User" />
 
     <ErpLayout :user-name="form.name" :user-email="form.email">
-        <div class="user-create-page">
+        <div class="user-create-page order-master-page">
             <header class="page-header">
                 <div class="page-header-copy">
                     <nav class="page-breadcrumb" aria-label="Breadcrumb">

@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
+import Icon from '@/components/dashboard/Icon.vue';
 
 type Group = { id: number; name: string; description: string | null; color: string; is_active: boolean; customers_count: number };
 type Customer = { id: number; name: string; customer_code: string; phone: string | null; email?: string | null };
@@ -102,14 +103,22 @@ onMounted(load);
 <template>
     <Head title="Customer Groups" />
     <ErpLayout>
-        <div class="mx-auto max-w-7xl space-y-6 p-6">
-            <header class="flex flex-wrap items-end justify-between gap-3">
-                <div><h1 class="text-2xl font-bold text-slate-900">Customer Groups</h1><p class="text-sm text-slate-500">Create manual customer collections and manage their memberships.</p></div>
-                <button @click="edit()" class="rounded-lg border px-4 py-2 text-sm">New group</button>
+        <main class="customer-groups-page order-master-page">
+            <header class="page-header">
+                <div class="page-heading">
+                    <div class="breadcrumb"><span>Sales</span><Icon name="chevron-right" :size="13" /><strong>Customer Groups</strong></div>
+                    <div class="title-row">
+                        <span class="page-title-icon"><Icon name="users" :size="22" /></span>
+                        <div class="title-copy"><h1>Customer Groups</h1><p>Create manual customer collections and manage their memberships.</p></div>
+                    </div>
+                </div>
+                <div class="header-actions">
+                    <button class="button button-primary" @click="edit()"><Icon name="plus" :size="15" /> New group</button>
+                </div>
             </header>
-            <p v-if="notice" class="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">{{ notice }}</p>
-            <p v-if="error" class="rounded-lg bg-red-50 p-3 text-sm text-red-700">{{ error }}</p>
-            <section class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <p v-if="notice" class="page-notice success">{{ notice }}</p>
+            <p v-if="error" class="page-notice error">{{ error }}</p>
+            <section class="groups-form-panel">
                 <h2 class="mb-3 font-semibold">{{ editing ? 'Edit group' : 'Create group' }}</h2>
                 <div class="grid gap-3 md:grid-cols-[1fr_2fr_auto_auto]">
                     <input v-model="name" maxlength="120" class="rounded-lg border p-2" placeholder="Group name" />
@@ -118,21 +127,21 @@ onMounted(load);
                     <div class="flex gap-2"><button @click="save" :disabled="saving" class="rounded-lg bg-emerald-600 px-4 py-2 text-white disabled:opacity-50">{{ saving ? 'Saving…' : 'Save' }}</button><button v-if="editing" @click="edit()" class="rounded-lg border px-4">Cancel</button></div>
                 </div>
             </section>
-            <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-                <div class="flex items-center justify-between border-b p-4"><h2 class="font-semibold">Groups</h2><button @click="load" class="text-sm text-emerald-700">Refresh</button></div>
+            <section class="groups-table-panel">
+                <div class="panel-heading"><div><h2>Group register</h2><p>Manage customer groups and their memberships.</p></div><button class="button button-secondary" @click="load"><Icon name="refresh-cw" :size="14" /> Refresh</button></div>
                 <div v-if="loading" class="p-8 text-center text-slate-500">Loading customer groups…</div>
                 <div v-else class="overflow-x-auto"><table class="w-full text-left text-sm"><thead class="bg-slate-50 text-slate-600"><tr><th class="p-3">Group</th><th class="p-3">Description</th><th class="p-3">Customers</th><th class="p-3">Status</th><th class="p-3">Actions</th></tr></thead><tbody>
                     <tr v-for="group in rows" :key="group.id" class="border-t"><td class="p-3 font-medium">{{ group.name }}</td><td class="p-3">{{ group.description || '—' }}</td><td class="p-3">{{ group.customers_count }}</td><td class="p-3"><span :class="group.is_active ? 'text-emerald-700' : 'text-slate-500'">{{ group.is_active ? 'Active' : 'Inactive' }}</span></td><td class="space-x-3 p-3 whitespace-nowrap"><button @click="manage(group)" class="text-emerald-700">Members</button><button @click="edit(group)" class="text-blue-700">Edit</button><button @click="remove(group)" class="text-red-600">Delete</button></td></tr>
                     <tr v-if="!rows.length"><td colspan="5" class="p-8 text-center text-slate-500">No customer groups yet. Create your first group above.</td></tr>
                 </tbody></table></div>
             </section>
-            <section v-if="memberGroup" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div class="mb-4 flex items-center justify-between"><div><h2 class="font-semibold">Group members · {{ memberGroup.name }}</h2><p class="text-xs text-slate-500">Select customers to include in this group.</p></div><button @click="memberGroup = null" class="text-sm text-slate-500">Close</button></div>
+            <section v-if="memberGroup" class="groups-members-panel">
+                <div class="mb-4 flex items-center justify-between"><div><h2>Group members · {{ memberGroup.name }}</h2><p>Select customers to include in this group.</p></div><button class="button button-secondary" @click="memberGroup = null">Close</button></div>
                 <div class="mb-3 flex items-center justify-between text-sm"><span>{{ selected.length }} selected</span><button @click="selected = customers.map(c => c.id)" class="text-emerald-700">Select all loaded customers</button></div>
                 <div class="grid max-h-80 gap-2 overflow-auto sm:grid-cols-2 lg:grid-cols-3"><label v-for="customer in customers" :key="customer.id" class="flex items-center gap-2 rounded-lg border p-2"><input v-model="selected" type="checkbox" :value="customer.id" /><span class="min-w-0"><span class="block truncate">{{ customer.name }}</span><small class="text-slate-500">{{ customer.phone || customer.email || customer.customer_code }}</small></span></label></div>
                 <div class="mt-3 flex items-center justify-between text-sm"><button @click="loadCustomerPage(customerPage - 1)" :disabled="customerPage <= 1" class="text-emerald-700 disabled:opacity-40">Previous</button><span>Customer page {{ customerPage }} of {{ customerLastPage }}</span><button @click="loadCustomerPage(customerPage + 1)" :disabled="customerPage >= customerLastPage" class="text-emerald-700 disabled:opacity-40">Next</button></div>
                 <button @click="saveMembers" :disabled="saving" class="mt-4 rounded-lg bg-emerald-600 px-4 py-2 text-white disabled:opacity-50">{{ saving ? 'Saving…' : 'Save membership' }}</button>
             </section>
-        </div>
+        </main>
     </ErpLayout>
 </template>

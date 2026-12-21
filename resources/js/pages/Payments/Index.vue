@@ -680,19 +680,14 @@ onMounted(load);
 <template>
     <Head title="Payments" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="payments-page space-y-5">
-            <div
-                class="erp-page-header flex flex-col justify-between gap-4 sm:flex-row sm:items-end"
-            >
+        <div class="payments-page order-master-page">
+            <header class="payments-hero">
                 <div class="erp-page-heading">
-                    <nav class="erp-page-breadcrumb" aria-label="Breadcrumb">
-                        <span>Workspace</span><span aria-hidden="true">›</span
-                        ><span>Payments</span>
+                    <nav class="payments-breadcrumb" aria-label="Breadcrumb">
+                        <a href="/backend/dashboard">Workspace</a><Icon name="chevron-right" :size="13" /><strong>Payments</strong>
                     </nav>
-                    <div class="erp-page-title-line">
-                        <span class="erp-page-title-icon"
-                            ><Icon name="payments" :size="20"
-                        /></span>
+                    <div class="payments-title-line">
+                        <span class="payments-title-icon"><Icon name="payments" :size="23" /></span>
                         <div>
                             <p
                                 class="text-xs font-semibold tracking-[0.2em] text-emerald-600 uppercase"
@@ -707,7 +702,7 @@ onMounted(load);
                         </div>
                     </div>
                 </div>
-                <div class="flex gap-2">
+                <div class="payments-header-actions">
                     <button
                         class="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                         @click="load"
@@ -721,7 +716,7 @@ onMounted(load);
                         Receive payment
                     </button>
                 </div>
-            </div>
+            </header>
 
             <div
                 v-if="error"

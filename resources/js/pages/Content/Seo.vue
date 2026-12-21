@@ -24,7 +24,7 @@ const checks = [
 </script>
 <template>
     <ErpLayout
-        ><div class="seo-page space-y-5">
+        ><div class="seo-page space-y-5 order-master-page">
             <header class="erp-page-heading">
                 <nav class="erp-page-breadcrumb" aria-label="Breadcrumb">
                     <span>Workspace</span><span aria-hidden="true">›</span

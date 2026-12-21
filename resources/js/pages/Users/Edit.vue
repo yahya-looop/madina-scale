@@ -654,7 +654,7 @@ onMounted(() => {
     <Head :title="user ? `Edit — ${user.name}` : 'Edit User'" />
 
     <ErpLayout :user-name="authUser.name" :user-email="authUser.email">
-        <div class="user-edit-page">
+        <div class="user-edit-page order-master-page">
             <section
                 v-if="isLoading"
                 class="state-page page-enter"

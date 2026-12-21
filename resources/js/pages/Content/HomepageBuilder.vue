@@ -39,7 +39,7 @@ onMounted(load);
 
 <template>
   <ErpLayout>
-    <div class="builder">
+    <div class="builder order-master-page">
       <header class="page-head">
         <div><div class="eyebrow">WEBSITE MANAGEMENT / HOMEPAGE</div><h1>Homepage Builder</h1><p>Manage the main message and calls to action visitors see first.</p></div>
         <div class="head-actions"><a href="/" target="_blank" rel="noopener" class="preview"><Icon name="external-link" :size="15"/> Preview storefront</a><button class="save" :disabled="saving || loading" @click="save"><Icon name="save" :size="16"/>{{ saving ? 'Saving…' : 'Save changes' }}</button></div>

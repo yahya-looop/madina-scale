@@ -277,7 +277,7 @@ onMounted(loadPage);
         :title="attribute ? `${attribute.name} Values` : 'Attribute Values'"
     />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="attributes-page">
+        <div class="attributes-page order-master-page">
             <header class="page-header">
                 <div class="page-heading">
                     <div class="breadcrumb">

@@ -38,7 +38,7 @@ onMounted(load);
 </script>
 <template>
 <Head title="Courier Providers"/><ErpLayout>
-<div class="space-y-6 p-4 md:p-6">
+<div class="space-y-6 p-4 md:p-6 order-master-page">
  <div class="flex flex-wrap items-center justify-between gap-3"><div><h1 class="text-2xl font-semibold text-slate-900 dark:text-white">Courier Providers</h1><p class="mt-1 text-sm text-slate-500">Manage delivery partners, capabilities, service zones and demo/admin rate rules.</p></div><button v-if="props.canManage" @click="create" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Add provider</button></div>
  <div v-if="error" class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{{error}}</div><div v-if="success" class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">{{success}}</div>
  <div v-if="loading" class="py-12 text-center text-slate-500">Loading courier providers…</div>

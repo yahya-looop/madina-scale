@@ -785,7 +785,7 @@ onBeforeUnmount(() => {
     <Head title="Module Management" />
 
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="modules-page">
+        <div class="modules-page order-master-page">
             <!-- ========================================================== -->
             <!-- PAGE HEADER                                                 -->
             <!-- ========================================================== -->

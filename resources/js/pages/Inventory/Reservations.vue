@@ -432,7 +432,7 @@ onMounted(() => {
 <template>
     <Head title="Inventory Reservations" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <main class="reservations-page">
+        <main class="reservations-page order-master-page">
             <header class="reservation-page-header">
                 <div>
                     <div class="reservation-breadcrumb">

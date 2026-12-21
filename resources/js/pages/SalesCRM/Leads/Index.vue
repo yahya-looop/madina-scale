@@ -812,7 +812,7 @@ onMounted(() => {
 <template>
     <Head title="Sales CRM · Lead Management" />
     <ErpLayout :user-name="userName" :user-email="userEmail">
-        <main class="crm-page">
+        <main class="crm-page order-master-page">
             <header class="crm-heading">
                 <div>
                     <div class="crumb">

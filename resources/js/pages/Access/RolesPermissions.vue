@@ -971,7 +971,7 @@ const roleSubmitLabel = computed<string>(() => {
     <Head title="Roles & Permissions" />
 
     <ErpLayout :user-name="authUser.name" :user-email="authUser.email">
-        <div class="access-page page-enter">
+        <div class="access-page page-enter order-master-page">
             <!-- ---------------------------------------------------------------- -->
             <!-- Header                                                            -->
             <!-- ---------------------------------------------------------------- -->

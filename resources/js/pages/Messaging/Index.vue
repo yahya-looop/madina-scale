@@ -195,7 +195,7 @@ onUnmounted(()=>{stopPolling();unsubscribeConversation();if(typingDebounce)clear
 
 <template>
 <ErpLayout>
- <div class="messaging-workspace mx-auto max-w-[1700px] space-y-4 p-3 md:p-5">
+ <div class="messaging-workspace mx-auto max-w-[1700px] space-y-4 p-3 md:p-5 order-master-page">
   <header class="flex flex-wrap items-end justify-between gap-4">
    <div><div class="flex items-center gap-2 text-xs font-bold uppercase tracking-[.2em] text-emerald-700"><span class="h-2 w-2 rounded-full bg-emerald-500"></span> Communication workspace</div><h1 class="mt-2 text-2xl font-bold tracking-tight text-slate-900">Messaging Center</h1><p class="mt-1 text-sm text-slate-500">Customer support and private team conversations, together.</p></div>
    <div class="flex items-center gap-2"><span class="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600"><span class="h-2 w-2 rounded-full" :class="connectionState==='live'?'bg-emerald-500':'bg-amber-400'"></span>{{connectionState==='live'?'Live connection':'Polling fallback'}}</span><button @click="createInternal" class="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800">＋ New team message</button></div>

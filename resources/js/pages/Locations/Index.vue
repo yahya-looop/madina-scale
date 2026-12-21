@@ -814,7 +814,7 @@ onBeforeUnmount(() => {
     <Head title="Locations" />
 
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="locations-page">
+        <div class="locations-page order-master-page">
             <header class="page-header">
                 <div class="page-heading">
                     <div class="breadcrumb">

@@ -720,7 +720,7 @@ onBeforeUnmount(() => {
     <Head title="Create Product" />
 
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="product-create-page">
+        <div class="product-create-page order-master-page">
             <!-- Page Header -->
 
             <header class="page-header">

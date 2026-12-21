@@ -61,7 +61,7 @@ const cards = [
 
 <template>
   <ErpLayout>
-    <div class="wm-page">
+    <div class="wm-page order-master-page">
       <header class="wm-heading">
         <div>
           <div class="eyebrow">DIGITAL EXPERIENCE · CONTROL CENTER</div>
