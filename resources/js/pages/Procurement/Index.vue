@@ -246,6 +246,34 @@ const tab = ref<
     | 'grni'
 >('suppliers');
 const data = ref<Overview | null>(null);
+const registerSearch = ref('');
+const registerStatus = ref('all');
+const matchesRegisterRow = (row: unknown) => {
+    const record = row as Record<string, unknown>;
+    const query = registerSearch.value.trim().toLowerCase();
+    const status = String(record.status ?? '').toLowerCase();
+    const matchesQuery = !query || String(JSON.stringify(row) ?? '').toLowerCase().includes(query);
+    const matchesStatus = registerStatus.value === 'all' || status === registerStatus.value;
+    return matchesQuery && matchesStatus;
+};
+const filteredSuppliers = computed(() => (data.value?.suppliers ?? []).filter(matchesRegisterRow));
+const filteredRequisitions = computed(() => (data.value?.requisitions ?? []).filter(matchesRegisterRow));
+const filteredPurchaseOrders = computed(() => (data.value?.purchase_orders ?? []).filter(matchesRegisterRow));
+const filteredReceipts = computed(() => (data.value?.goods_receipts ?? []).filter(matchesRegisterRow));
+const filteredInvoices = computed(() => (data.value?.invoices ?? []).filter(matchesRegisterRow));
+const filteredPayments = computed(() => (data.value?.payments ?? []).filter(matchesRegisterRow));
+const filteredReturns = computed(() => (data.value?.returns ?? []).filter(matchesRegisterRow));
+const filteredGrni = computed(() => (data.value?.grni_reconciliation ?? []).filter(matchesRegisterRow));
+const matchingRecordCount = computed(() => ({
+    suppliers: filteredSuppliers.value.length,
+    requisitions: filteredRequisitions.value.length,
+    orders: filteredPurchaseOrders.value.length,
+    receipts: filteredReceipts.value.length,
+    invoices: filteredInvoices.value.length,
+    payments: filteredPayments.value.length,
+    returns: filteredReturns.value.length,
+    grni: filteredGrni.value.length,
+}[tab.value]));
 const editingSupplierId = ref<number | null>(null);
 const profileSupplier = ref<SupplierProfile | null>(null),
     profileLoading = ref(false),
@@ -1103,75 +1131,26 @@ onMounted(load);
 <template>
     <Head title="Procurement & Suppliers" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <section class="procurement-page order-master-page">
-            <header class="procurement-hero">
-                <div class="procurement-heading">
-                    <nav class="procurement-breadcrumb" aria-label="Breadcrumb">
-                        <a href="/backend/dashboard">Workspace</a>
+        <section class="orders-page procurement-page order-master-page">
+            <header class="orders-hero procurement-hero">
+                <div>
+                    <div class="orders-breadcrumb">
+                        <a href="/backend/dashboard">Operations</a>
                         <Icon name="chevron-right" :size="13" />
-                        <strong>Procurement & Suppliers</strong>
-                    </nav>
-                    <div class="procurement-title">
-                        <span class="procurement-title-icon">
-                            <Icon name="truck" :size="24" />
-                        </span>
+                        <strong>Supply Chain</strong>
+                    </div>
+                    <div class="orders-title">
+                        <span class="orders-title-icon procurement-title-icon"><Icon name="shopping-bag" :size="24" /></span>
                         <div>
-                            <h1>Procurement & Suppliers</h1>
+                            <h1>Procurement &amp; Suppliers</h1>
                             <p>Manage supplier records, purchasing, receiving and accounts payable.</p>
                         </div>
                     </div>
                 </div>
                 <div class="procurement-header-actions">
-                    <button
-                        class="procurement-secondary"
-                        @click="openSupplier"
-                    >
-                        <Icon name="plus" :size="16" /> Add Supplier
-                    </button>
-                    <button
-                        class="procurement-secondary"
-                        @click="
-                            requisitionItems = [
-                                {
-                                    product_id: null,
-                                    product_variant_id: null,
-                                    quantity: '1',
-                                },
-                            ];
-                            showRequisition = true;
-                        "
-                    >
-                        <Icon name="plus" :size="16" /> New Requisition
-                    </button>
-                    <button
-                        class="procurement-primary"
-                        @click="
-                            orderItems = [
-                                {
-                                    product_id: null,
-                                    product_variant_id: null,
-                                    quantity: '1',
-                                    unit_cost: '0.00',
-                                    discount_amount: '0.00',
-                                    tax_amount: '0.00',
-                                    description: '',
-                                },
-                            ];
-                            Object.assign(orderForm, {
-                                supplier_id: '',
-                                location_id: '',
-                                purchase_requisition_id: '',
-                                order_date: new Date()
-                                    .toISOString()
-                                    .slice(0, 10),
-                                expected_at: '',
-                                notes: '',
-                            });
-                            showOrder = true;
-                        "
-                    >
-                        <Icon name="plus" :size="16" /> Create Purchase Order
-                    </button>
+                    <button class="orders-secondary" @click="openSupplier"><Icon name="plus" :size="16" /> Add Supplier</button>
+                    <button class="orders-secondary" @click="requisitionItems = [{ product_id: null, product_variant_id: null, quantity: '1' }]; showRequisition = true"><Icon name="plus" :size="16" /> New Requisition</button>
+                    <button class="orders-primary" @click="orderItems = [{ product_id: null, product_variant_id: null, quantity: '1', unit_cost: '0.00', discount_amount: '0.00', tax_amount: '0.00', description: '' }]; Object.assign(orderForm, { supplier_id: '', location_id: '', purchase_requisition_id: '', order_date: new Date().toISOString().slice(0, 10), expected_at: '', notes: '' }); showOrder = true"><Icon name="plus" :size="16" /> Create Purchase Order</button>
                 </div>
             </header>
             <div
@@ -1186,48 +1165,62 @@ onMounted(load);
             >
                 {{ success }}
             </div>
-            <div class="procurement-kpi-grid">
-                <div
-                    class="procurement-kpi"
-                >
-                    <p class="text-xs text-slate-500">Active suppliers</p>
-                    <p class="mt-2 text-2xl font-bold">
-                        {{ data?.summary.active_suppliers ?? 0 }}
-                    </p>
+            <section class="orders-metrics procurement-metrics" aria-label="Procurement overview">
+                <article class="orders-metric-card metric-total">
+                    <div class="metric-card-top"><span class="metric-label">Active suppliers</span><span class="metric-icon"><Icon name="users" :size="19" /></span></div>
+                    <strong>{{ data?.summary.active_suppliers ?? 0 }}</strong><span class="metric-foot">Approved supplier records</span>
+                </article>
+                <article class="orders-metric-card metric-active">
+                    <div class="metric-card-top"><span class="metric-label">Open purchase orders</span><span class="metric-icon"><Icon name="shopping-cart" :size="19" /></span></div>
+                    <strong>{{ data?.summary.open_purchase_orders ?? 0 }}</strong><span class="metric-foot">Orders in progress</span>
+                </article>
+                <article class="orders-metric-card metric-pending">
+                    <div class="metric-card-top"><span class="metric-label">Invoices awaiting payment</span><span class="metric-icon"><Icon name="clock" :size="19" /></span></div>
+                    <strong>{{ data?.summary.unpaid_invoices ?? 0 }}</strong><span class="metric-foot">Supplier invoices outstanding</span>
+                </article>
+                <article class="orders-metric-card metric-fulfilled">
+                    <div class="metric-card-top"><span class="metric-label">Outstanding payable</span><span class="metric-icon"><Icon name="wallet" :size="19" /></span></div>
+                    <strong>{{ money(data?.summary.outstanding_payable ?? '0') }}</strong><span class="metric-foot">Total supplier balance due</span>
+                </article>
+            </section>
+            <section class="orders-panel procurement-panel">
+                <div class="orders-panel-head">
+                    <div>
+                        <h2>Procurement register</h2>
+                        <p>Search suppliers, requisitions, purchase orders and invoices.</p>
+                    </div>
+                    <div class="procurement-panel-head-actions">
+                        <span class="orders-count">{{ matchingRecordCount }} matching records</span>
+                        <a
+                            v-if="tab === 'suppliers'"
+                            href="/api/v1/backend/procurement/suppliers/export"
+                            class="orders-secondary procurement-export"
+                        >Export CSV</a>
+                    </div>
                 </div>
-                <div
-                    class="procurement-kpi"
-                >
-                    <p class="text-xs text-slate-500">Open purchase orders</p>
-                    <p class="mt-2 text-2xl font-bold">
-                        {{ data?.summary.open_purchase_orders ?? 0 }}
-                    </p>
-                </div>
-                <div
-                    class="procurement-kpi"
-                >
-                    <p class="text-xs text-slate-500">
-                        Invoices awaiting payment
-                    </p>
-                    <p class="mt-2 text-2xl font-bold">
-                        {{ data?.summary.unpaid_invoices ?? 0 }}
-                    </p>
-                </div>
-                <div
-                    class="procurement-kpi"
-                >
-                    <p class="text-xs text-slate-500">Outstanding payable</p>
-                    <p class="mt-2 text-2xl font-bold">
-                        {{ money(data?.summary.outstanding_payable ?? '0') }}
-                    </p>
-                </div>
-            </div>
-            <div v-if="tab === 'suppliers'" class="flex justify-end">
-                <a
-                    href="/api/v1/backend/procurement/suppliers/export"
-                    class="rounded-lg border px-3 py-2 text-sm hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
-                    >Export suppliers CSV</a
-                >
+            <div class="orders-toolbar procurement-toolbar">
+                <label class="orders-search procurement-search">
+                    <Icon name="search" :size="18" />
+                    <input v-model="registerSearch" type="search" placeholder="Search suppliers, purchase orders, invoices…" />
+                </label>
+                <label class="orders-filter">
+                    <span>Status</span>
+                    <select v-model="registerStatus">
+                        <option value="all">All statuses</option>
+                        <option value="active">Active</option>
+                        <option value="pending">Pending</option>
+                        <option value="approved">Approved</option>
+                        <option value="draft">Draft</option>
+                        <option value="ordered">Ordered</option>
+                        <option value="partially_received">Partially received</option>
+                        <option value="received">Received</option>
+                        <option value="paid">Paid</option>
+                        <option value="cancelled">Cancelled</option>
+                        <option value="matched">Matched</option>
+                        <option value="unbilled">Unbilled</option>
+                        <option value="over_invoiced">Over invoiced</option>
+                    </select>
+                </label>
             </div>
             <nav class="procurement-tabs" aria-label="Procurement sections">
                 <button
@@ -1259,6 +1252,7 @@ onMounted(load);
                     {{ item.label }}
                 </button>
             </nav>
+            
             <div
                 v-if="loading"
                 class="py-12 text-center text-sm text-slate-500"
@@ -1267,11 +1261,11 @@ onMounted(load);
             </div>
             <div
                 v-else
-                class="overflow-x-auto rounded-xl border bg-white dark:border-slate-700 dark:bg-slate-900"
+                class="orders-table-wrap procurement-table-wrap"
             >
                 <table
                     v-if="tab === 'suppliers'"
-                    class="w-full text-left text-sm"
+                    class="orders-table procurement-table"
                 >
                     <thead
                         class="bg-slate-50 text-xs text-slate-500 uppercase dark:bg-slate-800"
@@ -1288,7 +1282,7 @@ onMounted(load);
                     </thead>
                     <tbody>
                         <tr
-                            v-for="s in data?.suppliers ?? []"
+                            v-for="s in filteredSuppliers"
                             :key="s.id"
                             class="border-t dark:border-slate-800"
                         >
@@ -1313,19 +1307,22 @@ onMounted(load);
                             </td>
                             <td class="p-3">{{ s.status }}</td>
                             <td class="p-3">
-                                <div class="flex gap-3">
+                                <div class="orders-row-actions">
                                     <button
-                                        class="cursor-pointer text-[var(--ms-primary)] hover:underline"
                                         type="button"
+                                        title="View supplier profile"
+                                        aria-label="View supplier profile"
                                         @click="openSupplierProfile(s)"
                                     >
-                                        Profile</button
-                                    ><button
-                                        class="cursor-pointer text-[var(--ms-primary)] hover:underline"
+                                        <Icon name="eye" :size="16" />
+                                    </button>
+                                    <button
                                         type="button"
+                                        title="Edit supplier"
+                                        aria-label="Edit supplier"
                                         @click="editSupplier(s)"
                                     >
-                                        Edit
+                                        <Icon name="pencil" :size="16" />
                                     </button>
                                 </div>
                             </td>
@@ -1334,7 +1331,7 @@ onMounted(load);
                 </table>
                 <table
                     v-else-if="tab === 'requisitions'"
-                    class="w-full text-left text-sm"
+                    class="orders-table procurement-table"
                 >
                     <thead
                         class="bg-slate-50 text-xs text-slate-500 uppercase dark:bg-slate-800"
@@ -1349,7 +1346,7 @@ onMounted(load);
                     </thead>
                     <tbody>
                         <tr
-                            v-for="r in data?.requisitions ?? []"
+                            v-for="r in filteredRequisitions"
                             :key="r.id"
                             class="border-t dark:border-slate-800"
                         >
@@ -1409,7 +1406,7 @@ onMounted(load);
                 </table>
                 <table
                     v-else-if="tab === 'orders'"
-                    class="w-full text-left text-sm"
+                    class="orders-table procurement-table"
                 >
                     <thead
                         class="bg-slate-50 text-xs text-slate-500 uppercase dark:bg-slate-800"
@@ -1425,7 +1422,7 @@ onMounted(load);
                     </thead>
                     <tbody>
                         <tr
-                            v-for="po in data?.purchase_orders ?? []"
+                            v-for="po in filteredPurchaseOrders"
                             :key="po.id"
                             class="border-t dark:border-slate-800"
                         >
@@ -1592,7 +1589,7 @@ onMounted(load);
                 </table>
                 <table
                     v-else-if="tab === 'receipts'"
-                    class="w-full text-left text-sm"
+                    class="orders-table procurement-table"
                 >
                     <thead
                         class="bg-slate-50 text-xs text-slate-500 uppercase dark:bg-slate-800"
@@ -1605,7 +1602,7 @@ onMounted(load);
                     </thead>
                     <tbody>
                         <tr
-                            v-for="r in data?.goods_receipts ?? []"
+                            v-for="r in filteredReceipts"
                             :key="r.id"
                             class="border-t dark:border-slate-800"
                         >
@@ -1617,7 +1614,7 @@ onMounted(load);
                 </table>
                 <table
                     v-else-if="tab === 'invoices'"
-                    class="w-full text-left text-sm"
+                    class="orders-table procurement-table"
                 >
                     <thead
                         class="bg-slate-50 text-xs text-slate-500 uppercase dark:bg-slate-800"
@@ -1633,7 +1630,7 @@ onMounted(load);
                     </thead>
                     <tbody>
                         <tr
-                            v-for="inv in data?.invoices ?? []"
+                            v-for="inv in filteredInvoices"
                             :key="inv.id"
                             class="border-t dark:border-slate-800"
                         >
@@ -1683,7 +1680,7 @@ onMounted(load);
                 </table>
                 <table
                     v-else-if="tab === 'payments'"
-                    class="w-full text-left text-sm"
+                    class="orders-table procurement-table"
                 >
                     <thead
                         class="bg-slate-50 text-xs text-slate-500 uppercase dark:bg-slate-800"
@@ -1697,7 +1694,7 @@ onMounted(load);
                     </thead>
                     <tbody>
                         <tr
-                            v-for="p in data?.payments ?? []"
+                            v-for="p in filteredPayments"
                             :key="p.id"
                             class="border-t dark:border-slate-800"
                         >
@@ -1714,7 +1711,7 @@ onMounted(load);
                 </table>
                 <table
                     v-else-if="tab === 'grni'"
-                    class="w-full text-left text-sm"
+                    class="orders-table procurement-table"
                 >
                     <thead
                         class="bg-slate-50 text-xs text-slate-500 uppercase dark:bg-slate-800"
@@ -1731,7 +1728,7 @@ onMounted(load);
                     </thead>
                     <tbody>
                         <tr
-                            v-for="row in data?.grni_reconciliation ?? []"
+                            v-for="row in filteredGrni"
                             :key="row.purchase_order_id"
                             class="border-t dark:border-slate-800"
                         >
@@ -1772,7 +1769,7 @@ onMounted(load);
                         </tr>
                     </tbody>
                 </table>
-                <table v-else class="w-full text-left text-sm">
+                <table v-else class="orders-table procurement-table">
                     <thead
                         class="bg-slate-50 text-xs text-slate-500 uppercase dark:bg-slate-800"
                     >
@@ -1784,7 +1781,7 @@ onMounted(load);
                     </thead>
                     <tbody>
                         <tr
-                            v-for="r in data?.returns ?? []"
+                            v-for="r in filteredReturns"
                             :key="r.id"
                             class="border-t dark:border-slate-800"
                         >
@@ -1807,6 +1804,7 @@ onMounted(load);
                     No suppliers found.
                 </div>
             </div>
+            </section>
             <div
                 v-if="
                     showSupplier ||
@@ -2787,7 +2785,7 @@ onMounted(load);
                                 v-else
                                 class="overflow-x-auto rounded-xl border dark:border-slate-700"
                             >
-                                <table class="w-full text-left text-sm">
+                                <table class="procurement-table">
                                     <thead
                                         class="bg-slate-50 text-xs text-slate-500 dark:bg-slate-800"
                                     >
@@ -3082,3 +3080,388 @@ onMounted(load);
         </section>
     </ErpLayout>
 </template>
+
+<style scoped>
+/* Procurement uses the same page geometry and visual language as Orders Management. */
+.erp-content .procurement-page {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-width: 0;
+}
+.erp-content .procurement-page .orders-hero {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 20px;
+    margin: 0;
+    padding: 0;
+}
+.erp-content .procurement-page .orders-breadcrumb {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 14px;
+    color: var(--ms-text-muted, #788397);
+    font-size: 12px;
+    font-weight: 600;
+}
+.erp-content .procurement-page .orders-breadcrumb a {
+    color: inherit;
+    text-decoration: none;
+}
+.erp-content .procurement-page .orders-title {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+.erp-content .procurement-page .orders-title-icon {
+    display: grid !important;
+    place-items: center;
+    width: 42px !important;
+    height: 42px !important;
+    min-width: 42px !important;
+    flex: 0 0 42px !important;
+    border: 1px solid color-mix(in srgb, var(--ms-primary) 18%, var(--ms-border)) !important;
+    border-radius: 12px !important;
+    background: var(--ms-primary-soft) !important;
+    color: var(--ms-primary) !important;
+    visibility: visible !important;
+}
+.erp-content .procurement-page .orders-title h1 {
+    margin: 0;
+    color: var(--ms-text-heading);
+    font-size: clamp(24px, 2.2vw, 32px);
+    line-height: 1.2;
+    font-weight: 750;
+    letter-spacing: -.04em;
+}
+.erp-content .procurement-page .orders-title p {
+    margin: 5px 0 0;
+    color: var(--ms-text-secondary);
+    font-size: 13px;
+    line-height: 1.5;
+}
+.erp-content .procurement-page .procurement-header-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.erp-content .procurement-page .orders-primary,
+.erp-content .procurement-page .orders-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 42px;
+    padding: 0 15px;
+    border: 1px solid transparent;
+    border-radius: 11px;
+    font-size: 13px;
+    line-height: 1;
+    font-weight: 650;
+    cursor: pointer;
+    transition: .15s ease;
+    text-decoration: none;
+    white-space: nowrap;
+}
+.erp-content .procurement-page .orders-primary {
+    border-color: var(--ms-primary) !important;
+    background: var(--ms-primary) !important;
+    color: #fff !important;
+    box-shadow: none !important;
+}
+.erp-content .procurement-page .orders-primary:hover:not(:disabled) {
+    background: var(--ms-primary-hover, #07865f) !important;
+    transform: translateY(-1px);
+}
+.erp-content .procurement-page .orders-secondary {
+    border-color: var(--ms-border-strong) !important;
+    background: var(--ms-surface) !important;
+    color: var(--ms-text-heading) !important;
+}
+.erp-content .procurement-page .orders-secondary:hover:not(:disabled) {
+    border-color: var(--ms-border-strong);
+    background: var(--ms-surface-muted) !important;
+}
+.erp-content .procurement-page .procurement-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+}
+.erp-content .procurement-page .procurement-metrics article {
+    min-width: 0;
+    min-height: 78px;
+    padding: 12px 14px;
+    border: 1px solid var(--ms-border);
+    border-radius: 12px;
+    background: var(--ms-surface);
+    box-shadow: var(--ms-shadow-card);
+}
+.erp-content .procurement-page .procurement-metrics article > strong {
+    display: block;
+    margin-top: 9px;
+    color: var(--ms-text-heading);
+    font-size: 21px;
+    line-height: 1.2;
+}
+.erp-content .procurement-page .procurement-panel {
+    overflow: hidden;
+    border: 1px solid var(--ms-border) !important;
+    border-radius: 16px;
+    background: var(--ms-surface) !important;
+    box-shadow: 0 8px 24px #10204006;
+}
+.erp-content .procurement-page .orders-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 20px 22px;
+    border-bottom: 1px solid var(--ms-border);
+}
+.erp-content .procurement-page .orders-panel-head h2 {
+    margin: 0;
+    color: var(--ms-text-heading);
+    font-size: 17px;
+    font-weight: 700;
+}
+.erp-content .procurement-page .orders-panel-head p {
+    margin: 5px 0 0;
+    color: var(--ms-text-secondary);
+    font-size: 13px;
+}
+.erp-content .procurement-page .procurement-panel-head-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.erp-content .procurement-page .orders-count {
+    display: inline-flex;
+    align-items: center;
+    min-height: 30px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: var(--ms-surface-muted);
+    color: var(--ms-text-secondary);
+    font-size: 11px;
+    white-space: nowrap;
+}
+.erp-content .procurement-page .procurement-export {
+    min-height: 36px;
+    padding: 0 12px;
+    font-size: 12px;
+}
+.erp-content .procurement-page .procurement-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 15px 22px;
+    border-bottom: 1px solid var(--ms-border);
+}
+.erp-content .procurement-page .orders-search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    min-width: 180px;
+    height: 42px;
+    padding: 0 12px;
+    border: 1px solid var(--ms-border);
+    border-radius: 11px;
+    background: var(--ms-surface);
+    color: var(--ms-text-muted);
+}
+.erp-content .procurement-page .orders-search input {
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--ms-text-heading);
+    font-size: 13px;
+}
+.erp-content .procurement-page .orders-filter {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--ms-text-secondary);
+    font-size: 12px;
+    white-space: nowrap;
+}
+.erp-content .procurement-page .orders-filter select {
+    min-width: 145px;
+    height: 42px;
+    padding: 0 11px;
+    border: 1px solid var(--ms-border);
+    border-radius: 10px;
+    background: var(--ms-surface);
+    color: var(--ms-text-heading);
+    font: inherit;
+    font-size: 13px;
+}
+.erp-content .procurement-page .procurement-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    padding: 10px 16px;
+    border: 0 !important;
+    border-bottom: 1px solid var(--ms-border) !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    scrollbar-width: thin;
+}
+.erp-content .procurement-page .procurement-tab {
+    flex: 0 0 auto;
+    min-height: 40px;
+    padding: 0 14px;
+    border: 0 !important;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--ms-text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.erp-content .procurement-page .procurement-tab:hover {
+    background: var(--ms-surface-muted);
+    color: var(--ms-text-heading);
+}
+.erp-content .procurement-page .procurement-tab.active {
+    border: 0 !important;
+    background: var(--ms-primary) !important;
+    color: #fff !important;
+}
+.erp-content .procurement-page .procurement-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: var(--ms-surface) !important;
+    box-shadow: none !important;
+    -webkit-overflow-scrolling: touch;
+}
+.erp-content .procurement-page .orders-table {
+    width: 100%;
+    min-width: 720px;
+    border-collapse: collapse;
+    white-space: nowrap;
+    text-align: left;
+}
+.erp-content .procurement-page .orders-table th {
+    height: auto;
+    padding: 12px 16px;
+    border: 0;
+    background: var(--ms-table-header-bg) !important;
+    color: var(--ms-text-secondary);
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    white-space: nowrap;
+}
+.erp-content .procurement-page .orders-table td {
+    padding: 14px 16px;
+    border: 0;
+    border-top: 1px solid var(--ms-border);
+    color: var(--ms-text-body);
+    font-size: 12px;
+    vertical-align: middle;
+}
+.erp-content .procurement-page .orders-table td strong,
+.erp-content .procurement-page .orders-table td b {
+    color: var(--ms-text-heading);
+    font-weight: 650;
+}
+.erp-content .procurement-page .orders-table td p {
+    margin: 4px 0 0;
+    color: var(--ms-text-muted);
+    font-size: 11px;
+}
+.erp-content .procurement-page .orders-table tbody tr:hover {
+    background: var(--ms-table-row-hover);
+}
+.erp-content .procurement-page .orders-row-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+.erp-content .procurement-page .orders-row-actions button {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid var(--ms-border);
+    border-radius: 8px;
+    background: var(--ms-surface);
+    color: var(--ms-text-secondary);
+    cursor: pointer;
+    transition: .15s ease;
+}
+.erp-content .procurement-page .orders-row-actions button:hover {
+    border-color: color-mix(in srgb, var(--ms-primary) 35%, var(--ms-border));
+    background: var(--ms-primary-soft);
+    color: var(--ms-primary);
+}
+.erp-content .procurement-page .orders-empty {
+    height: 140px;
+    text-align: center;
+    color: var(--ms-text-secondary);
+}
+.erp-content .procurement-page .orders-empty > * {
+    display: block;
+    margin: 5px auto;
+}
+@media (max-width: 1050px) {
+    .erp-content .procurement-page .procurement-metrics {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media (max-width: 760px) {
+    .erp-content .procurement-page .orders-hero {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+    .erp-content .procurement-page .procurement-header-actions {
+        justify-content: flex-start;
+        width: 100%;
+    }
+    .erp-content .procurement-page .procurement-toolbar {
+        align-items: stretch;
+        flex-direction: column;
+    }
+    .erp-content .procurement-page .orders-filter {
+        justify-content: space-between;
+    }
+    .erp-content .procurement-page .orders-filter select {
+        flex: 1;
+    }
+}
+@media (max-width: 480px) {
+    .erp-content .procurement-page .orders-panel-head {
+        align-items: flex-start;
+        flex-direction: column;
+        padding: 14px;
+    }
+    .erp-content .procurement-page .procurement-header-actions {
+        display: grid;
+        grid-template-columns: 1fr;
+    }
+    .erp-content .procurement-page .procurement-header-actions button {
+        width: 100%;
+    }
+    .erp-content .procurement-page .procurement-metrics {
+        grid-template-columns: 1fr;
+    }
+}
+</style>
+

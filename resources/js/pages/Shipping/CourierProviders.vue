@@ -37,35 +37,240 @@ function removeRate(i:number){form.rates.splice(i,1);}
 onMounted(load);
 </script>
 <template>
-<Head title="Courier Providers"/><ErpLayout>
-<div class="space-y-6 p-4 md:p-6 order-master-page">
- <div class="flex flex-wrap items-center justify-between gap-3"><div><h1 class="text-2xl font-semibold text-slate-900 dark:text-white">Courier Providers</h1><p class="mt-1 text-sm text-slate-500">Manage delivery partners, capabilities, service zones and demo/admin rate rules.</p></div><button v-if="props.canManage" @click="create" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Add provider</button></div>
- <div v-if="error" class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{{error}}</div><div v-if="success" class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">{{success}}</div>
- <div v-if="loading" class="py-12 text-center text-slate-500">Loading courier providers…</div>
- <div v-else class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-  <article v-for="p in providers" :key="p.id" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
-   <div class="flex items-start justify-between gap-3"><div><h2 class="font-semibold text-slate-900 dark:text-white">{{p.name}}</h2><p class="mt-1 text-xs uppercase tracking-wide text-slate-400">{{p.code}} · Priority {{p.priority}}</p></div><span :class="p.is_enabled?'bg-emerald-100 text-emerald-700':'bg-slate-100 text-slate-500'" class="rounded-full px-2.5 py-1 text-xs font-medium">{{p.is_enabled?'Active':'Inactive'}}</span></div>
-   <p class="mt-3 text-sm text-slate-500">{{p.description||'No description added.'}}</p>
-   <div class="mt-4 flex flex-wrap gap-1.5"><span v-for="c in p.capabilities" :key="c" class="rounded bg-indigo-50 px-2 py-1 text-xs text-indigo-700">{{c}}</span></div>
-   <div class="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-500 dark:border-slate-800"><span>{{p.rates.length}} rate rules · {{p.environment}}</span><span>{{p.health_status}}</span></div>
-   <p v-if="connectionResults[p.id]" class="mt-2 text-xs" :class="connectionResults[p.id].startsWith('Connected')?'text-emerald-700':'text-rose-700'">{{connectionResults[p.id]}}</p>
-   <div v-if="props.canManage" class="mt-4 flex flex-wrap gap-2">
-    <button @click="edit(p)" class="flex-1 rounded-lg border px-3 py-2 text-sm hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">Configure</button>
-    <button v-if="p.code==='steadfast'" @click="testConnection(p)" :disabled="connectionBusy===p.id || !p.has_credentials" class="rounded-lg border border-emerald-200 px-3 py-2 text-sm text-emerald-700 disabled:opacity-50">{{connectionBusy===p.id?'Testing…':'Test connection'}}</button>
-    <button @click="toggle(p)" class="rounded-lg px-3 py-2 text-sm" :class="p.is_enabled?'bg-amber-50 text-amber-700':'bg-emerald-50 text-emerald-700'">{{p.is_enabled?'Disable':'Enable'}}</button>
-   </div>
-  </article>
- </div>
- <div class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><strong>Integration safety:</strong> Enabling a provider only makes it available in configuration. It does not prove that API credentials, serviceability, live quotes or booking are operational. Verify each provider in sandbox before production use. Rates entered here are administrative rates, not verified live quotes.</div>
-</div>
-<div v-if="modal" class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/50 p-4"><div class="my-6 w-full max-w-3xl rounded-2xl bg-white p-5 shadow-xl dark:bg-slate-900">
- <div class="mb-5 flex items-center justify-between"><h2 class="text-lg font-semibold">{{editing?'Configure':'Add'}} courier provider</h2><button @click="modal=false" class="text-slate-500">✕</button></div>
- <div class="grid gap-3 md:grid-cols-2"><label class="text-sm">Provider code<select v-model="form.code" :disabled="editing" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800"><option v-for="c in ['steadfast','carrybee','bangladesh_post','pathao','redx']" :key="c" :value="c">{{c}}</option></select></label><label class="text-sm">Display name<input v-model="form.name" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800"/></label><label class="text-sm">Priority<input v-model.number="form.priority" type="number" min="1" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800"/></label><label class="text-sm">Environment<select v-model="form.environment" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800"><option value="sandbox">Sandbox</option><option value="production">Production</option></select></label><label class="text-sm md:col-span-2">Description<input v-model="form.description" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800"/></label><label class="text-sm md:col-span-2">Logo URL<input v-model="form.logo_url" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800"/></label></div>
- <div class="mt-4 flex flex-wrap gap-4 text-sm"><label><input v-model="form.is_enabled" type="checkbox" class="mr-2"/>Active</label><label v-for="c in ['quote','booking','tracking','cod','webhook']" :key="c"><input v-model="form.capabilities" type="checkbox" :value="c" class="mr-1"/>{{c}}</label></div>
- <div class="mt-4"><h3 class="mb-2 font-semibold">API credentials (encrypted at rest)</h3><p class="mb-2 text-xs text-slate-500">Leave blank to retain existing credentials. Never enter credentials in storefront code.</p><div class="grid gap-2 md:grid-cols-2"><label v-for="key in ['api_key','secret_key','webhook_token','access_token','store_id','base_url','api_token']" :key="key" class="text-sm">{{key}}<input v-model="form.credentials[key]" :type="key.includes('key')||key.includes('token')?'password':'text'" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800"/></label></div></div>
- <div v-if="editing && availableLocations.length" class="mt-5 rounded-xl border border-slate-200 p-4 dark:border-slate-700"><h3 class="font-semibold">Per-location availability</h3><p class="mt-1 text-xs text-slate-500">Inherit uses the global provider settings. Location overrides can disable the courier or restrict its service zones. Leave all zones unchecked to inherit global zones.</p><div v-for="location in availableLocations" :key="location.id" class="mt-3 rounded-lg border p-3 dark:border-slate-700"><div class="flex flex-wrap items-center justify-between gap-2"><strong class="text-sm">{{location.name}}</strong><div class="flex items-center gap-2"><select v-model="locationDraft[location.id].mode" class="rounded border p-2 text-xs dark:bg-slate-800"><option value="inherit">Inherit global</option><option value="enabled">Enabled override</option><option value="disabled">Disabled at location</option></select><button @click="saveLocationOverride(location.id)" :disabled="saving" class="rounded bg-indigo-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Save</button></div></div><div v-if="locationDraft[location.id].mode !== 'inherit'" class="mt-3 grid gap-3 md:grid-cols-2"><div class="flex flex-wrap gap-3 text-xs"><label v-for="zone in zones" :key="zone.value"><input v-model="locationDraft[location.id].service_zones" type="checkbox" :value="zone.value" class="mr-1"/>{{zone.label}}</label></div><label class="text-xs">Pickup address (optional)<input v-model="locationDraft[location.id].pickup_address" class="mt-1 w-full rounded border p-2 dark:bg-slate-800"/></label><label class="text-xs">Pickup phone (optional)<input v-model="locationDraft[location.id].pickup_phone" class="mt-1 w-full rounded border p-2 dark:bg-slate-800"/></label></div></div></div>
- <div class="mt-5"><div class="mb-2 flex items-center justify-between"><h3 class="font-semibold">Weight-based rate rules</h3><button @click="addRate" class="text-sm font-medium text-indigo-600">+ Add rate</button></div><div v-for="(r,i) in form.rates" :key="i" class="mb-3 grid gap-2 rounded-lg border p-3 md:grid-cols-4"><select v-model="r.zone_code" class="rounded border p-2 text-sm dark:bg-slate-800"><option v-for="z in zones" :key="z.value" :value="z.value">{{z.label}}</option></select><input v-model.number="r.min_weight_grams" type="number" min="0" placeholder="Min grams" class="rounded border p-2 text-sm"/><input v-model.number="r.max_weight_grams" type="number" min="1" placeholder="Max grams (blank = no max)" class="rounded border p-2 text-sm"/><input v-model.number="r.base_charge" type="number" min="0" placeholder="Base charge ৳" class="rounded border p-2 text-sm"/><input v-model.number="r.additional_per_kg" type="number" min="0" placeholder="Additional / kg" class="rounded border p-2 text-sm"/><input v-model.number="r.cod_charge_percent" type="number" min="0" max="100" step="0.001" placeholder="COD %" class="rounded border p-2 text-sm"/><label class="flex items-center text-sm"><input v-model="r.is_enabled" type="checkbox" class="mr-2"/>Enabled</label><button @click="removeRate(Number(i))" class="text-left text-sm text-red-600">Remove rate</button></div></div>
- <div class="mt-6 flex justify-end gap-2"><button @click="modal=false" class="rounded-lg border px-4 py-2 text-sm">Cancel</button><button @click="save" :disabled="saving" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{{saving?'Saving…':'Save provider'}}</button></div>
-</div></div>
-</ErpLayout>
+    <Head title="Courier Providers" />
+    <ErpLayout>
+        <section class="orders-page shipping-providers-page order-master-page">
+            <header class="orders-hero shipping-hero">
+                <div>
+                    <div class="orders-breadcrumb">
+                        <a href="/backend/shipping-delivery">Shipping &amp; Delivery</a>
+                        <Icon name="chevron-right" :size="13" />
+                        <strong>Courier Providers</strong>
+                    </div>
+                    <div class="orders-title">
+                        <span class="orders-title-icon"><Icon name="truck" :size="24" /></span>
+                        <div>
+                            <h1>Courier Providers</h1>
+                            <p>Manage delivery partners, capabilities, service zones and courier rate rules.</p>
+                        </div>
+                    </div>
+                </div>
+                <button v-if="props.canManage" class="orders-primary" @click="create">
+                    <Icon name="plus" :size="17" /> Add provider
+                </button>
+            </header>
+
+            <div v-if="error" class="orders-error" role="alert">
+                <Icon name="alert-circle" :size="18" /><span>{{ error }}</span>
+            </div>
+            <div v-if="success" class="orders-notice" role="status">
+                <Icon name="check-circle" :size="18" /><span>{{ success }}</span>
+            </div>
+
+            <div v-if="loading" class="shipping-loading">
+                <span class="shipping-loading-spinner"></span>
+                Loading courier providers…
+            </div>
+            <section v-else class="shipping-provider-grid" aria-label="Courier provider directory">
+                <article v-for="p in providers" :key="p.id" class="shipping-provider-card">
+                    <div class="shipping-provider-card-head">
+                        <div class="shipping-provider-identity">
+                            <span class="shipping-provider-logo"><img v-if="p.logo_url" :src="p.logo_url" :alt="p.name" /><Icon v-else name="truck" :size="20" /></span>
+                            <div class="min-w-0">
+                                <h2>{{ p.name }}</h2>
+                                <p>{{ p.code }} <span>·</span> Priority {{ p.priority }}</p>
+                            </div>
+                        </div>
+                        <span :class="p.is_enabled ? 'is-active' : 'is-inactive'" class="shipping-provider-status">
+                            <span></span>{{ p.is_enabled ? 'Active' : 'Inactive' }}
+                        </span>
+                    </div>
+                    <p class="shipping-provider-description">{{ p.description || 'No description added.' }}</p>
+                    <div class="shipping-capabilities">
+                        <span v-for="c in p.capabilities" :key="c">{{ c }}</span>
+                    </div>
+                    <div class="shipping-provider-meta">
+                        <span><Icon name="layers" :size="14" /> {{ p.rates.length }} rate rules</span>
+                        <span><Icon name="server" :size="14" /> {{ p.environment }}</span>
+                        <span :class="p.health_status === 'healthy' || p.health_status === 'connected' ? 'health-good' : 'health-muted'">{{ p.health_status.replaceAll('_', ' ') }}</span>
+                    </div>
+                    <p v-if="connectionResults[p.id]" class="shipping-connection-result" :class="connectionResults[p.id].startsWith('Connected') ? 'is-success' : 'is-error'">
+                        {{ connectionResults[p.id] }}
+                    </p>
+                    <div v-if="props.canManage" class="shipping-provider-actions">
+                        <button class="orders-secondary" @click="edit(p)"><Icon name="settings-2" :size="15" /> Configure</button>
+                        <button v-if="p.code === 'steadfast'" class="orders-secondary" @click="testConnection(p)" :disabled="connectionBusy === p.id || !p.has_credentials">
+                            <Icon name="activity" :size="15" /> {{ connectionBusy === p.id ? 'Testing…' : 'Test connection' }}
+                        </button>
+                        <button class="shipping-toggle-button" :class="p.is_enabled ? 'is-disable' : 'is-enable'" @click="toggle(p)">
+                            <Icon :name="p.is_enabled ? 'power' : 'check'" :size="15" /> {{ p.is_enabled ? 'Disable' : 'Enable' }}
+                        </button>
+                    </div>
+                </article>
+            </section>
+
+            <aside class="shipping-safety-note">
+                <Icon name="shield-check" :size="19" />
+                <p><strong>Integration safety</strong> Enabling a provider only makes it available in configuration. It does not prove that API credentials, serviceability, live quotes or booking are operational. Verify each provider in sandbox before production use. Rates entered here are administrative rates, not verified live quotes.</p>
+            </aside>
+        </section>
+
+        <div v-if="modal" class="shipping-modal-backdrop">
+            <div class="shipping-modal orders-dialog">
+                <div class="shipping-modal-head">
+                    <div>
+                        <span class="shipping-modal-eyebrow">COURIER CONFIGURATION</span>
+                        <h2>{{ editing ? 'Configure courier provider' : 'Add courier provider' }}</h2>
+                        <p>Manage provider details, credentials, service zones and rate rules.</p>
+                    </div>
+                    <button class="shipping-modal-close" aria-label="Close dialog" @click="modal = false"><Icon name="x" :size="18" /></button>
+                </div>
+
+                <div class="shipping-form-section">
+                    <h3><Icon name="building" :size="16" /> Provider details</h3>
+                    <div class="shipping-form-grid">
+                        <label>Provider code<select v-model="form.code" :disabled="editing" class="shipping-form-control"><option v-for="c in ['steadfast','carrybee','bangladesh_post','pathao','redx']" :key="c" :value="c">{{ c }}</option></select></label>
+                        <label>Display name<input v-model="form.name" class="shipping-form-control" /></label>
+                        <label>Priority<input v-model.number="form.priority" type="number" min="1" class="shipping-form-control" /></label>
+                        <label>Environment<select v-model="form.environment" class="shipping-form-control"><option value="sandbox">Sandbox</option><option value="production">Production</option></select></label>
+                        <label class="span-two">Description<input v-model="form.description" class="shipping-form-control" /></label>
+                        <label class="span-two">Logo URL<input v-model="form.logo_url" class="shipping-form-control" /></label>
+                    </div>
+                    <div class="shipping-checkbox-row">
+                        <label><input v-model="form.is_enabled" type="checkbox" /> Active</label>
+                        <label v-for="c in ['quote','booking','tracking','cod','webhook']" :key="c"><input v-model="form.capabilities" type="checkbox" :value="c" /> {{ c }}</label>
+                    </div>
+                </div>
+
+                <div class="shipping-form-section">
+                    <h3><Icon name="key" :size="16" /> API credentials</h3>
+                    <p class="shipping-form-help">Credentials are encrypted at rest. Leave blank to retain existing credentials. Never enter credentials in storefront code.</p>
+                    <div class="shipping-form-grid">
+                        <label v-for="key in ['api_key','secret_key','webhook_token','access_token','store_id','base_url','api_token']" :key="key">{{ key }}<input v-model="form.credentials[key]" :type="key.includes('key') || key.includes('token') ? 'password' : 'text'" class="shipping-form-control" /></label>
+                    </div>
+                </div>
+
+                <div v-if="editing && availableLocations.length" class="shipping-form-section">
+                    <h3><Icon name="map-pin" :size="16" /> Per-location availability</h3>
+                    <p class="shipping-form-help">Inherit uses global provider settings. Location overrides can disable the courier or restrict its service zones.</p>
+                    <div v-for="location in availableLocations" :key="location.id" class="shipping-location-rule">
+                        <div class="shipping-location-rule-head">
+                            <strong>{{ location.name }}</strong>
+                            <div>
+                                <select v-model="locationDraft[location.id].mode" class="shipping-form-control compact"><option value="inherit">Inherit global</option><option value="enabled">Enabled override</option><option value="disabled">Disabled at location</option></select>
+                                <button class="orders-secondary compact" @click="saveLocationOverride(location.id)" :disabled="saving">Save</button>
+                            </div>
+                        </div>
+                        <div v-if="locationDraft[location.id].mode !== 'inherit'" class="shipping-location-fields">
+                            <div class="shipping-checkbox-row">
+                                <label v-for="zone in zones" :key="zone.value"><input v-model="locationDraft[location.id].service_zones" type="checkbox" :value="zone.value" /> {{ zone.label }}</label>
+                            </div>
+                            <label>Pickup address (optional)<input v-model="locationDraft[location.id].pickup_address" class="shipping-form-control" /></label>
+                            <label>Pickup phone (optional)<input v-model="locationDraft[location.id].pickup_phone" class="shipping-form-control" /></label>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="shipping-form-section">
+                    <div class="shipping-rate-heading">
+                        <div><h3><Icon name="scale" :size="16" /> Weight-based rate rules</h3><p class="shipping-form-help">Configure administrative delivery charges by service zone and parcel weight.</p></div>
+                        <button class="orders-secondary compact" @click="addRate"><Icon name="plus" :size="14" /> Add rate</button>
+                    </div>
+                    <div v-for="(r, i) in form.rates" :key="i" class="shipping-rate-row">
+                        <label>Zone<select v-model="r.zone_code" class="shipping-form-control"><option v-for="z in zones" :key="z.value" :value="z.value">{{ z.label }}</option></select></label>
+                        <label>Min grams<input v-model.number="r.min_weight_grams" type="number" min="0" class="shipping-form-control" /></label>
+                        <label>Max grams<input v-model.number="r.max_weight_grams" type="number" min="1" placeholder="No max" class="shipping-form-control" /></label>
+                        <label>Base charge ৳<input v-model.number="r.base_charge" type="number" min="0" class="shipping-form-control" /></label>
+                        <label>Additional / kg<input v-model.number="r.additional_per_kg" type="number" min="0" class="shipping-form-control" /></label>
+                        <label>COD %<input v-model.number="r.cod_charge_percent" type="number" min="0" max="100" step="0.001" class="shipping-form-control" /></label>
+                        <label class="shipping-inline-check"><input v-model="r.is_enabled" type="checkbox" /> Enabled</label>
+                        <button class="shipping-remove-rate" @click="removeRate(Number(i))"><Icon name="trash-2" :size="14" /> Remove rate</button>
+                    </div>
+                </div>
+
+                <div class="shipping-modal-footer">
+                    <button class="orders-secondary" @click="modal = false">Cancel</button>
+                    <button class="orders-primary" @click="save" :disabled="saving">{{ saving ? 'Saving…' : 'Save provider' }}</button>
+                </div>
+            </div>
+        </div>
+    </ErpLayout>
 </template>
+<style scoped>
+.shipping-providers-page { display:flex; flex-direction:column; gap:18px; min-width:0; }
+.shipping-hero { align-items:flex-end; justify-content:space-between; gap:20px; margin:0 !important; }
+.shipping-providers-page .orders-primary,
+.shipping-providers-page .orders-secondary { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:40px; padding:0 14px; border:1px solid var(--ms-border); border-radius:10px; background:var(--ms-surface); color:var(--ms-text-primary); font-size:12px; font-weight:650; text-decoration:none; }
+.shipping-providers-page .orders-primary { min-height:42px; border-color:var(--ms-primary); background:var(--ms-primary); color:#fff; }
+.shipping-providers-page .orders-secondary:hover { border-color:var(--ms-primary); background:var(--ms-primary-soft); color:var(--ms-primary); }
+.shipping-provider-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
+.shipping-provider-card { display:flex; flex-direction:column; min-width:0; padding:18px; border:1px solid var(--ms-border); border-radius:15px; background:var(--ms-surface); box-shadow:var(--ms-shadow-card); transition:border-color .16s ease,box-shadow .16s ease,transform .16s ease; }
+.shipping-provider-card:hover { transform:translateY(-2px); border-color:color-mix(in srgb,var(--ms-primary) 24%,var(--ms-border)); box-shadow:0 12px 26px #1020400d; }
+.shipping-provider-card-head,.shipping-provider-identity { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; min-width:0; }
+.shipping-provider-identity { align-items:center; justify-content:flex-start; }
+.shipping-provider-logo { display:grid; place-items:center; width:42px; height:42px; flex:0 0 42px; overflow:hidden; border:1px solid var(--ms-border); border-radius:12px; background:var(--ms-primary-soft); color:var(--ms-primary); }
+.shipping-provider-logo img { width:100%; height:100%; object-fit:contain; }
+.shipping-provider-identity h2 { margin:0; color:var(--ms-text-primary); font-size:15px; font-weight:700; }
+.shipping-provider-identity p { margin:4px 0 0; color:var(--ms-text-muted); font-size:10px; font-weight:650; letter-spacing:.04em; text-transform:uppercase; }
+.shipping-provider-status { display:inline-flex; align-items:center; gap:6px; flex:0 0 auto; padding:6px 9px; border-radius:999px; font-size:10px; font-weight:700; }
+.shipping-provider-status > span { width:6px; height:6px; border-radius:50%; background:currentColor; }
+.shipping-provider-status.is-active { background:#e9f8f1; color:#07865f; }
+.shipping-provider-status.is-inactive { background:var(--ms-surface-muted); color:var(--ms-text-muted); }
+.shipping-provider-description { min-height:36px; margin:14px 0 0; color:var(--ms-text-secondary); font-size:12px; line-height:1.5; }
+.shipping-capabilities { display:flex; flex-wrap:wrap; gap:6px; margin-top:13px; }
+.shipping-capabilities span { padding:5px 8px; border:1px solid color-mix(in srgb,var(--ms-primary) 12%,var(--ms-border)); border-radius:7px; background:var(--ms-primary-soft); color:var(--ms-primary); font-size:10px; font-weight:650; }
+.shipping-provider-meta { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; margin-top:15px; padding-top:12px; border-top:1px solid var(--ms-border); color:var(--ms-text-muted); font-size:10px; }
+.shipping-provider-meta span { display:inline-flex; align-items:center; gap:5px; }
+.shipping-provider-meta .health-good { color:var(--ms-success); font-weight:700; }
+.shipping-provider-meta .health-muted { color:var(--ms-text-muted); }
+.shipping-connection-result { margin:10px 0 0; font-size:11px; line-height:1.45; }
+.shipping-connection-result.is-success { color:var(--ms-success); }
+.shipping-connection-result.is-error { color:var(--ms-danger); }
+.shipping-provider-actions { display:flex; flex-wrap:wrap; gap:7px; margin-top:auto; padding-top:15px; }
+.shipping-provider-actions button { flex:1 1 auto; min-width:0; }
+.shipping-providers-page .shipping-toggle-button { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:40px; padding:0 12px; border:1px solid transparent; border-radius:10px; font-size:11px; font-weight:700; }
+.shipping-toggle-button.is-disable { border-color:#f2dfb0; background:#fff8e6; color:#a66a00; }
+.shipping-toggle-button.is-enable { border-color:#c9eedc; background:#eaf8f1; color:#07865f; }
+.shipping-safety-note { display:flex; align-items:flex-start; gap:11px; padding:14px 16px; border:1px solid color-mix(in srgb,var(--ms-primary) 24%,var(--ms-border)); border-radius:12px; background:var(--ms-surface); color:var(--ms-text-secondary); }
+.shipping-safety-note :deep(svg) { flex:0 0 auto; margin-top:1px; color:var(--ms-primary); }
+.shipping-safety-note p { margin:0; font-size:11px; line-height:1.6; }
+.shipping-safety-note strong { color:var(--ms-text-primary); }
+.shipping-loading { display:flex; align-items:center; justify-content:center; gap:10px; min-height:180px; color:var(--ms-text-secondary); font-size:13px; }
+.shipping-loading-spinner { width:18px; height:18px; border:2px solid var(--ms-border); border-top-color:var(--ms-primary); border-radius:50%; animation:shipping-spin .7s linear infinite; }
+@keyframes shipping-spin { to { transform:rotate(360deg); } }
+.shipping-modal-backdrop { position:fixed; inset:0; z-index:80; display:flex; align-items:flex-start; justify-content:center; overflow-y:auto; padding:22px; background:#0f172a80; backdrop-filter:blur(4px); }
+.shipping-modal { width:min(100%,900px); max-height:calc(100dvh - 44px); overflow:auto; padding:22px; border:1px solid var(--ms-border); border-radius:18px; background:var(--ms-surface); color:var(--ms-text-primary); box-shadow:0 28px 90px #02081740; }
+.shipping-modal-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding-bottom:17px; border-bottom:1px solid var(--ms-border); }
+.shipping-modal-head h2 { margin:4px 0 0; color:var(--ms-text-primary); font-size:19px; font-weight:750; }
+.shipping-modal-head p { margin:5px 0 0; color:var(--ms-text-secondary); font-size:11px; line-height:1.5; }
+.shipping-modal-eyebrow { color:var(--ms-primary); font-size:9px; font-weight:800; letter-spacing:.12em; }
+.shipping-modal-close { display:grid; place-items:center; width:34px; height:34px; flex:0 0 34px; border:1px solid var(--ms-border); border-radius:9px; background:var(--ms-surface); color:var(--ms-text-secondary); }
+.shipping-form-section { margin-top:19px; }
+.shipping-form-section h3 { display:flex; align-items:center; gap:7px; margin:0 0 10px; color:var(--ms-text-primary); font-size:13px; font-weight:750; }
+.shipping-form-section h3 svg { color:var(--ms-primary); }
+.shipping-form-help { margin:0 0 10px; color:var(--ms-text-muted); font-size:10px; line-height:1.5; }
+.shipping-form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px; }
+.shipping-form-grid label,.shipping-import-form label,.shipping-reconcile-fields label,.shipping-location-fields label,.shipping-rate-row label { display:flex; flex-direction:column; gap:5px; min-width:0; color:var(--ms-text-secondary); font-size:11px; font-weight:600; }
+.shipping-form-control { width:100%; min-width:0; min-height:38px; padding:8px 10px; border:1px solid var(--ms-border); border-radius:9px; background:var(--ms-control-bg,var(--ms-surface)); color:var(--ms-text-primary); font:inherit; font-size:12px; }
+.shipping-form-control:disabled { opacity:.6; }
+.shipping-form-control.compact { width:auto; min-width:145px; min-height:34px; padding:6px 9px; }
+.shipping-form-grid .span-two { grid-column:span 2; }
+.shipping-checkbox-row { display:flex; align-items:center; flex-wrap:wrap; gap:12px 17px; margin-top:13px; }
+.shipping-checkbox-row label,.shipping-inline-check { display:inline-flex !important; flex-direction:row !important; align-items:center; gap:6px !important; color:var(--ms-text-secondary); font-size:11px; }
+.shipping-checkbox-row input,.shipping-inline-check input { accent-color:var(--ms-primary); }
+.shipping-location-rule { margin-top:10px; padding:12px; border:1px solid var(--ms-border); border-radius:10px; background:var(--ms-surface-muted); }
+.shipping-location-rule-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.shipping-location-rule-head strong { color:var(--ms-text-primary); font-size:12px; }
+.shipping-location-rule-head > div { display:flex; align-items:center; gap:7px; }
+.shipping-location-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:12px; }
+.shipping-location-fields .shipping-checkbox-row { grid-column:1/-1; margin:0; }
+.shipping-rate-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.shipping-rate-row { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; margin-top:10px; padding:12px; border:1px solid var(--ms-border); border-radius:10px; background:var(--ms-surface-muted); }
+.shipping-rate-row .shipping-inline-check { align-self:end; min-height:36px; }
+.shipping-remove-rate { display:inline-flex; align-items:center; gap:5px; align-self:end; min-height:35px; color:var(--ms-danger); font-size:11px; font-weight:650; }
+.shipping-modal-footer { display:flex; justify-content:flex-end; gap:8px; margin-top:22px; padding-top:15px; border-top:1px solid var(--ms-border); }
+.shipping-modal-footer .orders-primary,.shipping-modal-footer .orders-secondary { min-height:40px; padding:0 16px; border-radius:9px; }
+@media(max-width:1050px) { .shipping-provider-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .shipping-rate-row { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media(max-width:760px) { .shipping-hero { align-items:flex-start; flex-direction:column; } .shipping-provider-grid { grid-template-columns:1fr; } .shipping-modal-backdrop { padding:10px; } .shipping-modal { max-height:calc(100dvh - 20px); padding:16px; } }
+@media(max-width:560px) { .shipping-form-grid,.shipping-location-fields,.shipping-rate-row { grid-template-columns:1fr; } .shipping-form-grid .span-two { grid-column:auto; } .shipping-location-rule-head { align-items:flex-start; flex-direction:column; } .shipping-location-rule-head > div { width:100%; } .shipping-location-rule-head select { flex:1; min-width:0; } .shipping-modal-footer { flex-direction:column-reverse; } .shipping-modal-footer button { width:100%; } }
+</style>

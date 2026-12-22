@@ -257,41 +257,28 @@ onMounted(load);
 <template>
     <Head title="Shipping & Delivery" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="shipping-page space-y-5 order-master-page">
-            <div
-                class="erp-page-header flex flex-wrap items-end justify-between gap-4"
-            >
+        <section class="orders-page shipping-page order-master-page">
+            <header class="orders-hero shipping-hero">
                 <div class="erp-page-heading">
-                    <nav class="erp-page-breadcrumb" aria-label="Breadcrumb">
-                        <span>Workspace</span><span aria-hidden="true">›</span
-                        ><span>Shipping & Delivery</span>
-                    </nav>
-                    <div class="erp-page-title-line">
-                        <span class="erp-page-title-icon"
-                            ><Icon name="shipping" :size="20"
-                        /></span>
+                    <div class="orders-breadcrumb">
+                        <a href="/backend/dashboard">Workspace</a>
+                        <Icon name="chevron-right" :size="13" />
+                        <strong>Shipping &amp; Delivery</strong>
+                    </div>
+                    <div class="orders-title">
+                        <span class="orders-title-icon"><Icon name="truck" :size="24" /></span>
                         <div>
-                            <p
-                                class="text-xs font-semibold tracking-[.16em] text-emerald-600 uppercase"
-                            >
-                                LOGISTICS OPERATIONS
-                            </p>
-                            <h1>Shipping & Delivery</h1>
-                            <p class="text-sm text-slate-500">
-                                Monitor courier shipments, delivery progress,
-                                exceptions and proof of status changes.
-                            </p>
+                            <h1>Shipping &amp; Delivery</h1>
+                            <p>Monitor courier shipments, delivery progress, exceptions and proof of status changes.</p>
                         </div>
                     </div>
                 </div>
-                <div class="flex flex-wrap gap-2">
-                    <a href="/backend/shipping-delivery/cod-settlements" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">COD Settlements</a>
-                    <button
-                        class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                        @click="load"
-                    >Refresh</button>
+                <div class="shipping-header-actions">
+                    <a href="/backend/shipping-delivery/cod-settlements" class="orders-secondary"><Icon name="wallet" :size="16" /> COD Settlements</a>
+                    <a href="/backend/shipping-delivery/courier-providers" class="orders-secondary"><Icon name="truck" :size="16" /> Courier Providers</a>
+                    <button class="orders-primary" @click="load"><Icon name="refresh-cw" :size="16" /> Refresh</button>
                 </div>
-            </div>
+            </header>
             <div
                 v-if="error"
                 class="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
@@ -304,47 +291,47 @@ onMounted(load);
             >
                 {{ success }}
             </div>
-            <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-                <div
+            <section class="orders-metrics shipping-metrics" aria-label="Shipment performance overview">
+                <article
                     v-for="card in [
-                        { label: 'Total shipments', key: 'total' },
-                        { label: 'Pending / booked', key: 'pending' },
-                        { label: 'In transit', key: 'in_transit' },
-                        { label: 'Delivered', key: 'delivered' },
-                        { label: 'Delivery exceptions', key: 'exceptions' },
-                        { label: 'Returned / RTO', key: 'returned' },
+                        { label: 'Total shipments', key: 'total', icon: 'package' },
+                        { label: 'Pending / booked', key: 'pending', icon: 'clock' },
+                        { label: 'In transit', key: 'in_transit', icon: 'truck' },
+                        { label: 'Delivered', key: 'delivered', icon: 'check-circle' },
+                        { label: 'Delivery exceptions', key: 'exceptions', icon: 'alert-circle' },
+                        { label: 'Returned / RTO', key: 'returned', icon: 'refresh-cw' },
                     ]"
                     :key="card.key"
-                    class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+                    class="orders-metric-card shipping-metric-card"
                 >
-                    <p class="text-sm text-slate-500">{{ card.label }}</p>
-                    <p class="mt-2 text-2xl font-bold text-slate-900">
-                        {{ summary[card.key] ?? 0 }}
-                    </p>
+                    <div class="metric-card-top">
+                        <span class="metric-label">{{ card.label }}</span>
+                        <span class="metric-icon"><Icon :name="card.icon" :size="19" /></span>
+                    </div>
+                    <strong>{{ summary[card.key] ?? 0 }}</strong>
+                    <span class="metric-foot">Across accessible locations</span>
+                </article>
+            </section>
+            <section class="orders-panel shipping-register-panel">
+                <div class="orders-panel-head">
+                    <div>
+                        <h2>Shipment register</h2>
+                        <p>Search by order, tracking number or customer; filter by status, courier and location.</p>
+                    </div>
+                    <span class="orders-count">{{ shipments.length }} records on this page</span>
                 </div>
-            </div>
-            <section
-                class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-            >
-                <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                    <input
-                        v-model="filters.q"
-                        class="rounded-xl border-slate-300 text-sm"
-                        placeholder="Search order, tracking, customer…"
-                    />
-                    <select
-                        v-model="filters.status"
-                        class="rounded-xl border-slate-300 text-sm"
-                    >
+                <div class="orders-toolbar shipping-toolbar">
+                    <label class="orders-search shipping-search">
+                        <Icon name="search" :size="18" />
+                        <input v-model="filters.q" type="search" placeholder="Search order, tracking, customer…" />
+                    </label>
+                    <label class="orders-filter"><span>Status</span><select v-model="filters.status">
                         <option value="">All statuses</option>
                         <option v-for="s in statuses" :key="s" :value="s">
                             {{ statusLabel(s) }}
                         </option>
-                    </select>
-                    <select
-                        v-model="filters.provider"
-                        class="rounded-xl border-slate-300 text-sm"
-                    >
+                    </select></label>
+                    <label class="orders-filter"><span>Courier</span><select v-model="filters.provider">
                         <option value="">All couriers</option>
                         <option
                             v-for="p in [
@@ -360,11 +347,8 @@ onMounted(load);
                         >
                             {{ p.toUpperCase() }}
                         </option>
-                    </select>
-                    <select
-                        v-model="filters.location_id"
-                        class="rounded-xl border-slate-300 text-sm"
-                    >
+                    </select></label>
+                    <label class="orders-filter"><span>Location</span><select v-model="filters.location_id">
                         <option value="">All accessible locations</option>
                         <option
                             v-for="l in locations"
@@ -373,48 +357,27 @@ onMounted(load);
                         >
                             {{ l.name }}
                         </option>
-                    </select>
+                    </select></label>
                 </div>
-            </section>
-            <section
-                class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
-            >
-                <div
-                    class="flex items-center justify-between border-b border-slate-100 px-5 py-4"
-                >
-                    <div>
-                        <h2 class="font-semibold text-slate-900">
-                            Shipment register
-                        </h2>
-                        <p class="text-xs text-slate-500">
-                            {{ shipments.length }} records on this page
-                        </p>
-                    </div>
-                    <span v-if="loading" class="text-xs text-slate-500"
-                        >Loading…</span
-                    >
-                </div>
-                <div class="overflow-x-auto">
-                    <table class="w-full min-w-[1050px] text-left text-sm">
-                        <thead
-                            class="bg-slate-50 text-xs tracking-wide text-slate-500 uppercase"
-                        >
+                <div class="orders-table-wrap">
+                    <table class="orders-table shipping-table">
+                        <thead>
                             <tr>
-                                <th class="px-5 py-3">Order / Customer</th>
-                                <th class="px-4 py-3">Courier / Tracking</th>
-                                <th class="px-4 py-3">Recipient</th>
-                                <th class="px-4 py-3">COD</th>
-                                <th class="px-4 py-3">Status</th>
-                                <th class="px-4 py-3 text-right">Actions</th>
+                                <th>Order / Customer</th>
+                                <th>Courier / Tracking</th>
+                                <th>Recipient</th>
+                                <th>COD</th>
+                                <th>Status</th>
+                                <th>Actions</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y divide-slate-100">
+                        <tbody>
                             <tr
                                 v-for="s in shipments"
                                 :key="s.id"
-                                class="hover:bg-slate-50/70"
+                                class="shipping-table-row"
                             >
-                                <td class="px-5 py-4">
+                                <td>
                                     <p class="font-semibold text-slate-900">
                                         {{ s.order?.order_number ?? '—' }}
                                     </p>
@@ -424,7 +387,7 @@ onMounted(load);
                                         }}
                                     </p>
                                 </td>
-                                <td class="px-4 py-4">
+                                <td>
                                     <p class="font-medium text-slate-800">
                                         {{ s.provider.toUpperCase() }}
                                     </p>
@@ -437,44 +400,50 @@ onMounted(load);
                                     </p>
                                     <p v-if="s.last_error" class="mt-1 max-w-[240px] text-xs text-rose-600">{{ s.last_error }}</p>
                                 </td>
-                                <td class="px-4 py-4">
+                                <td>
                                     <p>{{ s.recipient_name }}</p>
                                     <p class="text-xs text-slate-500">
                                         {{ s.recipient_phone }}
                                     </p>
                                 </td>
-                                <td class="px-4 py-4 font-medium">
+                                <td>
                                     {{ money(s.cod_amount) }}
                                 </td>
-                                <td class="px-4 py-4">
+                                <td>
                                     <span
                                         class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700"
                                         >{{ statusLabel(s.status) }}</span
                                     >
                                 </td>
-                                <td class="px-4 py-4 text-right">
-                                    <div class="flex justify-end gap-2">
+                                <td>
+                                    <div class="orders-row-actions">
                                         <button
-                                            class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
+                                            title="Shipment history" aria-label="Shipment history"
                                             @click="showEvents(s)"
                                         >
-                                            History</button
+                                            <Icon name="history" :size="16" />
+                                        </button
                                         ><button
                                             v-if="canManageShipment(s) && s.provider === 'steadfast' && ['booked','in_transit','delivery_failed','partially_delivered'].includes(s.status)"
-                                            class="rounded-lg border border-indigo-300 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                                            title="Refresh tracking" aria-label="Refresh tracking"
                                             @click="syncTracking(s)"
-                                        >Refresh tracking</button><button
+                                        >
+                                            <Icon name="refresh-cw" :size="16" />
+                                        </button>
+                                        <button
                                             v-if="canManageShipment(s)"
-                                            class="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
+                                            class="shipping-action-primary" title="Update delivery status" aria-label="Update delivery status"
                                             @click="openStatus(s)"
-                                        >Update</button>
+                                        >
+                                            <Icon name="pencil" :size="16" />
+                                        </button>
                                     </div>
                                 </td>
                             </tr>
                             <tr v-if="!loading && !shipments.length">
                                 <td
                                     colspan="6"
-                                    class="px-5 py-14 text-center text-slate-500"
+                                    class="orders-empty"
                                 >
                                     No shipments match the selected filters.
                                 </td>
@@ -482,16 +451,14 @@ onMounted(load);
                         </tbody>
                     </table>
                 </div>
-                <div
-                    class="flex items-center justify-between border-t border-slate-100 px-5 py-3 text-sm"
-                >
+                <div class="orders-table-footer">
                     <span class="text-slate-500"
                         >Page {{ page }} of {{ lastPage }}</span
                     >
                     <div class="flex gap-2">
                         <button
                             :disabled="page <= 1"
-                            class="rounded-lg border px-3 py-1.5 disabled:opacity-40"
+                            class="orders-secondary shipping-pagination-button"
                             @click="
                                 page--;
                                 load();
@@ -500,7 +467,7 @@ onMounted(load);
                             Previous</button
                         ><button
                             :disabled="page >= lastPage"
-                            class="rounded-lg border px-3 py-1.5 disabled:opacity-40"
+                            class="orders-secondary shipping-pagination-button"
                             @click="
                                 page++;
                                 load();
@@ -517,13 +484,13 @@ onMounted(load);
                 amounts, not recognized revenue. Reconcile courier remittances
                 against bank/cash receipts before posting finance entries.
             </p>
-        </div>
+        </section>
         <div
             v-if="statusModal && selected"
-            class="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 p-4"
+            class="orders-overlay fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 p-4"
         >
-            <div class="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
-                <h2 class="text-lg font-bold">Update delivery status</h2>
+            <div class="orders-dialog shipping-dialog">
+                <h2 class="shipping-dialog-title">Update delivery status</h2>
                 <p class="mt-1 text-sm text-slate-500">
                     {{ selected.order?.order_number }} ·
                     {{ selected.provider.toUpperCase() }}
@@ -562,13 +529,13 @@ onMounted(load);
                     <div class="flex justify-end gap-2">
                         <button
                             type="button"
-                            class="rounded-xl border px-4 py-2"
+                            class="orders-secondary"
                             @click="statusModal = false"
                         >
                             Cancel</button
                         ><button
                             :disabled="saving"
-                            class="rounded-xl bg-blue-700 px-4 py-2 font-semibold text-white disabled:opacity-50"
+                            class="orders-primary"
                         >
                             {{ saving ? 'Saving…' : 'Save status' }}
                         </button>
@@ -578,14 +545,14 @@ onMounted(load);
         </div>
         <div
             v-if="eventModal && selected"
-            class="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 p-4"
+            class="orders-overlay fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 p-4"
         >
             <div
-                class="max-h-[80vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
+                class="orders-dialog shipping-dialog shipping-history-dialog"
             >
                 <div class="flex justify-between">
                     <div>
-                        <h2 class="text-lg font-bold">Shipment history</h2>
+                        <h2 class="shipping-dialog-title">Shipment history</h2>
                         <p class="text-sm text-slate-500">
                             {{ selected.order?.order_number }} ·
                             {{ selected.tracking_code || selected.provider }}
@@ -627,3 +594,53 @@ onMounted(load);
         </div>
     </ErpLayout>
 </template>
+
+<style scoped>
+.shipping-page { display:flex; flex-direction:column; gap:18px; min-width:0; }
+.shipping-hero { align-items:flex-end; justify-content:space-between; gap:20px; margin:0 0 0 !important; }
+.shipping-header-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px; }
+.shipping-header-actions :deep(.orders-primary),
+.shipping-header-actions :deep(.orders-secondary) { min-height:42px; padding:0 15px; border-radius:10px; font-size:12px; font-weight:650; }
+.shipping-page .orders-primary,
+.shipping-page .orders-secondary { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:42px; padding:0 15px; border:1px solid var(--ms-border); border-radius:10px; font-size:12px; font-weight:650; text-decoration:none; white-space:nowrap; }
+.shipping-page .orders-primary { border-color:var(--ms-primary); background:var(--ms-primary); color:#fff; }
+.shipping-page .orders-secondary { background:var(--ms-surface); color:var(--ms-text-primary); }
+.shipping-metrics { grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.shipping-metric-card { min-height:112px; padding:13px 15px; }
+.shipping-metric-card .metric-card-top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.shipping-metric-card .metric-label { color:var(--ms-text-secondary); font-size:11px; font-weight:600; }
+.shipping-metric-card .metric-icon { display:grid; place-items:center; width:34px; height:34px; border:1px solid color-mix(in srgb,var(--ms-primary) 14%,var(--ms-border)); border-radius:10px; background:var(--ms-primary-soft); color:var(--ms-primary); }
+.shipping-metric-card > strong { display:block; margin-top:10px; color:var(--ms-text-primary); font-size:22px; line-height:1.2; font-weight:750; font-variant-numeric:tabular-nums; }
+.shipping-metric-card .metric-foot { display:block; margin-top:5px; color:var(--ms-text-muted); font-size:10px; }
+.shipping-register-panel { overflow:hidden; }
+.shipping-register-panel .orders-panel-head { padding:19px 20px; }
+.shipping-toolbar { display:grid; grid-template-columns:minmax(220px,1.7fr) repeat(3,minmax(135px,1fr)); align-items:center; gap:10px; padding:14px 20px; border-bottom:1px solid var(--ms-border); }
+.shipping-search { display:flex; align-items:center; gap:9px; min-width:0; min-height:42px; padding:0 12px; border:1px solid var(--ms-border); border-radius:10px; background:var(--ms-surface); color:var(--ms-text-muted); }
+.shipping-search input { width:100%; min-width:0; min-height:40px; border:0 !important; outline:0; background:transparent !important; box-shadow:none !important; color:var(--ms-text-primary); font-size:12px; }
+.shipping-toolbar .orders-filter { display:flex; align-items:center; gap:7px; min-width:0; color:var(--ms-text-secondary); font-size:11px; }
+.shipping-toolbar .orders-filter span { white-space:nowrap; }
+.shipping-toolbar .orders-filter select { width:100%; min-width:0; min-height:42px; padding:0 10px; border:1px solid var(--ms-border); border-radius:10px; background:var(--ms-surface); color:var(--ms-text-primary); font-size:12px; }
+.shipping-table { min-width:980px; }
+.shipping-table th { padding:12px 15px; text-align:left; }
+.shipping-table td { padding:13px 15px; color:var(--ms-text-primary); font-size:12px; vertical-align:middle; }
+.shipping-table td p { margin:0; }
+.shipping-table td p + p { margin-top:4px; }
+.shipping-table td small { display:block; margin-top:4px; color:var(--ms-text-muted); font-size:10px; }
+.shipping-table tbody tr { border-top:1px solid var(--ms-border); }
+.shipping-table .orders-row-actions { display:flex; justify-content:flex-end; gap:5px; }
+.shipping-table .orders-row-actions button { display:grid; place-items:center; width:32px; height:32px; padding:0; border:1px solid var(--ms-border); border-radius:8px; background:var(--ms-surface); color:var(--ms-text-secondary); }
+.shipping-table .orders-row-actions button:hover { border-color:var(--ms-primary); background:var(--ms-primary-soft); color:var(--ms-primary); }
+.shipping-table .orders-row-actions button.shipping-action-primary { border-color:var(--ms-primary); background:var(--ms-primary); color:#fff; }
+.shipping-table .orders-empty { height:125px; text-align:center; color:var(--ms-text-secondary); }
+.shipping-table-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 20px; border-top:1px solid var(--ms-border); font-size:12px; }
+.shipping-page .orders-table-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 20px; border-top:1px solid var(--ms-border); font-size:12px; }
+.shipping-pagination-button { min-height:34px !important; padding:0 12px !important; }
+.shipping-dialog { width:min(100%,540px); max-height:calc(100dvh - 36px); overflow:auto; padding:22px; background:var(--ms-surface); color:var(--ms-text-primary); }
+.shipping-dialog-title { margin:0; color:var(--ms-text-primary); font-size:18px; font-weight:700; }
+.shipping-dialog label { color:var(--ms-text-secondary); }
+.shipping-history-dialog { width:min(100%,720px); }
+.shipping-page .orders-overlay { backdrop-filter:blur(4px); }
+@media(max-width:1100px) { .shipping-metrics { grid-template-columns:repeat(3,minmax(0,1fr)); } .shipping-toolbar { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:760px) { .shipping-hero { align-items:flex-start; flex-direction:column; } .shipping-header-actions { justify-content:flex-start; } .shipping-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:560px) { .shipping-page { gap:14px; } .shipping-header-actions { width:100%; } .shipping-header-actions > * { flex:1 1 auto; } .shipping-metrics,.shipping-toolbar { grid-template-columns:1fr; } .shipping-register-panel .orders-panel-head { align-items:flex-start; flex-direction:column; } .shipping-dialog { padding:16px; } }
+</style>
