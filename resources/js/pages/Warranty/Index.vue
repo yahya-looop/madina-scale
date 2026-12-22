@@ -84,6 +84,11 @@ const loading = ref(false),
 const tab = ref<'warranties' | 'tickets'>('warranties');
 const warranties = ref<Warranty[]>([]),
     tickets = ref<Ticket[]>([]);
+const summary = reactive({
+    totalWarranties: 0,
+    totalTickets: 0,
+    activeRepairs: 0,
+});
 const locations = ref<Location[]>([]),
     orderItems = ref<OrderItemOption[]>([]),
     technicians = ref<Technician[]>([]),
@@ -176,10 +181,16 @@ async function load(): Promise<void> {
         q.set('per_page', '100');
         if (search.value.trim()) q.set('search', search.value.trim());
         if (locationId.value) q.set('location_id', locationId.value);
-        const [records, options] = await Promise.all([
+
+        const [recordsResult, optionsResult] = await Promise.allSettled([
             api<{
-                warranties: { data: Warranty[] };
-                tickets: { data: Ticket[] };
+                warranties: { data: Warranty[]; meta?: { total?: number } };
+                tickets: { data: Ticket[]; meta?: { total?: number } };
+                summary?: {
+                    total_warranties?: number;
+                    total_tickets?: number;
+                    in_repair?: number;
+                };
             }>(`/api/v1/backend/warranty-service?${q}`),
             api<{
                 locations: Location[];
@@ -189,13 +200,39 @@ async function load(): Promise<void> {
                 customers: CustomerOption[];
             }>(`/api/v1/backend/warranty-service/options`),
         ]);
+
+        if (recordsResult.status === 'rejected') {
+            throw recordsResult.reason;
+        }
+
+        const records = recordsResult.value;
         warranties.value = records.warranties.data;
         tickets.value = records.tickets.data;
-        locations.value = options.locations;
-        orderItems.value = options.order_items;
-        technicians.value = options.technicians;
-        parts.value = options.parts;
-        customers.value = options.customers;
+        summary.totalWarranties = Number(
+            records.summary?.total_warranties ??
+                records.warranties.meta?.total ??
+                records.warranties.data.length,
+        );
+        summary.totalTickets = Number(
+            records.summary?.total_tickets ??
+                records.tickets.meta?.total ??
+                records.tickets.data.length,
+        );
+        summary.activeRepairs = Number(records.summary?.in_repair ?? 0);
+
+        if (optionsResult.status === 'fulfilled') {
+            const options = optionsResult.value;
+            locations.value = options.locations;
+            orderItems.value = options.order_items;
+            technicians.value = options.technicians;
+            parts.value = options.parts;
+            customers.value = options.customers;
+        } else {
+            error.value =
+                optionsResult.reason instanceof Error
+                    ? `Records loaded, but form options could not be loaded: ${optionsResult.reason.message}`
+                    : 'Records loaded, but form options could not be loaded.';
+        }
     } catch (e) {
         error.value =
             e instanceof Error ? e.message : 'Unable to load warranty records.';
@@ -361,17 +398,17 @@ onMounted(load);
 <template>
     <Head title="Warranty & Service" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="warranty-page space-y-5 order-master-page">
+        <div class="warranty-page order-master-page">
             <div
-                class="erp-page-header flex flex-col justify-between gap-4 sm:flex-row sm:items-end"
+                class="warranty-hero"
             >
-                <div class="erp-page-heading">
-                    <nav class="erp-page-breadcrumb" aria-label="Breadcrumb">
+                <div class="warranty-heading-block">
+                    <nav class="warranty-breadcrumb" aria-label="Breadcrumb">
                         <span>Workspace</span><span aria-hidden="true">›</span
                         ><span>Warranty & Service</span>
                     </nav>
-                    <div class="erp-page-title-line">
-                        <span class="erp-page-title-icon"
+                    <div class="warranty-title-line">
+                        <span class="warranty-title-icon"
                             ><Icon name="service" :size="20"
                         /></span>
                         <div>
@@ -388,67 +425,71 @@ onMounted(load);
                         </div>
                     </div>
                 </div>
-                <div class="flex flex-wrap gap-2">
+                <div class="warranty-header-actions">
                     <button
                         v-if="props.canCreate"
-                        class="rounded-xl border border-emerald-200 px-4 py-2.5 text-sm font-semibold text-emerald-700"
+                        class="warranty-action warranty-action-secondary"
                         @click="openWarranty"
                     >
+                        <Icon name="shield-check" :size="16" />
                         Register warranty</button
                     ><button
                         v-if="props.canCreate"
-                        class="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white"
+                        class="warranty-action warranty-action-primary"
                         @click="openTicket"
                     >
+                        <Icon name="plus" :size="17" />
                         Create service ticket
                     </button>
                 </div>
             </div>
             <div
                 v-if="error"
-                class="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700"
+                class="warranty-alert warranty-alert-error"
             >
-                {{ error }}
+                <Icon name="alert-circle" :size="18" />
+                <span>{{ error }}</span>
             </div>
             <div
                 v-if="success"
-                class="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700"
+                class="warranty-alert warranty-alert-success"
             >
-                {{ success }}
+                <Icon name="check-circle" :size="18" />
+                <span>{{ success }}</span>
             </div>
-            <div class="grid gap-4 sm:grid-cols-3">
-                <div class="rounded-2xl border bg-white p-5">
-                    <p class="text-sm text-slate-500">Warranty records</p>
-                    <p class="mt-2 text-3xl font-bold">
-                        {{ warranties.length }}
-                    </p>
-                </div>
-                <div class="rounded-2xl border bg-white p-5">
-                    <p class="text-sm text-slate-500">Service tickets</p>
-                    <p class="mt-2 text-3xl font-bold">{{ tickets.length }}</p>
-                </div>
-                <div class="rounded-2xl border bg-white p-5">
-                    <p class="text-sm text-slate-500">Active repairs</p>
-                    <p class="mt-2 text-3xl font-bold">
-                        {{
-                            tickets.filter((t) =>
-                                [
-                                    'diagnosing',
-                                    'waiting_parts',
-                                    'in_repair',
-                                ].includes(t.status),
-                            ).length
-                        }}
-                    </p>
-                </div>
+            <div class="warranty-metrics-grid">
+                <article class="warranty-metric-card">
+                    <div class="warranty-metric-top">
+                        <span>Warranty records</span>
+                        <span class="warranty-metric-icon icon-blue"><Icon name="shield-check" :size="19" /></span>
+                    </div>
+                    <strong>{{ summary.totalWarranties }}</strong>
+                    <small>Registered product coverage</small>
+                </article>
+                <article class="warranty-metric-card">
+                    <div class="warranty-metric-top">
+                        <span>Service tickets</span>
+                        <span class="warranty-metric-icon icon-green"><Icon name="clipboard-list" :size="19" /></span>
+                    </div>
+                    <strong>{{ summary.totalTickets }}</strong>
+                    <small>Customer service requests</small>
+                </article>
+                <article class="warranty-metric-card">
+                    <div class="warranty-metric-top">
+                        <span>Active repairs</span>
+                        <span class="warranty-metric-icon icon-amber"><Icon name="tool" :size="19" /></span>
+                    </div>
+                    <strong>{{ summary.activeRepairs }}</strong>
+                    <small>Currently in service workflow</small>
+                </article>
             </div>
-            <section class="overflow-hidden rounded-2xl border bg-white">
+            <section class="warranty-register-panel">
                 <div
-                    class="flex flex-col gap-3 border-b p-4 sm:flex-row sm:items-center sm:justify-between"
+                    class="warranty-register-toolbar"
                 >
-                    <div class="flex gap-2">
+                    <div class="warranty-tabs">
                         <button
-                            class="rounded-lg px-4 py-2 text-sm font-semibold"
+                            class="warranty-tab"
                             :class="
                                 tab === 'warranties'
                                     ? 'bg-emerald-600 text-white'
@@ -456,9 +497,10 @@ onMounted(load);
                             "
                             @click="tab = 'warranties'"
                         >
+                            <Icon name="shield-check" :size="16" />
                             Warranties</button
                         ><button
-                            class="rounded-lg px-4 py-2 text-sm font-semibold"
+                            class="warranty-tab"
                             :class="
                                 tab === 'tickets'
                                     ? 'bg-emerald-600 text-white'
@@ -466,18 +508,19 @@ onMounted(load);
                             "
                             @click="tab = 'tickets'"
                         >
+                            <Icon name="clipboard-list" :size="16" />
                             Service tickets
                         </button>
                     </div>
-                    <div class="flex flex-col gap-2 sm:flex-row">
+                    <div class="warranty-filter-controls">
                         <input
                             v-model="search"
                             placeholder="Search serial, customer, ticket..."
-                            class="rounded-lg border px-3 py-2 text-sm"
+                            class="warranty-filter-control warranty-search-control"
                             @keyup.enter="load"
                         /><select
                             v-model="locationId"
-                            class="rounded-lg border px-3 py-2 text-sm"
+                            class="warranty-filter-control"
                             @change="load"
                         >
                             <option value="">All accessible locations</option>
@@ -489,9 +532,10 @@ onMounted(load);
                                 {{ loc.name }}
                             </option></select
                         ><button
-                            class="rounded-lg border px-3 py-2 text-sm"
+                            class="warranty-action warranty-refresh-action"
                             @click="load"
                         >
+                            <Icon name="refresh-cw" :size="15" />
                             Refresh
                         </button>
                     </div>
@@ -502,10 +546,10 @@ onMounted(load);
                 >
                     Loading records…
                 </div>
-                <div v-else-if="tab === 'warranties'" class="overflow-x-auto">
-                    <table class="min-w-full text-left text-sm">
+                <div v-else-if="tab === 'warranties'" class="warranty-table-scroll">
+                    <table class="warranty-table">
                         <thead
-                            class="bg-slate-50 text-xs text-slate-500 uppercase"
+                            class="warranty-table-head"
                         >
                             <tr>
                                 <th class="px-4 py-3">Warranty</th>
@@ -516,7 +560,7 @@ onMounted(load);
                                 <th class="px-4 py-3">Status</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y">
+                        <tbody class="warranty-table-body">
                             <tr v-for="w in warranties" :key="w.id">
                                 <td class="px-4 py-3 font-semibold">
                                     {{ w.warranty_number }}
@@ -567,10 +611,10 @@ onMounted(load);
                         </tbody>
                     </table>
                 </div>
-                <div v-else class="overflow-x-auto">
-                    <table class="min-w-full text-left text-sm">
+                <div v-else class="warranty-table-scroll">
+                    <table class="warranty-table">
                         <thead
-                            class="bg-slate-50 text-xs text-slate-500 uppercase"
+                            class="warranty-table-head"
                         >
                             <tr>
                                 <th class="px-4 py-3">Ticket</th>
@@ -582,7 +626,7 @@ onMounted(load);
                                 <th class="px-4 py-3">Action</th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y">
+                        <tbody class="warranty-table-body">
                             <tr v-for="t in tickets" :key="t.id">
                                 <td class="px-4 py-3 font-semibold">
                                     {{ t.ticket_number }}
@@ -663,7 +707,7 @@ onMounted(load);
                 class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
             >
                 <form
-                    class="w-full max-w-xl space-y-4 rounded-2xl bg-white p-6 shadow-xl"
+                    class="warranty-modal-form w-full max-w-xl space-y-4 rounded-2xl bg-white p-6 shadow-xl"
                     @submit.prevent="saveWarranty"
                 >
                     <div>
@@ -741,7 +785,7 @@ onMounted(load);
                 class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
             >
                 <form
-                    class="w-full max-w-xl space-y-4 rounded-2xl bg-white p-6 shadow-xl"
+                    class="warranty-modal-form w-full max-w-xl space-y-4 rounded-2xl bg-white p-6 shadow-xl"
                     @submit.prevent="saveTicket"
                 >
                     <h2 class="text-xl font-bold">Create service ticket</h2>
@@ -854,7 +898,7 @@ onMounted(load);
                 class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
             >
                 <form
-                    class="w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 shadow-xl"
+                    class="warranty-modal-form w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 shadow-xl"
                     @submit.prevent="issuePart"
                 >
                     <h2 class="text-xl font-bold">
@@ -915,7 +959,7 @@ onMounted(load);
                 class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
             >
                 <form
-                    class="w-full max-w-xl space-y-4 rounded-2xl bg-white p-6 shadow-xl"
+                    class="warranty-modal-form w-full max-w-xl space-y-4 rounded-2xl bg-white p-6 shadow-xl"
                     @submit.prevent="updateTicket"
                 >
                     <h2 class="text-xl font-bold">
@@ -1011,3 +1055,419 @@ onMounted(load);
         </div>
     </ErpLayout>
 </template>
+
+
+<style scoped>
+.warranty-page {
+    width: 100%;
+    max-width: 1600px;
+    margin: 0 auto;
+    padding: clamp(18px, 2.2vw, 32px);
+    display: grid;
+    gap: 20px;
+    color: var(--foreground, #172033);
+}
+.warranty-hero {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+}
+.warranty-heading-block {
+    flex: 1 1 520px;
+    min-width: 0;
+}
+.warranty-breadcrumb {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin: 0 0 14px;
+    color: var(--muted-foreground, #788397);
+    font-size: 12px;
+    font-weight: 600;
+}
+.warranty-breadcrumb span:last-child {
+    color: var(--foreground, #344054);
+}
+.warranty-title-line {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+}
+.warranty-title-icon {
+    display: grid;
+    place-items: center;
+    width: 54px;
+    height: 54px;
+    flex: 0 0 54px;
+    border: 1px solid #ccefe1;
+    border-radius: 17px;
+    background: linear-gradient(145deg, #effcf6, #e2f6ed);
+    color: #059669;
+}
+.warranty-title-line > div { min-width: 0; }
+.warranty-title-line > div > p:first-child {
+    margin: 0 0 3px;
+    color: #059669;
+    font-size: 11px;
+    font-weight: 750;
+    letter-spacing: .19em;
+}
+.warranty-title-line h1 {
+    margin: 0;
+    color: var(--foreground, #172033);
+    font-size: clamp(25px, 2.2vw, 32px);
+    line-height: 1.2;
+    font-weight: 760;
+    letter-spacing: -.04em;
+}
+.warranty-title-line > div > p:last-child {
+    margin: 6px 0 0;
+    color: var(--muted-foreground, #788397);
+    font-size: 13px;
+    line-height: 1.55;
+}
+.warranty-header-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+.warranty-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 43px;
+    padding: 0 16px;
+    border: 1px solid transparent;
+    border-radius: 11px;
+    font-size: 13px;
+    font-weight: 650;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background .16s ease, border-color .16s ease, transform .16s ease, box-shadow .16s ease;
+}
+.warranty-action:focus-visible,
+.warranty-tab:focus-visible,
+.warranty-filter-control:focus-visible {
+    outline: 3px solid #10b98135;
+    outline-offset: 2px;
+}
+.warranty-action-primary {
+    color: #fff;
+    background: #059669;
+    border-color: #059669;
+    box-shadow: 0 5px 14px #05966920;
+}
+.warranty-action-primary:hover {
+    background: #047857;
+    border-color: #047857;
+    transform: translateY(-1px);
+}
+.warranty-action-secondary,
+.warranty-refresh-action {
+    color: var(--foreground, #344054);
+    background: var(--card, #fff);
+    border-color: var(--border, #dfe5ef);
+}
+.warranty-action-secondary {
+    color: #047857;
+    border-color: #b7ead6;
+    background: #f7fdf9;
+}
+.warranty-action-secondary:hover,
+.warranty-refresh-action:hover {
+    background: var(--muted, #f8fafc);
+    border-color: #a7d9c5;
+}
+.warranty-alert {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 13px 15px;
+    border-radius: 13px;
+    font-size: 13px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.warranty-alert-error {
+    color: #be123c;
+    border: 1px solid #fecdd3;
+    background: #fff1f2;
+}
+.warranty-alert-success {
+    color: #047857;
+    border: 1px solid #a7f3d0;
+    background: #ecfdf5;
+}
+.warranty-metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+}
+.warranty-metric-card {
+    min-width: 0;
+    padding: 19px 20px;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 17px;
+    background: var(--card, #fff);
+    box-shadow: 0 6px 20px #10204005;
+    transition: transform .16s ease, box-shadow .16s ease;
+}
+.warranty-metric-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 12px 28px #1020400c;
+}
+.warranty-metric-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.warranty-metric-top > span:first-child {
+    color: var(--muted-foreground, #788397);
+    font-size: 12px;
+    font-weight: 650;
+}
+.warranty-metric-icon {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    flex: 0 0 40px;
+    border-radius: 13px;
+}
+.warranty-metric-icon.icon-blue {
+    color: #2563eb; background: #eff6ff; border: 1px solid #dbeafe;
+}
+.warranty-metric-icon.icon-green {
+    color: #059669; background: #ecfdf5; border: 1px solid #d1fae5;
+}
+.warranty-metric-icon.icon-amber {
+    color: #b7791f; background: #fffbeb; border: 1px solid #fef3c7;
+}
+.warranty-metric-card > strong {
+    display: block;
+    margin-top: 12px;
+    color: var(--foreground, #172033);
+    font-size: 29px;
+    line-height: 1.15;
+    font-weight: 760;
+    letter-spacing: -.035em;
+    font-variant-numeric: tabular-nums;
+}
+.warranty-metric-card > small {
+    display: block;
+    margin-top: 7px;
+    color: var(--muted-foreground, #98a2b3);
+    font-size: 11px;
+}
+.warranty-register-panel {
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 18px;
+    background: var(--card, #fff);
+    box-shadow: 0 8px 24px #10204006;
+}
+.warranty-register-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 17px 20px;
+    border-bottom: 1px solid var(--border, #e8edf4);
+    background: var(--card, #fff);
+}
+.warranty-tabs {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+}
+.warranty-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 0 14px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    color: var(--muted-foreground, #667085);
+    background: var(--muted, #f5f7fa);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: .15s ease;
+}
+.warranty-tab.bg-emerald-600 {
+    color: #fff;
+    background: #059669;
+    border-color: #059669;
+    box-shadow: 0 4px 10px #05966920;
+}
+.warranty-tab:not(.bg-emerald-600):hover {
+    color: var(--foreground, #344054);
+    background: #eef2f6;
+}
+.warranty-filter-controls {
+    display: grid;
+    grid-template-columns: minmax(220px, 1.4fr) minmax(180px, 1fr) auto;
+    align-items: center;
+    gap: 9px;
+    min-width: min(100%, 590px);
+}
+.warranty-filter-control {
+    width: 100%;
+    min-width: 0;
+    min-height: 41px;
+    padding: 9px 12px;
+    border: 1px solid var(--border, #dfe5ef);
+    border-radius: 10px;
+    color: var(--foreground, #344054);
+    background: var(--background, #fff);
+    font-size: 12px;
+    outline: none;
+    transition: border-color .15s ease, box-shadow .15s ease;
+}
+.warranty-filter-control::placeholder {
+    color: #98a2b3;
+}
+.warranty-filter-control:focus {
+    border-color: #34b58a;
+    box-shadow: 0 0 0 3px #05966916;
+}
+.warranty-refresh-action {
+    min-height: 41px;
+    padding-inline: 13px;
+}
+.warranty-table-scroll {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+}
+.warranty-table {
+    width: 100%;
+    min-width: 920px;
+    border-collapse: separate;
+    border-spacing: 0;
+    text-align: left;
+    font-size: 12px;
+}
+.warranty-table-head {
+    color: var(--muted-foreground, #788397);
+    background: var(--muted, #f5f7fa);
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: .065em;
+    text-transform: uppercase;
+}
+.warranty-table th {
+    padding: 13px 16px;
+    white-space: nowrap;
+}
+.warranty-table-body tr {
+    background: var(--card, #fff);
+    transition: background .14s ease;
+}
+.warranty-table-body tr:hover {
+    background: color-mix(in srgb, var(--muted, #f8fafc) 65%, transparent);
+}
+.warranty-table-body td {
+    padding: 14px 16px;
+    border-top: 1px solid var(--border, #edf0f5);
+    color: var(--foreground, #344054);
+    vertical-align: middle;
+}
+.warranty-table-body td p {
+    margin-top: 4px;
+    color: var(--muted-foreground, #8792a2);
+    font-size: 11px;
+}
+.warranty-table-body td .rounded-full {
+    display: inline-flex;
+    align-items: center;
+    white-space: nowrap;
+}
+.warranty-table-body button {
+    min-height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--border, #dfe5ef);
+    border-radius: 8px;
+    color: var(--foreground, #344054);
+    background: var(--card, #fff);
+    font-size: 11px;
+    font-weight: 650;
+    transition: .15s ease;
+}
+.warranty-table-body button:hover {
+    border-color: #a7d9c5;
+    color: #047857;
+    background: #f3fbf7;
+}
+.warranty-page .warranty-modal-form {
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    border: 1px solid var(--border, #e5eaf1);
+    border-radius: 18px;
+    background: var(--card, #fff);
+    color: var(--foreground, #172033);
+}
+.warranty-modal-form input,
+.warranty-modal-form select,
+.warranty-modal-form textarea {
+    width: 100%;
+    min-height: 41px;
+    border: 1px solid var(--border, #dfe5ef);
+    border-radius: 10px;
+    background: var(--background, #fff);
+    color: var(--foreground, #172033);
+}
+.warranty-modal-form button {
+    min-height: 39px;
+    border-radius: 9px;
+}
+@media (max-width: 1100px) {
+    .warranty-page { padding: 20px; }
+    .warranty-register-toolbar { align-items: stretch; }
+    .warranty-filter-controls { min-width: 100%; }
+}
+@media (max-width: 760px) {
+    .warranty-page { padding: 16px; gap: 16px; }
+    .warranty-hero {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+    .warranty-header-actions { width: 100%; }
+    .warranty-header-actions .warranty-action { flex: 1 1 auto; }
+    .warranty-metrics-grid { grid-template-columns: 1fr; gap: 10px; }
+    .warranty-metric-card { padding: 16px; }
+    .warranty-register-toolbar { padding: 15px; }
+    .warranty-filter-controls {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .warranty-search-control { grid-column: 1 / -1; }
+    .warranty-refresh-action { width: 100%; }
+}
+@media (max-width: 460px) {
+    .warranty-title-line { align-items: flex-start; gap: 10px; }
+    .warranty-title-icon { width: 45px; height: 45px; flex-basis: 45px; }
+    .warranty-title-line h1 { font-size: 24px; }
+    .warranty-title-line > div > p:last-child { font-size: 12px; }
+    .warranty-header-actions { flex-direction: column; align-items: stretch; }
+    .warranty-header-actions .warranty-action { width: 100%; }
+    .warranty-filter-controls { grid-template-columns: 1fr; }
+    .warranty-search-control { grid-column: auto; }
+    .warranty-tabs { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+    .warranty-tab { padding-inline: 8px; }
+    .warranty-alert { font-size: 12px; }
+}
+</style>
+

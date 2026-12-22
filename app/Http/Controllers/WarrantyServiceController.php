@@ -97,6 +97,8 @@ class WarrantyServiceController extends Controller
             ->paginate($perPage, ['*'], 'tickets_page')->withQueryString();
 
         $summary = [
+            'total_warranties' => $warranties->total(),
+            'total_tickets' => $tickets->total(),
             'active_warranties' => DB::table('product_warranties')->where('status', 'active')
                 ->whereDate('warranty_end', '>=', now()->toDateString())
                 ->whereIn('location_id', $this->locationAccess->viewableLocations($request->user())->pluck('id'))->count(),
@@ -130,7 +132,7 @@ class WarrantyServiceController extends Controller
                 'sales_order_id' => $item->sales_order_id,
                 'order_number' => $item->order?->order_number,
                 'customer_id' => $item->order?->customer_id,
-                'customer_name' => $item->order->customer->name ?? $item->order->customer_name,
+                'customer_name' => $item->order?->customer?->name ?? $item->order?->customer_name ?? 'Customer unavailable',
                 'location_id' => $item->order?->location_id,
                 'quantity' => (string) $item->quantity,
             ]);
@@ -141,7 +143,7 @@ class WarrantyServiceController extends Controller
                 ->whereIn('location_user.access_level', ['view', 'receive', 'manage'])))
             ->orderBy('name')->get(['id', 'name', 'email']);
         $parts = ProductVariant::query()->with('product:id,name')->where('status', 'active')->orderBy('product_id')->orderBy('name')->limit(500)->get(['id', 'product_id', 'name', 'sku'])
-            ->map(fn (ProductVariant $variant): array => ['id' => $variant->id, 'label' => trim($variant->product->name.' — '.$variant->name.' ('.$variant->sku.')')]);
+            ->map(fn (ProductVariant $variant): array => ['id' => $variant->id, 'label' => trim(($variant->product?->name ?? 'Product unavailable').' — '.$variant->name.' ('.$variant->sku.')')]);
         $customers = Customer::query()->whereHas('orders', fn ($q) => $this->locationAccess->scopeViewable($q, $request->user()))
             ->orderBy('name')->limit(500)->get(['id', 'name', 'phone']);
 
