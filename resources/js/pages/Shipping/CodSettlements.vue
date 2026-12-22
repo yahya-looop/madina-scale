@@ -96,207 +96,139 @@ async function reconcile() {
 }
 onMounted(async () => { await loadFinanceOptions(); await load(); });
 </script>
+
 <template>
     <Head title="Courier COD Settlements" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <section class="orders-page shipping-cod-page order-master-page">
-            <header class="orders-hero shipping-hero">
+        <section class="orders-page cod-settlements-page order-master-page">
+            <header class="orders-hero cod-hero">
                 <div>
-                    <div class="orders-breadcrumb">
-                        <a href="/backend/shipping-delivery">Shipping &amp; Delivery</a>
-                        <Icon name="chevron-right" :size="13" />
-                        <strong>COD Settlements</strong>
-                    </div>
-                    <div class="orders-title">
-                        <span class="orders-title-icon"><Icon name="wallet" :size="24" /></span>
-                        <div>
-                            <h1>Courier COD Settlements</h1>
-                            <p>Import courier statements, match consignment records and reconcile actual payouts.</p>
-                        </div>
-                    </div>
+                    <div class="orders-breadcrumb"><a href="/backend/dashboard">Workspace</a><Icon name="chevron-right" :size="13"/><a href="/backend/shipping-delivery">Shipping &amp; Delivery</a><Icon name="chevron-right" :size="13"/><strong>COD Settlements</strong></div>
+                    <div class="orders-title"><span class="orders-title-icon cod-title-icon"><Icon name="wallet" :size="24"/></span><div><h1>Courier COD Settlements</h1><p>Import courier statements, match consignment records and reconcile actual payouts.</p></div></div>
                 </div>
-                <a href="/templates/steadfast-cod-settlement-template.csv" download class="orders-secondary">
-                    <Icon name="download" :size="16" /> Download CSV template
-                </a>
+                <a href="/templates/steadfast-cod-settlement-template.csv" download class="orders-secondary cod-template-button"><Icon name="download" :size="16"/> Download CSV template</a>
             </header>
-
-            <div v-if="error" class="orders-error" role="alert">
-                <Icon name="alert-circle" :size="18" /><span>{{ error }}</span>
-            </div>
-            <div v-if="success" class="orders-notice" role="status">
-                <Icon name="check-circle" :size="18" /><span>{{ success }}</span>
-            </div>
-
-            <section v-if="props.canManage" class="orders-panel shipping-import-panel">
-                <div class="orders-panel-head">
-                    <div>
-                        <h2><Icon name="file-up" :size="17" /> Import Steadfast statement</h2>
-                        <p>CSV only. Import does not post accounting journals or mark a payout as received.</p>
-                    </div>
-                </div>
-                <div class="shipping-import-form">
-                    <label>Statement reference<input v-model="importForm.statement_reference" required class="shipping-form-control" placeholder="Unique statement ID" /></label>
-                    <label>Payout reference<input v-model="importForm.payout_reference" class="shipping-form-control" /></label>
-                    <label>Payout date<input v-model="importForm.payout_date" type="date" class="shipping-form-control" /></label>
-                    <label>CSV statement<input type="file" accept=".csv,text/csv" class="shipping-form-control file-control" @change="statement = ($event.target as HTMLInputElement).files?.[0] ?? null" /></label>
-                    <label class="shipping-import-notes">Notes<input v-model="importForm.notes" class="shipping-form-control" /></label>
-                    <div class="shipping-import-submit">
-                        <button @click="importStatement" :disabled="busy || !importForm.statement_reference || !statement" class="orders-primary">
-                            <Icon name="upload" :size="16" /> {{ busy ? 'Importing…' : 'Import statement' }}
-                        </button>
-                    </div>
+            <div v-if="error" class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{{ error }}</div>
+            <div v-if="success" class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">{{ success }}</div>
+            <section v-if="props.canManage" class="orders-panel cod-import-panel">
+                <h2 class="font-semibold">Import Steadfast statement</h2><p class="mt-1 text-xs text-slate-500">CSV only. Import does not post accounting journals or mark a payout as received.</p>
+                <div class="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+                    <label class="text-sm">Statement reference<input v-model="importForm.statement_reference" required class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800" placeholder="Unique statement ID" /></label>
+                    <label class="text-sm">Payout reference<input v-model="importForm.payout_reference" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800" /></label>
+                    <label class="text-sm">Payout date<input v-model="importForm.payout_date" type="date" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800" /></label>
+                    <label class="text-sm">CSV statement<input type="file" accept=".csv,text/csv" class="mt-1 block w-full text-sm" @change="statement = ($event.target as HTMLInputElement).files?.[0] ?? null" /></label>
+                    <label class="text-sm md:col-span-2 xl:col-span-3">Notes<input v-model="importForm.notes" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800" /></label>
+                    <div class="flex items-end"><button @click="importStatement" :disabled="busy || !importForm.statement_reference || !statement" class="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{{ busy ? 'Importing…' : 'Import statement' }}</button></div>
                 </div>
             </section>
-
-            <section class="orders-panel shipping-settlement-panel">
-                <div class="orders-panel-head">
-                    <div>
-                        <h2>Imported payouts</h2>
-                        <p>Review courier remittances, compare payout values and reconcile bank receipts.</p>
-                    </div>
-                    <div class="shipping-register-actions">
-                        <span class="orders-count">{{ rows.length }} statements</span>
-                        <button class="orders-secondary compact" @click="load"><Icon name="refresh-cw" :size="15" /> Refresh</button>
-                    </div>
-                </div>
-                <div class="orders-table-wrap">
-                    <table class="orders-table shipping-table">
-                        <thead><tr>
-                            <th>Statement</th><th>Payout date</th><th>Rows</th><th>Net payable</th><th>Received</th><th>Status</th><th><span class="sr-only">Actions</span></th>
-                        </tr></thead>
-                        <tbody>
-                            <tr v-if="loading"><td colspan="7" class="orders-empty">Loading settlement statements…</td></tr>
-                            <tr v-else-if="rows.length === 0"><td colspan="7" class="orders-empty"><Icon name="wallet" :size="25" /><strong>No settlement statements yet</strong><span>Import a courier CSV statement to begin reconciliation.</span></td></tr>
-                            <tr v-for="item in rows" :key="item.id">
-                                <td><strong>{{ item.statement_reference }}</strong><small>{{ item.payout_reference || 'No payout ref' }}</small></td>
-                                <td>{{ item.payout_date || '—' }}</td>
-                                <td>{{ item.lines_count ?? 0 }}</td>
-                                <td><strong>{{ money(item.net_payable) }}</strong></td>
-                                <td>{{ item.received_amount ? money(item.received_amount) : '—' }}</td>
-                                <td><span class="shipping-status-pill" :class="`status-${item.status}`">{{ item.status.replaceAll('_', ' ') }}</span></td>
-                                <td>
-                                    <div class="orders-row-actions">
-                                        <button title="View statement details" aria-label="View statement details" @click="openSettlement(item)"><Icon name="eye" :size="16" /></button>
-                                        <button v-if="props.canManage && props.canPostFinance && (['imported','short_paid','overpaid'].includes(item.status) || (item.status === 'reconciled' && !item.journal_entry_id))" title="Reconcile payout" aria-label="Reconcile payout" class="shipping-row-primary" @click="startReconcile(item)"><Icon name="scale" :size="16" /></button>
-                                    </div>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
+            <section class="orders-panel cod-register-panel">
+                <div class="orders-panel-head"><h2 class="font-semibold">Imported payouts</h2><button @click="load" class="orders-secondary">Refresh</button></div>
+                <div class="orders-table-wrap"><table class="orders-table cod-table"><thead class="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-800"><tr><th class="p-3">Statement</th><th class="p-3">Payout date</th><th class="p-3">Rows</th><th class="p-3">Net payable</th><th class="p-3">Received</th><th class="p-3">Status</th><th class="p-3">Actions</th></tr></thead><tbody><tr v-for="item in rows" :key="item.id" class="border-t dark:border-slate-700"><td class="p-3 font-medium">{{ item.statement_reference }}<div class="text-xs text-slate-500">{{ item.payout_reference || 'No payout ref' }}</div></td><td class="p-3">{{ item.payout_date || '—' }}</td><td class="p-3">{{ item.lines_count ?? 0 }}</td><td class="p-3">{{ money(item.net_payable) }}</td><td class="p-3">{{ item.received_amount ? money(item.received_amount) : '—' }}</td><td class="p-3"><span class="rounded-full bg-slate-100 px-2 py-1 text-xs dark:bg-slate-800">{{ item.status.replaceAll('_',' ') }}</span></td><td class="p-3"><div class="cod-row-actions"><button @click="openSettlement(item)" class="orders-secondary">Details</button><button v-if="props.canManage && props.canPostFinance && (['imported','short_paid','overpaid'].includes(item.status) || (item.status === 'reconciled' && !item.journal_entry_id))" @click="startReconcile(item)" class="orders-primary">Reconcile</button></div></td></tr><tr v-if="!loading && rows.length === 0"><td colspan="7" class="p-8 text-center text-slate-500">No courier settlement statements imported yet.</td></tr></tbody></table></div>
             </section>
-
-            <section v-if="selected && !showReconcile" class="orders-panel shipping-settlement-details">
-                <div class="orders-panel-head">
-                    <div>
-                        <h2>Statement details</h2>
-                        <p>{{ selected.statement_reference }} <span v-if="selected.payout_reference">· {{ selected.payout_reference }}</span></p>
-                        <div v-if="selected.journal_entries?.length" class="shipping-journal-note">
-                            <strong>Posted accounting journals</strong>
-                            <p v-for="item in selected.journal_entries" :key="item.id">{{ item.location?.name || `Location ${item.location_id}` }}: {{ item.journal_entry?.entry_number || 'Journal posted' }} ({{ item.journal_entry?.status || 'posted' }})</p>
-                        </div>
-                        <p v-else-if="selected.journal_entry" class="shipping-journal-note">Posted journal: {{ selected.journal_entry.entry_number }}</p>
-                    </div>
-                    <button class="orders-secondary compact" @click="selected = null; lines = []"><Icon name="x" :size="15" /> Close</button>
-                </div>
-                <div class="orders-table-wrap">
-                    <table class="orders-table shipping-detail-table">
-                        <thead><tr><th>Tracking</th><th>Order</th><th>Gross COD</th><th>Expected COD</th><th>Variance</th><th>Delivery</th><th>COD fee</th><th>Return</th><th>Net</th><th>Match</th></tr></thead>
-                        <tbody>
-                            <tr v-for="line in lines" :key="String(line.id)">
-                                <td>{{ line.tracking_code }}</td>
-                                <td>{{ (line.shipment as Record<string, any> | undefined)?.order?.order_number || line.invoice_reference || '—' }}</td>
-                                <td>{{ money(line.gross_cod as string) }}</td>
-                                <td>{{ (line.metadata as Record<string, any> | undefined)?.expected_cod ? money((line.metadata as Record<string, any>).expected_cod as string) : '—' }}</td>
-                                <td>{{ (line.metadata as Record<string, any> | undefined)?.cod_variance ? money((line.metadata as Record<string, any>).cod_variance as string) : '—' }}</td>
-                                <td>{{ money(line.delivery_charge as string) }}</td>
-                                <td>{{ money(line.cod_fee as string) }}</td>
-                                <td>{{ money(line.return_charge as string) }}</td>
-                                <td><strong>{{ money(line.net_payable as string) }}</strong></td>
-                                <td><span class="shipping-status-pill" :class="`status-${line.match_status}`">{{ line.match_status }}</span><button v-if="props.canManage && ['unmatched','amount_mismatch'].includes(String(line.match_status))" @click="matchLine(line)" class="shipping-text-action">Match</button></td>
-                            </tr>
-                            <tr v-if="!lines.length"><td colspan="10" class="orders-empty">No statement lines available.</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-            </section>
-
-            <div v-if="showReconcile && selected" class="shipping-modal-backdrop">
-                <div class="shipping-modal shipping-reconcile-modal">
-                    <div class="shipping-modal-head">
-                        <div><span class="shipping-modal-eyebrow">FINANCE CONTROL</span><h2>Reconcile payout</h2><p>Expected: {{ money(selected.net_payable) }}. A general-ledger journal is posted only when the full bank receipt matches exactly.</p></div>
-                        <button class="shipping-modal-close" aria-label="Close dialog" @click="showReconcile = false"><Icon name="x" :size="18" /></button>
-                    </div>
-                    <div class="shipping-reconcile-fields">
-                        <label>Actual total received to date<input v-model="reconcileForm.received_amount" type="number" min="0" step="0.01" class="shipping-form-control" /></label>
-                        <label>Received at<input v-model="reconcileForm.received_at" type="datetime-local" class="shipping-form-control" /></label>
-                        <label>Deposit account<select v-model="reconcileForm.bank_account_id" class="shipping-form-control"><option v-for="account in bankAccounts" :key="account.id" :value="String(account.id)">{{ account.code }} · {{ account.name }}</option></select></label>
-                        <label>Payout reference<input v-model="reconcileForm.payout_reference" class="shipping-form-control" /></label>
-                        <label class="span-two">Reconciliation note<textarea v-model="reconcileForm.notes" rows="3" class="shipping-form-control" placeholder="Bank/cash receipt evidence or variance explanation" /></label>
-                    </div>
-                    <div class="shipping-modal-footer">
-                        <button class="orders-secondary" @click="showReconcile = false">Cancel</button>
-                        <button class="orders-primary" @click="reconcile" :disabled="busy || !reconcileForm.received_amount || !reconcileForm.received_at || !reconcileForm.bank_account_id || reconcileForm.notes.trim().length < 5">{{ busy ? 'Saving…' : 'Save reconciliation' }}</button>
-                    </div>
-                </div>
-            </div>
+            <section v-if="selected && !showReconcile" class="orders-panel cod-details-panel"><div class="mb-3 flex items-center justify-between"><div><h2 class="font-semibold">Statement details · {{ selected.statement_reference }}</h2><div v-if="selected.journal_entries?.length" class="mt-2 space-y-1 text-xs text-emerald-700"><p class="font-medium">Posted accounting journals</p><p v-for="item in selected.journal_entries" :key="item.id"> {{ item.location?.name || `Location ${item.location_id}` }}: {{ item.journal_entry?.entry_number || 'Journal posted' }} <span class="text-slate-500">({{ item.journal_entry?.status || 'posted' }})</span></p></div><p v-else-if="selected.journal_entry" class="mt-1 text-xs text-emerald-700">Posted journal: {{ selected.journal_entry.entry_number }}</p></div><button @click="selected = null; lines = []" class="text-sm text-slate-500">Close</button></div><div class="orders-table-wrap"><table class="orders-table cod-table"><thead class="text-xs uppercase text-slate-500"><tr><th class="p-2">Tracking</th><th class="p-2">Order</th><th class="p-2">Gross COD</th><th class="p-2">Expected COD</th><th class="p-2">Variance</th><th class="p-2">Delivery</th><th class="p-2">COD fee</th><th class="p-2">Return</th><th class="p-2">Net</th><th class="p-2">Match</th></tr></thead><tbody><tr v-for="line in lines" :key="String(line.id)" class="border-t dark:border-slate-700"><td class="p-2">{{ line.tracking_code }}</td><td class="p-2">{{ (line.shipment as Record<string, any> | undefined)?.order?.order_number || line.invoice_reference || '—' }}</td><td class="p-2">{{ money(line.gross_cod as string) }}</td><td class="p-2">{{ (line.metadata as Record<string, any> | undefined)?.expected_cod ? money((line.metadata as Record<string, any>).expected_cod as string) : '—' }}</td><td class="p-2">{{ (line.metadata as Record<string, any> | undefined)?.cod_variance ? money((line.metadata as Record<string, any>).cod_variance as string) : '—' }}</td><td class="p-2">{{ money(line.delivery_charge as string) }}</td><td class="p-2">{{ money(line.cod_fee as string) }}</td><td class="p-2">{{ money(line.return_charge as string) }}</td><td class="p-2">{{ money(line.net_payable as string) }}</td><td class="p-2"><span>{{ line.match_status }}</span><button v-if="props.canManage && ['unmatched','amount_mismatch'].includes(String(line.match_status))" @click="matchLine(line)" class="orders-secondary ml-2">Match</button></td></tr></tbody></table></div></section>
+            <div v-if="showReconcile && selected" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><div class="w-full max-w-lg rounded-xl bg-white p-5 dark:bg-slate-900"><h2 class="text-lg font-semibold">Reconcile payout</h2><p class="mt-1 text-sm text-slate-500">Expected: {{ money(selected.net_payable) }}. The general-ledger journal is posted only when the full bank receipt matches exactly.</p><div class="mt-4 space-y-3"><label class="block text-sm">Actual total received to date<input v-model="reconcileForm.received_amount" type="number" min="0" step="0.01" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800" /></label><label class="block text-sm">Received at<input v-model="reconcileForm.received_at" type="datetime-local" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800" /></label><label class="block text-sm">Deposit account<select v-model="reconcileForm.bank_account_id" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800"><option v-for="account in bankAccounts" :key="account.id" :value="String(account.id)">{{ account.code }} · {{ account.name }}</option></select></label><label class="block text-sm">Payout reference<input v-model="reconcileForm.payout_reference" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800" /></label><label class="block text-sm">Reconciliation note<textarea v-model="reconcileForm.notes" rows="3" class="mt-1 w-full rounded-lg border p-2 dark:bg-slate-800" placeholder="Bank/cash receipt evidence or variance explanation" /></label></div><div class="mt-5 flex justify-end gap-2"><button @click="showReconcile = false" class="orders-secondary">Cancel</button><button @click="reconcile" :disabled="busy || !reconcileForm.received_amount || !reconcileForm.received_at || !reconcileForm.bank_account_id || reconcileForm.notes.trim().length < 5" class="orders-primary">{{ busy ? 'Saving…' : 'Save reconciliation' }}</button></div></div></div>
         </section>
     </ErpLayout>
 </template>
+
 <style scoped>
-.shipping-cod-page { display:flex; flex-direction:column; gap:18px; min-width:0; }
-.shipping-hero { align-items:flex-end; justify-content:space-between; gap:20px; margin:0 !important; }
-.shipping-cod-page .orders-primary,.shipping-cod-page .orders-secondary { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:40px; padding:0 14px; border:1px solid var(--ms-border); border-radius:10px; background:var(--ms-surface); color:var(--ms-text-primary); font-size:12px; font-weight:650; text-decoration:none; white-space:nowrap; }
-.shipping-cod-page .orders-primary { border-color:var(--ms-primary); background:var(--ms-primary); color:#fff; }
-.shipping-cod-page .orders-secondary:hover { border-color:var(--ms-primary); background:var(--ms-primary-soft); color:var(--ms-primary); }
-.shipping-cod-page .orders-panel { overflow:hidden; }
-.shipping-cod-page .orders-panel-head { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:18px 20px; border-bottom:1px solid var(--ms-border); }
-.shipping-cod-page .orders-panel-head h2 { display:flex; align-items:center; gap:8px; margin:0; color:var(--ms-text-primary); font-size:15px; font-weight:750; }
-.shipping-cod-page .orders-panel-head h2 svg { color:var(--ms-primary); }
-.shipping-cod-page .orders-panel-head p { margin:5px 0 0; color:var(--ms-text-secondary); font-size:11px; line-height:1.5; }
-.shipping-import-form { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; padding:18px 20px; }
-.shipping-import-form label,.shipping-reconcile-fields label { display:flex; flex-direction:column; gap:6px; min-width:0; color:var(--ms-text-secondary); font-size:11px; font-weight:650; }
-.shipping-form-control { width:100%; min-width:0; min-height:38px; padding:8px 10px; border:1px solid var(--ms-border); border-radius:9px; background:var(--ms-control-bg,var(--ms-surface)); color:var(--ms-text-primary); font:inherit; font-size:12px; }
-.shipping-form-control.file-control { padding:7px; font-size:10px; }
-.shipping-import-notes { grid-column:span 3; }
-.shipping-import-submit { display:flex; align-items:flex-end; }
-.shipping-import-submit button { width:100%; min-height:38px; }
-.shipping-register-actions { display:flex; align-items:center; gap:9px; }
-.shipping-cod-page .orders-secondary.compact { min-height:34px; padding:0 11px; font-size:11px; }
-.shipping-cod-page .orders-table { min-width:850px; }
-.shipping-cod-page .orders-table th { padding:12px 15px; text-align:left; }
-.shipping-cod-page .orders-table td { padding:13px 15px; border-top:1px solid var(--ms-border); color:var(--ms-text-primary); font-size:12px; vertical-align:middle; }
-.shipping-cod-page .orders-table td strong { color:var(--ms-text-primary); font-weight:700; }
-.shipping-cod-page .orders-table td small { display:block; margin-top:4px; color:var(--ms-text-muted); font-size:10px; }
-.shipping-cod-page .orders-table tbody tr:hover { background:var(--ms-table-row-hover); }
-.shipping-cod-page .orders-empty { height:130px; text-align:center; color:var(--ms-text-secondary); }
-.shipping-cod-page .orders-empty > * { display:block; margin:5px auto; }
-.shipping-cod-page .orders-row-actions { display:flex; gap:5px; }
-.shipping-cod-page .orders-row-actions button { display:grid; place-items:center; width:32px; height:32px; padding:0; border:1px solid var(--ms-border); border-radius:8px; background:var(--ms-surface); color:var(--ms-text-secondary); }
-.shipping-cod-page .orders-row-actions button:hover { border-color:var(--ms-primary); background:var(--ms-primary-soft); color:var(--ms-primary); }
-.shipping-cod-page .orders-row-actions button.shipping-row-primary { border-color:var(--ms-primary); background:var(--ms-primary); color:#fff; }
-.shipping-status-pill { display:inline-flex; align-items:center; padding:5px 8px; border-radius:7px; background:var(--ms-surface-muted); color:var(--ms-text-secondary); font-size:10px; font-weight:700; text-transform:capitalize; white-space:nowrap; }
-.shipping-status-pill.status-reconciled,.shipping-status-pill.status-matched { background:#eaf8f1; color:#07865f; }
-.shipping-status-pill.status-short_paid,.shipping-status-pill.status-amount_mismatch,.shipping-status-pill.status-unmatched { background:#fff6df; color:#9a6700; }
-.shipping-status-pill.status-overpaid { background:#fef0e8; color:#b45309; }
-.shipping-text-action { margin-left:7px; color:var(--ms-primary); font-size:10px; font-weight:700; }
-.shipping-settlement-details .orders-panel-head { align-items:flex-start; }
-.shipping-journal-note { margin-top:9px; color:var(--ms-success); font-size:10px; line-height:1.5; }
-.shipping-journal-note p { margin-top:3px; }
-.shipping-detail-table { min-width:1150px; }
-.shipping-detail-table th,.shipping-detail-table td { padding:10px 11px !important; }
-.shipping-modal-backdrop { position:fixed; inset:0; z-index:80; display:flex; align-items:center; justify-content:center; overflow-y:auto; padding:18px; background:#0f172a80; backdrop-filter:blur(4px); }
-.shipping-reconcile-modal { width:min(100%,620px); padding:22px; border:1px solid var(--ms-border); border-radius:18px; background:var(--ms-surface); color:var(--ms-text-primary); box-shadow:0 28px 90px #02081740; }
-.shipping-modal-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; padding-bottom:16px; border-bottom:1px solid var(--ms-border); }
-.shipping-modal-head h2 { margin:4px 0 0; color:var(--ms-text-primary); font-size:18px; font-weight:750; }
-.shipping-modal-head p { margin:6px 0 0; color:var(--ms-text-secondary); font-size:11px; line-height:1.55; }
-.shipping-modal-eyebrow { color:var(--ms-primary); font-size:9px; font-weight:800; letter-spacing:.12em; }
-.shipping-modal-close { display:grid; place-items:center; width:34px; height:34px; border:1px solid var(--ms-border); border-radius:9px; background:var(--ms-surface); color:var(--ms-text-secondary); }
-.shipping-reconcile-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; padding-top:17px; }
-.shipping-reconcile-fields .span-two { grid-column:span 2; }
-.shipping-modal-footer { display:flex; justify-content:flex-end; gap:8px; margin-top:20px; padding-top:15px; border-top:1px solid var(--ms-border); }
-.shipping-modal-footer button { min-height:40px; padding:0 16px; border-radius:9px; }
-@media(max-width:1000px) { .shipping-import-form { grid-template-columns:repeat(2,minmax(0,1fr)); } .shipping-import-notes { grid-column:auto; } }
-@media(max-width:760px) { .shipping-hero { align-items:flex-start; flex-direction:column; } .shipping-import-form { grid-template-columns:1fr 1fr; } .shipping-reconcile-modal { padding:16px; } }
-@media(max-width:560px) { .shipping-import-form,.shipping-reconcile-fields { grid-template-columns:1fr; } .shipping-reconcile-fields .span-two { grid-column:auto; } .shipping-import-notes { grid-column:auto; } .shipping-import-submit { grid-column:1; } .shipping-register-actions { width:100%; justify-content:space-between; } .shipping-cod-page .orders-panel-head { align-items:flex-start; flex-direction:column; } .shipping-modal-footer { flex-direction:column-reverse; } .shipping-modal-footer button { width:100%; } }
+
+/* Shared Orders Management visual primitives, intentionally mirrored here. */
+.orders-page {
+    max-width: 1600px; margin: 0 auto; padding: clamp(18px, 2.2vw, 32px);
+    color: var(--foreground, #172033); display: grid; gap: 20px;
+}
+.orders-hero {
+    display:flex; align-items:flex-end; justify-content:space-between;
+    gap:20px; flex-wrap:wrap;
+}
+.orders-breadcrumb {
+    display:flex; align-items:center; gap:8px; margin-bottom:14px;
+    color:var(--muted-foreground,#788397); font-size:12px;
+}
+.orders-breadcrumb a { color:inherit; text-decoration:none; }
+.orders-title { display:flex; align-items:center; gap:14px; }
+.orders-title-icon {
+    width:50px; height:50px; flex:0 0 50px; display:grid; place-items:center;
+    border:1px solid #d1fae5; border-radius:16px;
+    background:linear-gradient(145deg,#f0fdf7,#e7f8ef); color:#059669;
+}
+.orders-title h1 {
+    margin:0; color:var(--foreground,#172033);
+    font-size:clamp(24px,2.2vw,32px); line-height:1.2;
+    font-weight:750; letter-spacing:-.04em;
+}
+.orders-title p {
+    margin:5px 0 0; color:var(--muted-foreground,#788397);
+    font-size:13px; line-height:1.5;
+}
+.orders-primary,.orders-secondary {
+    display:inline-flex; align-items:center; justify-content:center; gap:8px;
+    min-height:42px; padding:0 15px; border:1px solid transparent;
+    border-radius:11px; font-size:13px; font-weight:650; cursor:pointer;
+    transition:.15s ease; white-space:nowrap;
+}
+.orders-primary {
+    border-color:#059669; background:#059669; color:#fff;
+    box-shadow:0 5px 14px #05966920;
+}
+.orders-primary:hover:not(:disabled) { border-color:#047857; background:#047857; transform:translateY(-1px); }
+.orders-secondary {
+    border-color:var(--border,#dfe5ef); background:var(--card,#fff);
+    color:var(--foreground,#172033); text-decoration:none;
+}
+.orders-secondary:hover:not(:disabled) { background:var(--muted,#f8fafc); }
+.orders-primary:disabled,.orders-secondary:disabled { opacity:.5; cursor:not-allowed; }
+.orders-panel {
+    overflow:hidden; border:1px solid var(--border,#e2e8f0);
+    border-radius:18px; background:var(--card,#fff);
+    box-shadow:0 8px 24px #10204006;
+}
+.orders-panel-head {
+    display:flex; align-items:center; justify-content:space-between;
+    gap:12px; padding:20px 22px; border-bottom:1px solid var(--border,#e8edf4);
+}
+.orders-panel-head h2 { margin:0; font-size:17px; font-weight:700; color:var(--foreground,#172033); }
+.orders-panel-head p { margin:5px 0 0; color:var(--muted-foreground,#788397); font-size:13px; }
+.orders-table-wrap { max-width:100%; overflow:auto; }
+.orders-table { width:100%; border-collapse:collapse; white-space:nowrap; }
+.orders-table th {
+    padding:12px 16px; background:var(--muted,#f8fafc);
+    color:var(--muted-foreground,#788397); text-align:left;
+    font-size:10px; text-transform:uppercase; letter-spacing:.08em; font-weight:700;
+}
+.orders-table td { padding:14px 16px; border-top:1px solid var(--border,#edf0f5); font-size:12px; }
+.orders-table tbody tr:hover { background:color-mix(in srgb,var(--muted,#f8fafc) 65%,transparent); }
+@media(max-width:760px) {
+    .orders-page { padding:16px; gap:16px; }
+    .orders-hero { align-items:flex-start; flex-direction:column; }
+    .orders-panel-head { align-items:flex-start; flex-direction:column; padding:16px; }
+}
+
+.cod-settlements-page { gap:20px; }
+.cod-hero { align-items:flex-end; }
+.cod-title-icon { width:50px;height:50px;display:grid;place-items:center;border:1px solid #d1fae5;border-radius:16px;background:linear-gradient(145deg,#f0fdf7,#e6f7ef);color:#059669; }
+.cod-template-button { text-decoration:none; }
+.cod-import-panel { padding:20px 22px; }
+.cod-import-panel h2,.cod-register-panel h2,.cod-details-panel h2 { margin:0;color:var(--foreground,#172033);font-size:16px;font-weight:700; }
+.cod-import-panel p { color:var(--muted-foreground,#788397); }
+.cod-settlements-page input:not([type=file]),.cod-settlements-page select,.cod-settlements-page textarea {
+ min-height:40px;border:1px solid var(--border,#dfe5ef);border-radius:10px;background:var(--background,#fff);padding:9px 11px;color:var(--foreground,#172033);font-size:13px;
+}
+.cod-settlements-page input[type=file] { width:100%;padding:9px;border:1px dashed var(--border,#dfe5ef);border-radius:10px;background:var(--background,#fff); }
+.cod-register-panel > div:first-child { padding:18px 22px;border-bottom:1px solid var(--border,#e8edf4); }
+.cod-register-panel > div:first-child button { min-height:34px;padding:0 12px;border:1px solid var(--border,#dfe5ef);border-radius:9px;background:var(--card,#fff);color:var(--foreground,#344054);font-size:12px;font-weight:650; }
+.cod-table { width:100%;min-width:850px;border-collapse:collapse;white-space:nowrap; }
+.cod-table th { padding:12px 16px;background:var(--muted,#f8fafc);color:var(--muted-foreground,#788397);text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.08em;font-weight:700; }
+.cod-table td { padding:14px 16px;border-top:1px solid var(--border,#edf0f5);font-size:12px;vertical-align:middle; }
+.cod-table tbody tr:hover { background:color-mix(in srgb,var(--muted,#f8fafc) 65%,transparent); }
+.cod-table td button { min-height:30px;padding:0 10px;border:1px solid var(--border,#dfe5ef);border-radius:8px;background:var(--card,#fff);color:var(--foreground,#344054);font-size:11px;font-weight:650; }
+.cod-details-panel { padding:20px 22px; }
+.cod-settlements-page button.bg-indigo-600 { border:1px solid #059669!important;border-radius:10px!important;background:#059669!important;color:#fff!important;padding:10px 14px!important;font-size:12px;font-weight:700; }
+.cod-settlements-page button.bg-indigo-600:hover { background:#047857!important; }
+@media(max-width:760px) { .cod-hero { align-items:flex-start;flex-direction:column; } .cod-template-button { align-self:flex-start; } }
+.cod-row-actions { display:flex;align-items:center;gap:6px; }
+.cod-row-actions .orders-secondary,.cod-table td > .orders-secondary { min-height:30px;padding:0 10px;border-radius:8px;font-size:11px; }
+.cod-settlements-page .fixed input,.cod-settlements-page .fixed select,.cod-settlements-page .fixed textarea { width:100%; }
 </style>
+

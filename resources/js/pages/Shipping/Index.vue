@@ -259,14 +259,16 @@ onMounted(load);
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
         <section class="orders-page shipping-page order-master-page">
             <header class="orders-hero shipping-hero">
-                <div class="erp-page-heading">
+                <div>
                     <div class="orders-breadcrumb">
                         <a href="/backend/dashboard">Workspace</a>
                         <Icon name="chevron-right" :size="13" />
                         <strong>Shipping &amp; Delivery</strong>
                     </div>
                     <div class="orders-title">
-                        <span class="orders-title-icon"><Icon name="truck" :size="24" /></span>
+                        <span class="orders-title-icon shipping-title-icon">
+                            <Icon name="truck" :size="24" />
+                        </span>
                         <div>
                             <h1>Shipping &amp; Delivery</h1>
                             <p>Monitor courier shipments, delivery progress, exceptions and proof of status changes.</p>
@@ -274,9 +276,15 @@ onMounted(load);
                     </div>
                 </div>
                 <div class="shipping-header-actions">
-                    <a href="/backend/shipping-delivery/cod-settlements" class="orders-secondary"><Icon name="wallet" :size="16" /> COD Settlements</a>
-                    <a href="/backend/shipping-delivery/courier-providers" class="orders-secondary"><Icon name="truck" :size="16" /> Courier Providers</a>
-                    <button class="orders-primary" @click="load"><Icon name="refresh-cw" :size="16" /> Refresh</button>
+                    <a href="/backend/shipping-delivery/cod-settlements" class="orders-secondary">
+                        <Icon name="wallet" :size="16" /> COD Settlements
+                    </a>
+                    <a href="/backend/shipping-delivery/courier-providers" class="orders-secondary">
+                        <Icon name="truck" :size="16" /> Courier Providers
+                    </a>
+                    <button class="orders-primary" type="button" @click="load">
+                        <Icon name="refresh-cw" :size="16" /> Refresh
+                    </button>
                 </div>
             </header>
             <div
@@ -291,47 +299,68 @@ onMounted(load);
             >
                 {{ success }}
             </div>
-            <section class="orders-metrics shipping-metrics" aria-label="Shipment performance overview">
-                <article
+            <div class="orders-metrics shipping-metrics">
+                <div
                     v-for="card in [
                         { label: 'Total shipments', key: 'total', icon: 'package' },
                         { label: 'Pending / booked', key: 'pending', icon: 'clock' },
                         { label: 'In transit', key: 'in_transit', icon: 'truck' },
                         { label: 'Delivered', key: 'delivered', icon: 'check-circle' },
                         { label: 'Delivery exceptions', key: 'exceptions', icon: 'alert-circle' },
-                        { label: 'Returned / RTO', key: 'returned', icon: 'refresh-cw' },
+                        { label: 'Returned / RTO', key: 'returned', icon: 'refresh' },
                     ]"
                     :key="card.key"
-                    class="orders-metric-card shipping-metric-card"
+                    class="shipping-metric-card"
                 >
-                    <div class="metric-card-top">
-                        <span class="metric-label">{{ card.label }}</span>
-                        <span class="metric-icon"><Icon :name="card.icon" :size="19" /></span>
+                    <div class="shipping-metric-top">
+                        <span>{{ card.label }}</span>
+                        <span class="shipping-metric-icon"><Icon :name="card.icon" :size="19" /></span>
                     </div>
                     <strong>{{ summary[card.key] ?? 0 }}</strong>
-                    <span class="metric-foot">Across accessible locations</span>
-                </article>
-            </section>
-            <section class="orders-panel shipping-register-panel">
-                <div class="orders-panel-head">
-                    <div>
-                        <h2>Shipment register</h2>
-                        <p>Search by order, tracking number or customer; filter by status, courier and location.</p>
-                    </div>
-                    <span class="orders-count">{{ shipments.length }} records on this page</span>
+                    <span class="metric-foot">Across your accessible locations</span>
                 </div>
-                <div class="orders-toolbar shipping-toolbar">
-                    <label class="orders-search shipping-search">
-                        <Icon name="search" :size="18" />
-                        <input v-model="filters.q" type="search" placeholder="Search order, tracking, customer…" />
-                    </label>
-                    <label class="orders-filter"><span>Status</span><select v-model="filters.status">
+            </div>
+
+            <section
+                class="orders-panel shipping-register-panel"
+            >
+                <div
+                    class="orders-panel-head"
+                >
+                    <div>
+                        <h2 class="font-semibold text-slate-900">
+                            Shipment register
+                        </h2>
+                        <p class="text-xs text-slate-500">
+                            {{ shipments.length }} records on this page
+                        </p>
+                    </div>
+                    <span v-if="loading" class="text-xs text-slate-500"
+                        >Loading…</span
+                    >
+                </div>
+                            <section
+                class="orders-toolbar shipping-toolbar"
+            >
+                <div class="shipping-filter-grid">
+                    <input
+                        v-model="filters.q"
+                        class="shipping-filter-control"
+                        placeholder="Search order, tracking, customer…"
+                    />
+                    <select
+                        v-model="filters.status"
+                        class="shipping-filter-control"
+                    >
                         <option value="">All statuses</option>
                         <option v-for="s in statuses" :key="s" :value="s">
                             {{ statusLabel(s) }}
                         </option>
-                    </select></label>
-                    <label class="orders-filter"><span>Courier</span><select v-model="filters.provider">
+                    </select>
+                    <select
+                        v-model="filters.provider"
+                        class="shipping-filter-control"
+                    >
                         <option value="">All couriers</option>
                         <option
                             v-for="p in [
@@ -347,8 +376,11 @@ onMounted(load);
                         >
                             {{ p.toUpperCase() }}
                         </option>
-                    </select></label>
-                    <label class="orders-filter"><span>Location</span><select v-model="filters.location_id">
+                    </select>
+                    <select
+                        v-model="filters.location_id"
+                        class="shipping-filter-control"
+                    >
                         <option value="">All accessible locations</option>
                         <option
                             v-for="l in locations"
@@ -357,27 +389,30 @@ onMounted(load);
                         >
                             {{ l.name }}
                         </option>
-                    </select></label>
+                    </select>
                 </div>
-                <div class="orders-table-wrap">
-                    <table class="orders-table shipping-table">
-                        <thead>
+            </section>
+                <div class="orders-table-wrap shipping-table-wrap">
+                    <table class="orders-table shipping-table min-w-[1050px] text-left text-sm">
+                        <thead
+                            class="bg-slate-50 text-xs tracking-wide text-slate-500 uppercase"
+                        >
                             <tr>
-                                <th>Order / Customer</th>
-                                <th>Courier / Tracking</th>
-                                <th>Recipient</th>
-                                <th>COD</th>
-                                <th>Status</th>
-                                <th>Actions</th>
+                                <th class="px-5 py-3">Order / Customer</th>
+                                <th class="px-4 py-3">Courier / Tracking</th>
+                                <th class="px-4 py-3">Recipient</th>
+                                <th class="px-4 py-3">COD</th>
+                                <th class="px-4 py-3">Status</th>
+                                <th class="px-4 py-3 text-right">Actions</th>
                             </tr>
                         </thead>
-                        <tbody>
+                        <tbody class="divide-y divide-slate-100">
                             <tr
                                 v-for="s in shipments"
                                 :key="s.id"
-                                class="shipping-table-row"
+                                class="hover:bg-slate-50/70"
                             >
-                                <td>
+                                <td class="px-5 py-4">
                                     <p class="font-semibold text-slate-900">
                                         {{ s.order?.order_number ?? '—' }}
                                     </p>
@@ -387,7 +422,7 @@ onMounted(load);
                                         }}
                                     </p>
                                 </td>
-                                <td>
+                                <td class="px-4 py-4">
                                     <p class="font-medium text-slate-800">
                                         {{ s.provider.toUpperCase() }}
                                     </p>
@@ -400,50 +435,44 @@ onMounted(load);
                                     </p>
                                     <p v-if="s.last_error" class="mt-1 max-w-[240px] text-xs text-rose-600">{{ s.last_error }}</p>
                                 </td>
-                                <td>
+                                <td class="px-4 py-4">
                                     <p>{{ s.recipient_name }}</p>
                                     <p class="text-xs text-slate-500">
                                         {{ s.recipient_phone }}
                                     </p>
                                 </td>
-                                <td>
+                                <td class="px-4 py-4 font-medium">
                                     {{ money(s.cod_amount) }}
                                 </td>
-                                <td>
+                                <td class="px-4 py-4">
                                     <span
                                         class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700"
                                         >{{ statusLabel(s.status) }}</span
                                     >
                                 </td>
-                                <td>
-                                    <div class="orders-row-actions">
+                                <td class="px-4 py-4 text-right">
+                                    <div class="flex justify-end gap-2">
                                         <button
-                                            title="Shipment history" aria-label="Shipment history"
+                                            class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
                                             @click="showEvents(s)"
                                         >
-                                            <Icon name="history" :size="16" />
-                                        </button
+                                            History</button
                                         ><button
                                             v-if="canManageShipment(s) && s.provider === 'steadfast' && ['booked','in_transit','delivery_failed','partially_delivered'].includes(s.status)"
-                                            title="Refresh tracking" aria-label="Refresh tracking"
+                                            class="rounded-lg border border-indigo-300 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
                                             @click="syncTracking(s)"
-                                        >
-                                            <Icon name="refresh-cw" :size="16" />
-                                        </button>
-                                        <button
+                                        >Refresh tracking</button><button
                                             v-if="canManageShipment(s)"
-                                            class="shipping-action-primary" title="Update delivery status" aria-label="Update delivery status"
+                                            class="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
                                             @click="openStatus(s)"
-                                        >
-                                            <Icon name="pencil" :size="16" />
-                                        </button>
+                                        >Update</button>
                                     </div>
                                 </td>
                             </tr>
                             <tr v-if="!loading && !shipments.length">
                                 <td
                                     colspan="6"
-                                    class="orders-empty"
+                                    class="px-5 py-14 text-center text-slate-500"
                                 >
                                     No shipments match the selected filters.
                                 </td>
@@ -451,14 +480,16 @@ onMounted(load);
                         </tbody>
                     </table>
                 </div>
-                <div class="orders-table-footer">
+                <div
+                    class="flex items-center justify-between border-t border-slate-100 px-5 py-3 text-sm"
+                >
                     <span class="text-slate-500"
                         >Page {{ page }} of {{ lastPage }}</span
                     >
                     <div class="flex gap-2">
                         <button
                             :disabled="page <= 1"
-                            class="orders-secondary shipping-pagination-button"
+                            class="rounded-lg border px-3 py-1.5 disabled:opacity-40"
                             @click="
                                 page--;
                                 load();
@@ -467,7 +498,7 @@ onMounted(load);
                             Previous</button
                         ><button
                             :disabled="page >= lastPage"
-                            class="orders-secondary shipping-pagination-button"
+                            class="rounded-lg border px-3 py-1.5 disabled:opacity-40"
                             @click="
                                 page++;
                                 load();
@@ -487,10 +518,10 @@ onMounted(load);
         </section>
         <div
             v-if="statusModal && selected"
-            class="orders-overlay fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 p-4"
+            class="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 p-4"
         >
-            <div class="orders-dialog shipping-dialog">
-                <h2 class="shipping-dialog-title">Update delivery status</h2>
+            <div class="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+                <h2 class="text-lg font-bold">Update delivery status</h2>
                 <p class="mt-1 text-sm text-slate-500">
                     {{ selected.order?.order_number }} ·
                     {{ selected.provider.toUpperCase() }}
@@ -529,13 +560,13 @@ onMounted(load);
                     <div class="flex justify-end gap-2">
                         <button
                             type="button"
-                            class="orders-secondary"
+                            class="rounded-xl border px-4 py-2"
                             @click="statusModal = false"
                         >
                             Cancel</button
                         ><button
                             :disabled="saving"
-                            class="orders-primary"
+                            class="rounded-xl bg-blue-700 px-4 py-2 font-semibold text-white disabled:opacity-50"
                         >
                             {{ saving ? 'Saving…' : 'Save status' }}
                         </button>
@@ -545,14 +576,14 @@ onMounted(load);
         </div>
         <div
             v-if="eventModal && selected"
-            class="orders-overlay fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 p-4"
+            class="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 p-4"
         >
             <div
-                class="orders-dialog shipping-dialog shipping-history-dialog"
+                class="max-h-[80vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
             >
                 <div class="flex justify-between">
                     <div>
-                        <h2 class="shipping-dialog-title">Shipment history</h2>
+                        <h2 class="text-lg font-bold">Shipment history</h2>
                         <p class="text-sm text-slate-500">
                             {{ selected.order?.order_number }} ·
                             {{ selected.tracking_code || selected.provider }}
@@ -596,51 +627,132 @@ onMounted(load);
 </template>
 
 <style scoped>
-.shipping-page { display:flex; flex-direction:column; gap:18px; min-width:0; }
-.shipping-hero { align-items:flex-end; justify-content:space-between; gap:20px; margin:0 0 0 !important; }
+
+/* Shared Orders Management visual primitives, intentionally mirrored here. */
+.orders-page {
+    max-width: 1600px; margin: 0 auto; padding: clamp(18px, 2.2vw, 32px);
+    color: var(--foreground, #172033); display: grid; gap: 20px;
+}
+.orders-hero {
+    display:flex; align-items:flex-end; justify-content:space-between;
+    gap:20px; flex-wrap:wrap;
+}
+.orders-breadcrumb {
+    display:flex; align-items:center; gap:8px; margin-bottom:14px;
+    color:var(--muted-foreground,#788397); font-size:12px;
+}
+.orders-breadcrumb a { color:inherit; text-decoration:none; }
+.orders-title { display:flex; align-items:center; gap:14px; }
+.orders-title-icon {
+    width:50px; height:50px; flex:0 0 50px; display:grid; place-items:center;
+    border:1px solid #d1fae5; border-radius:16px;
+    background:linear-gradient(145deg,#f0fdf7,#e7f8ef); color:#059669;
+}
+.orders-title h1 {
+    margin:0; color:var(--foreground,#172033);
+    font-size:clamp(24px,2.2vw,32px); line-height:1.2;
+    font-weight:750; letter-spacing:-.04em;
+}
+.orders-title p {
+    margin:5px 0 0; color:var(--muted-foreground,#788397);
+    font-size:13px; line-height:1.5;
+}
+.orders-primary,.orders-secondary {
+    display:inline-flex; align-items:center; justify-content:center; gap:8px;
+    min-height:42px; padding:0 15px; border:1px solid transparent;
+    border-radius:11px; font-size:13px; font-weight:650; cursor:pointer;
+    transition:.15s ease; white-space:nowrap;
+}
+.orders-primary {
+    border-color:#059669; background:#059669; color:#fff;
+    box-shadow:0 5px 14px #05966920;
+}
+.orders-primary:hover:not(:disabled) { border-color:#047857; background:#047857; transform:translateY(-1px); }
+.orders-secondary {
+    border-color:var(--border,#dfe5ef); background:var(--card,#fff);
+    color:var(--foreground,#172033); text-decoration:none;
+}
+.orders-secondary:hover:not(:disabled) { background:var(--muted,#f8fafc); }
+.orders-primary:disabled,.orders-secondary:disabled { opacity:.5; cursor:not-allowed; }
+.orders-panel {
+    overflow:hidden; border:1px solid var(--border,#e2e8f0);
+    border-radius:18px; background:var(--card,#fff);
+    box-shadow:0 8px 24px #10204006;
+}
+.orders-panel-head {
+    display:flex; align-items:center; justify-content:space-between;
+    gap:12px; padding:20px 22px; border-bottom:1px solid var(--border,#e8edf4);
+}
+.orders-panel-head h2 { margin:0; font-size:17px; font-weight:700; color:var(--foreground,#172033); }
+.orders-panel-head p { margin:5px 0 0; color:var(--muted-foreground,#788397); font-size:13px; }
+.orders-table-wrap { max-width:100%; overflow:auto; }
+.orders-table { width:100%; border-collapse:collapse; white-space:nowrap; }
+.orders-table th {
+    padding:12px 16px; background:var(--muted,#f8fafc);
+    color:var(--muted-foreground,#788397); text-align:left;
+    font-size:10px; text-transform:uppercase; letter-spacing:.08em; font-weight:700;
+}
+.orders-table td { padding:14px 16px; border-top:1px solid var(--border,#edf0f5); font-size:12px; }
+.orders-table tbody tr:hover { background:color-mix(in srgb,var(--muted,#f8fafc) 65%,transparent); }
+@media(max-width:760px) {
+    .orders-page { padding:16px; gap:16px; }
+    .orders-hero { align-items:flex-start; flex-direction:column; }
+    .orders-panel-head { align-items:flex-start; flex-direction:column; padding:16px; }
+}
+
+.shipping-page { gap: 20px; }
+.shipping-hero { align-items: flex-end; }
+.shipping-title-icon {
+    width: 50px; height: 50px; flex: 0 0 50px;
+    border: 1px solid #d1fae5; border-radius: 16px;
+    background: linear-gradient(145deg,#f0fdf7,#e6f7ef);
+    color: #059669;
+}
 .shipping-header-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px; }
-.shipping-header-actions :deep(.orders-primary),
-.shipping-header-actions :deep(.orders-secondary) { min-height:42px; padding:0 15px; border-radius:10px; font-size:12px; font-weight:650; }
-.shipping-page .orders-primary,
-.shipping-page .orders-secondary { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:42px; padding:0 15px; border:1px solid var(--ms-border); border-radius:10px; font-size:12px; font-weight:650; text-decoration:none; white-space:nowrap; }
-.shipping-page .orders-primary { border-color:var(--ms-primary); background:var(--ms-primary); color:#fff; }
-.shipping-page .orders-secondary { background:var(--ms-surface); color:var(--ms-text-primary); }
-.shipping-metrics { grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
-.shipping-metric-card { min-height:112px; padding:13px 15px; }
-.shipping-metric-card .metric-card-top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-.shipping-metric-card .metric-label { color:var(--ms-text-secondary); font-size:11px; font-weight:600; }
-.shipping-metric-card .metric-icon { display:grid; place-items:center; width:34px; height:34px; border:1px solid color-mix(in srgb,var(--ms-primary) 14%,var(--ms-border)); border-radius:10px; background:var(--ms-primary-soft); color:var(--ms-primary); }
-.shipping-metric-card > strong { display:block; margin-top:10px; color:var(--ms-text-primary); font-size:22px; line-height:1.2; font-weight:750; font-variant-numeric:tabular-nums; }
-.shipping-metric-card .metric-foot { display:block; margin-top:5px; color:var(--ms-text-muted); font-size:10px; }
-.shipping-register-panel { overflow:hidden; }
-.shipping-register-panel .orders-panel-head { padding:19px 20px; }
-.shipping-toolbar { display:grid; grid-template-columns:minmax(220px,1.7fr) repeat(3,minmax(135px,1fr)); align-items:center; gap:10px; padding:14px 20px; border-bottom:1px solid var(--ms-border); }
-.shipping-search { display:flex; align-items:center; gap:9px; min-width:0; min-height:42px; padding:0 12px; border:1px solid var(--ms-border); border-radius:10px; background:var(--ms-surface); color:var(--ms-text-muted); }
-.shipping-search input { width:100%; min-width:0; min-height:40px; border:0 !important; outline:0; background:transparent !important; box-shadow:none !important; color:var(--ms-text-primary); font-size:12px; }
-.shipping-toolbar .orders-filter { display:flex; align-items:center; gap:7px; min-width:0; color:var(--ms-text-secondary); font-size:11px; }
-.shipping-toolbar .orders-filter span { white-space:nowrap; }
-.shipping-toolbar .orders-filter select { width:100%; min-width:0; min-height:42px; padding:0 10px; border:1px solid var(--ms-border); border-radius:10px; background:var(--ms-surface); color:var(--ms-text-primary); font-size:12px; }
-.shipping-table { min-width:980px; }
-.shipping-table th { padding:12px 15px; text-align:left; }
-.shipping-table td { padding:13px 15px; color:var(--ms-text-primary); font-size:12px; vertical-align:middle; }
-.shipping-table td p { margin:0; }
-.shipping-table td p + p { margin-top:4px; }
-.shipping-table td small { display:block; margin-top:4px; color:var(--ms-text-muted); font-size:10px; }
-.shipping-table tbody tr { border-top:1px solid var(--ms-border); }
-.shipping-table .orders-row-actions { display:flex; justify-content:flex-end; gap:5px; }
-.shipping-table .orders-row-actions button { display:grid; place-items:center; width:32px; height:32px; padding:0; border:1px solid var(--ms-border); border-radius:8px; background:var(--ms-surface); color:var(--ms-text-secondary); }
-.shipping-table .orders-row-actions button:hover { border-color:var(--ms-primary); background:var(--ms-primary-soft); color:var(--ms-primary); }
-.shipping-table .orders-row-actions button.shipping-action-primary { border-color:var(--ms-primary); background:var(--ms-primary); color:#fff; }
-.shipping-table .orders-empty { height:125px; text-align:center; color:var(--ms-text-secondary); }
-.shipping-table-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 20px; border-top:1px solid var(--ms-border); font-size:12px; }
-.shipping-page .orders-table-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 20px; border-top:1px solid var(--ms-border); font-size:12px; }
-.shipping-pagination-button { min-height:34px !important; padding:0 12px !important; }
-.shipping-dialog { width:min(100%,540px); max-height:calc(100dvh - 36px); overflow:auto; padding:22px; background:var(--ms-surface); color:var(--ms-text-primary); }
-.shipping-dialog-title { margin:0; color:var(--ms-text-primary); font-size:18px; font-weight:700; }
-.shipping-dialog label { color:var(--ms-text-secondary); }
-.shipping-history-dialog { width:min(100%,720px); }
-.shipping-page .orders-overlay { backdrop-filter:blur(4px); }
-@media(max-width:1100px) { .shipping-metrics { grid-template-columns:repeat(3,minmax(0,1fr)); } .shipping-toolbar { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@media(max-width:760px) { .shipping-hero { align-items:flex-start; flex-direction:column; } .shipping-header-actions { justify-content:flex-start; } .shipping-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@media(max-width:560px) { .shipping-page { gap:14px; } .shipping-header-actions { width:100%; } .shipping-header-actions > * { flex:1 1 auto; } .shipping-metrics,.shipping-toolbar { grid-template-columns:1fr; } .shipping-register-panel .orders-panel-head { align-items:flex-start; flex-direction:column; } .shipping-dialog { padding:16px; } }
+.shipping-header-actions .orders-primary,
+.shipping-header-actions .orders-secondary { text-decoration:none; }
+.shipping-metrics { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.shipping-metric-card {
+    display:grid; gap:8px; min-width:0; padding:18px 20px;
+    border:1px solid var(--border,#e2e8f0); border-radius:16px;
+    background:var(--card,#fff); box-shadow:0 2px 8px #10204005;
+}
+.shipping-metric-top { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--muted-foreground,#788397); font-size:12px; }
+.shipping-metric-icon { display:grid; place-items:center; width:40px; height:40px; border:1px solid #d1fae5; border-radius:13px; background:#effcf6; color:#059669; }
+.shipping-metric-card > strong { margin:0; color:var(--foreground,#172033); font-size:27px; font-weight:750; letter-spacing:-.04em; }
+.shipping-metric-card .metric-foot { color:var(--muted-foreground,#788397); font-size:11px; }
+.shipping-toolbar { display:block; }
+.shipping-filter-grid { display:grid; grid-template-columns:minmax(220px,1.6fr) repeat(3,minmax(145px,1fr)); gap:12px; width:100%; }
+.shipping-filter-control {
+    width:100%; min-width:0; height:42px; padding:0 12px;
+    border:1px solid var(--border,#dfe5ef); border-radius:11px;
+    background:var(--background,#fff); color:var(--foreground,#172033);
+    font-size:13px; outline:none;
+}
+.shipping-filter-control:focus { border-color:#059669; box-shadow:0 0 0 3px #05966918; }
+.shipping-table-wrap { overflow:auto; }
+.shipping-table { width:100%; border-collapse:collapse; white-space:nowrap; }
+.shipping-table th {
+    padding:12px 16px; background:var(--muted,#f8fafc);
+    color:var(--muted-foreground,#788397); text-align:left;
+    font-size:10px; text-transform:uppercase; letter-spacing:.08em; font-weight:700;
+}
+.shipping-table td { padding:14px 16px; border-top:1px solid var(--border,#edf0f5); font-size:12px; vertical-align:middle; }
+.shipping-table tbody tr:hover { background:color-mix(in srgb,var(--muted,#f8fafc) 65%,transparent); }
+.shipping-table button:not(.orders-number) {
+    display:inline-flex; align-items:center; justify-content:center;
+    min-height:30px; padding:0 10px; border:1px solid var(--border,#dfe5ef);
+    border-radius:8px; background:var(--card,#fff); color:var(--foreground,#344054);
+    font-size:11px; font-weight:650; cursor:pointer;
+}
+@media(max-width:1050px) {
+ .shipping-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .shipping-filter-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:760px) {
+ .shipping-hero { align-items:flex-start; flex-direction:column; }
+ .shipping-header-actions { justify-content:flex-start; width:100%; }
+ .shipping-filter-grid { grid-template-columns:1fr; }
+}
 </style>
+
