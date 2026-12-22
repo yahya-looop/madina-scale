@@ -70,7 +70,7 @@ class SslCommerzSettlementController extends Controller
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'settlement_reference' => ['required', 'string', 'max:100', 'regex:/^[A-Za-z0-9._\/-]+$/', Rule::unique('sslcommerz_settlements', 'settlement_reference')],
+            'settlement_reference' => ['required', 'string', 'max:100', 'regex:/^[A-Za-z0-9._\/-]+$/', Rule::unique('ssl_commerz_settlements', 'settlement_reference')],
             'settlement_date' => ['required', 'date'],
             'location_id' => ['required', 'integer', 'exists:locations,id'],
             'bank_account_id' => ['required', 'integer', 'exists:financial_accounts,id'],
