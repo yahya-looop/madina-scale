@@ -82,7 +82,7 @@ class MenuRegistrySeeder extends Seeder
                 ['label' => 'Locations', 'route' => '/backend/locations', 'icon' => 'map-pins', 'permission' => 'system.locations.view', 'module' => 'settings'],
                 ['label' => 'Activity Logs', 'route' => '/backend/settings/activity-logs', 'icon' => 'file-time', 'permission' => 'system.activity_logs.view', 'module' => 'settings'],
             ]],
-            ['label' => 'Messaging', 'icon' => 'message-circle', 'module' => 'messaging', 'route' => '/backend/messaging', 'permission' => 'system.messaging.view'],
+            ['label' => 'Inbox', 'icon' => 'message-circle', 'module' => 'messaging', 'route' => '/backend/messaging', 'permission' => 'system.messaging.view'],
             ['label' => 'Developer', 'icon' => 'file-code', 'module' => 'system', 'developer_only' => true, 'children' => [
                 ['label' => 'Developer Console', 'route' => '/backend/developer/console', 'icon' => 'device-desktop', 'permission' => 'system.system.view', 'module' => 'system'],
                 ['label' => 'API & Providers', 'route' => '/backend/developer/api-providers', 'icon' => 'git-branch', 'permission' => 'system.api_providers.view', 'module' => 'api-providers'],
@@ -106,10 +106,12 @@ class MenuRegistrySeeder extends Seeder
             }
             $parent->forceFill([
                 'key' => $parentKey,
+                'label' => $parentKey === 'messaging' ? 'Inbox' : $parent->label,
                 'icon' => $definition['icon'],
                 'parent_id' => null,
                 'module_id' => $modules[$definition['module']] ?? null,
                 'route' => $definition['route'] ?? null,
+                'sort_order' => $parentKey === 'messaging' ? 15 : $parent->sort_order,
                 'developer_only' => $definition['developer_only'] ?? false,
                 'is_system' => true,
             ])->save();

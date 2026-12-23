@@ -18,6 +18,13 @@ export const primaryNavigation: NavigationItem[] = [
     },
 
     {
+        label: 'Inbox',
+        href: '/backend/messaging',
+        icon: 'message-circle',
+        permission: 'system.messaging.view',
+    },
+
+    {
         label: 'Sales',
         icon: 'shopping-cart',
         expandable: true,

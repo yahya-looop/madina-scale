@@ -2658,4 +2658,200 @@ onMounted(() => {
         animation-duration: 0.01ms !important;
     }
 }
+
+
+/* ==========================================================================
+   Recent activity — premium audit register presentation
+   Keeps the semantic table, record data, pagination and details actions.
+   ========================================================================== */
+.activity-page .activity-table-card {
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--surface);
+    box-shadow: 0 4px 16px rgb(15 23 42 / 4%);
+}
+.activity-page .activity-table-header {
+    min-height: 76px;
+    padding: 17px 20px;
+    border-bottom: 1px solid var(--border);
+}
+.activity-page .activity-section-title {
+    gap: 12px;
+}
+.activity-page .activity-section-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 11px;
+}
+.activity-page .activity-table-header h2 {
+    font-size: 15px;
+    letter-spacing: -.025em;
+}
+.activity-page .activity-table-header p {
+    margin-top: 4px;
+    font-size: 10px;
+}
+.activity-page .activity-record-count {
+    padding: 7px 11px;
+    border: 1px solid color-mix(in srgb, var(--primary) 16%, var(--border));
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--primary) 5%, var(--surface));
+    color: var(--primary);
+    font-size: 9px;
+    font-weight: 750;
+}
+.activity-page .activity-table-wrap {
+    padding: 0 14px 8px;
+    overflow-x: auto;
+}
+.activity-page .activity-table {
+    width: 100%;
+    min-width: 920px;
+    border-collapse: separate;
+    border-spacing: 0 8px;
+}
+.activity-page .activity-table thead th {
+    padding: 12px 12px 8px;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 8px;
+    letter-spacing: .075em;
+}
+.activity-page .activity-table tbody tr {
+    background: var(--surface);
+    box-shadow: 0 1px 4px rgb(15 23 42 / 3%);
+    transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease;
+}
+.activity-page .activity-table tbody tr:hover {
+    background: color-mix(in srgb, var(--primary) 3%, var(--surface));
+    box-shadow: 0 5px 14px rgb(15 23 42 / 6%);
+    transform: translateY(-1px);
+}
+.activity-page .activity-table tbody td {
+    padding: 14px 12px;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    color: var(--text-secondary);
+    font-size: 10px;
+}
+.activity-page .activity-table tbody td:first-child {
+    border-left: 1px solid var(--border);
+    border-radius: 11px 0 0 11px;
+}
+.activity-page .activity-table tbody td:last-child {
+    border-right: 1px solid var(--border);
+    border-radius: 0 11px 11px 0;
+}
+.activity-page .activity-description-cell {
+    width: 31%;
+    min-width: 270px;
+}
+.activity-page .activity-description strong {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--text-primary);
+    font-size: 10px;
+    font-weight: 750;
+    line-height: 1.5;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+.activity-page .activity-description span {
+    margin-top: 5px;
+    color: var(--text-muted);
+    font-size: 9px;
+}
+.activity-page .activity-actor {
+    gap: 9px;
+}
+.activity-page .actor-avatar {
+    display: grid;
+    width: 36px;
+    height: 36px;
+    flex: 0 0 auto;
+    place-items: center;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-muted);
+}
+.activity-page .actor-avatar.system {
+    border-color: color-mix(in srgb, var(--success) 20%, var(--border));
+    background: color-mix(in srgb, var(--success) 8%, var(--surface));
+}
+.activity-page .actor-copy strong {
+    color: var(--text-primary);
+    font-size: 10px;
+    font-weight: 750;
+}
+.activity-page .actor-copy small {
+    margin-top: 3px;
+    font-size: 8px;
+}
+.activity-page .activity-badge {
+    display: inline-flex;
+    align-items: center;
+    min-height: 25px;
+    padding: 4px 9px;
+    border-radius: 7px;
+    font-size: 8px;
+    font-weight: 750;
+    white-space: nowrap;
+}
+.activity-page .activity-ip {
+    display: inline-block;
+    padding: 5px 8px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--surface-muted);
+    font-size: 9px;
+    font-variant-numeric: tabular-nums;
+}
+.activity-page .activity-time strong {
+    color: var(--text-primary);
+    font-size: 9px;
+    font-weight: 700;
+}
+.activity-page .activity-time small {
+    margin-top: 4px;
+    font-size: 8px;
+}
+.activity-page .activity-view-btn {
+    width: 34px;
+    height: 34px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--surface);
+    color: var(--text-secondary);
+    transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
+}
+.activity-page .activity-view-btn:hover {
+    border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+    background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+    color: var(--primary);
+}
+.activity-page .activity-table-footer {
+    padding: 14px 18px;
+    border-top: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface-muted) 45%, var(--surface));
+}
+.activity-page .activity-table-wrap::-webkit-scrollbar {
+    height: 9px;
+}
+.activity-page .activity-table-wrap::-webkit-scrollbar-thumb {
+    border: 2px solid var(--surface);
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--text-muted) 32%, transparent);
+}
+@media (max-width: 700px) {
+    .activity-page .activity-table-header {
+        padding: 14px;
+    }
+    .activity-page .activity-table-wrap {
+        padding-right: 10px;
+        padding-left: 10px;
+    }
+}
+
 </style>

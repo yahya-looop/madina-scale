@@ -279,9 +279,9 @@ onMounted(load);
 <template>
     <Head title="API & Providers" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
-        <div class="api-providers-page space-y-5 order-master-page">
+        <div class="api-providers-page developer-api-page space-y-5 order-master-page">
             <div
-                class="erp-page-header flex flex-wrap items-end justify-between gap-4"
+                class="erp-page-header api-page-header flex flex-wrap items-center justify-between gap-4"
             >
                 <div class="erp-page-heading">
                     <nav class="erp-page-breadcrumb" aria-label="Breadcrumb">
@@ -294,11 +294,7 @@ onMounted(load);
                             ><Icon name="tool" :size="20"
                         /></span>
                         <div>
-                            <p
-                                class="text-xs font-semibold tracking-widest text-indigo-600"
-                            >
-                                DEVELOPER / INTEGRATIONS
-                            </p>
+                            <p class="api-eyebrow">DEVELOPER / INTEGRATIONS</p>
                             <h1>API & Providers</h1>
                             <p class="text-sm text-slate-500">
                                 Manage payment, courier, SMS, email, Head Office
@@ -308,12 +304,16 @@ onMounted(load);
                         </div>
                     </div>
                 </div>
-                <button
-                    class="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700"
-                    @click="create"
-                >
-                    + Add Provider
-                </button>
+                <div class="api-header-actions">
+                    <button class="api-refresh-button" type="button" :disabled="loading" @click="load"><Icon name="refresh" :size="14" />{{ loading ? 'Refreshing…' : 'Refresh' }}</button>
+                    <button
+                        class="api-primary-button rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700"
+                        type="button"
+                        @click="create"
+                    >
+                        + Add Provider
+                    </button>
+                </div>
             </div>
             <div
                 v-if="success"
@@ -327,20 +327,20 @@ onMounted(load);
             >
                 {{ error }}
             </div>
-            <div class="grid gap-3 sm:grid-cols-3">
-                <div class="rounded-xl border border-slate-200 bg-white p-4">
+            <div class="api-stat-grid grid gap-3 sm:grid-cols-3">
+                <div class="api-stat-card rounded-xl border border-slate-200 bg-white p-4">
                     <p class="text-xs text-slate-500">Total providers</p>
                     <p class="mt-1 text-2xl font-bold">
                         {{ providers.length }}
                     </p>
                 </div>
-                <div class="rounded-xl border border-slate-200 bg-white p-4">
+                <div class="api-stat-card rounded-xl border border-slate-200 bg-white p-4">
                     <p class="text-xs text-slate-500">Enabled</p>
                     <p class="mt-1 text-2xl font-bold text-emerald-600">
                         {{ providers.filter((p) => p.is_active).length }}
                     </p>
                 </div>
-                <div class="rounded-xl border border-slate-200 bg-white p-4">
+                <div class="api-stat-card rounded-xl border border-slate-200 bg-white p-4">
                     <p class="text-xs text-slate-500">Sandbox configurations</p>
                     <p class="mt-1 text-2xl font-bold">
                         {{
@@ -350,9 +350,9 @@ onMounted(load);
                     </p>
                 </div>
             </div>
-            <div class="rounded-xl border border-slate-200 bg-white">
+            <div class="api-provider-panel rounded-xl border border-slate-200 bg-white">
                 <div
-                    class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4"
+                    class="api-provider-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4"
                 >
                     <h2 class="font-semibold text-slate-900">
                         Configured providers
@@ -552,4 +552,7 @@ onMounted(load);
 .provider-save:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
 .provider-modal-enter-active,.provider-modal-leave-active{transition:opacity .18s ease}.provider-modal-enter-from,.provider-modal-leave-to{opacity:0}
 @media(max-width:640px){.provider-modal-backdrop{padding:0;align-items:flex-end}.provider-modal{width:100%;max-height:96vh;border-radius:20px 20px 0 0}.provider-modal-header,.provider-modal-body{padding:18px}.provider-modal-footer{padding:13px 18px;align-items:flex-start;flex-direction:column}.provider-preset-grid{grid-template-columns:1fr 1fr}.provider-preset{padding:12px 30px 12px 11px;min-height:100px}.provider-modal-header h2{font-size:19px}}
+
+.api-page-header{padding:5px 0 8px;align-items:center!important}.api-page-header .erp-page-heading{flex:1 1 560px;min-width:280px}.api-page-header .erp-page-title-line{align-items:center!important;gap:14px}.api-page-header .erp-page-title-icon{width:46px!important;height:46px!important;border-radius:14px!important}.api-page-header .erp-page-breadcrumb{margin-bottom:10px}.api-page-header .api-header-actions{flex:0 0 auto;align-self:center}.api-page-header{padding-bottom:2px}.api-header-actions{display:flex;align-items:center;gap:9px}.api-refresh-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:0 13px;border:1px solid #e2e8f0;border-radius:10px;background:#fff;color:#475569;font-size:11px;font-weight:750;transition:.15s}.api-refresh-button:hover{border-color:#b7dfcf;background:#f4fbf7}.api-refresh-button:disabled{opacity:.55;cursor:wait}.api-eyebrow{margin:0 0 3px;color:#07966d;font-size:9px;font-weight:850;letter-spacing:.15em}.api-page-header .erp-page-title-icon{border-color:#ccecdf!important;background:#effaf5!important;color:#07966d!important}.api-page-header h1{color:#172033!important;font-size:24px!important;font-weight:780!important;letter-spacing:-.035em}.api-page-header p.text-sm{max-width:680px;color:#7b8797!important;font-size:12px!important;line-height:1.55}.api-primary-button{min-height:40px;border-radius:10px!important;background:#07966d!important;color:#fff!important;box-shadow:0 5px 14px rgba(7,150,109,.16);font-size:11px!important;font-weight:800!important}.api-primary-button:hover{background:#087e61!important}.api-stat-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}.api-stat-card{position:relative;overflow:hidden;min-height:91px;border-color:#e4e9f0!important;border-radius:14px!important;box-shadow:0 3px 12px rgba(15,23,42,.025)}.api-stat-card:after{position:absolute;right:-20px;bottom:-38px;width:95px;height:95px;border:1px solid rgba(7,150,109,.08);border-radius:50%;content:""}.api-stat-card>p:first-child{font-size:10px!important;font-weight:700;color:#7b8797!important}.api-stat-card>p:nth-child(2){margin-top:5px;color:#172033!important;font-size:24px!important;font-weight:800!important;letter-spacing:-.04em}.api-provider-panel{overflow:hidden;border-color:#e4e9f0!important;border-radius:15px!important;box-shadow:0 3px 12px rgba(15,23,42,.025)}.api-provider-toolbar{background:#fff}.api-provider-toolbar h2{font-size:14px!important;font-weight:780!important}.api-provider-toolbar input{min-height:38px;border-color:#e0e6ed!important;border-radius:9px!important;font-size:11px!important}.api-providers-page .divide-y>div{padding:17px 19px!important;transition:background .15s}.api-providers-page .divide-y>div:hover{background:#fbfdfc}.api-providers-page .divide-y h3{font-size:12px;font-weight:780}.api-providers-page .divide-y button{min-height:34px;border-radius:9px;font-size:10px;font-weight:750}.api-providers-page .divide-y button:first-child{border-color:#dce7e2;background:#fff;color:#334155}.api-providers-page .divide-y button:first-child:hover{border-color:#a8d9c7;background:#f3fbf7}.api-providers-page .divide-y button:last-child{border-color:#f3d5d5;background:#fff7f7}.api-providers-page .divide-y button:last-child:hover{background:#fff0f0}.api-providers-page .rounded-xl.border-amber-200{border-color:#f0dfb6!important;border-radius:12px!important;background:#fffaf0!important;font-size:11px!important;line-height:1.55}
+@media(max-width:640px){.api-page-header{align-items:flex-start!important}.api-page-header .erp-page-heading{flex-basis:100%;min-width:0}.api-page-header .erp-page-title-line{align-items:flex-start!important}.api-page-header .erp-page-title-icon{width:40px!important;height:40px!important;flex-basis:40px}.api-page-header .api-header-actions{width:100%;align-self:stretch}.api-header-actions{width:100%;flex-wrap:wrap}.api-header-actions button{flex:1}.api-stat-grid{grid-template-columns:1fr}.api-stat-card{min-height:76px}.api-provider-toolbar{align-items:stretch!important;flex-direction:column}.api-provider-toolbar input{width:100%;max-width:none!important}}
 </style>

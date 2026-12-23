@@ -790,7 +790,7 @@ onBeforeUnmount(() => {
             <!-- PAGE HEADER                                                 -->
             <!-- ========================================================== -->
 
-            <header class="page-header">
+            <header class="page-header developer-module-header">
                 <div class="page-heading">
                     <div class="breadcrumb">
                         <span>Developer</span>
@@ -803,7 +803,8 @@ onBeforeUnmount(() => {
                             <Icon name="developer" :size="17" />
                         </div>
 
-                        <div>
+                        <div class="module-heading-copy">
+                            <span class="module-eyebrow">DEVELOPER / PLATFORM ARCHITECTURE</span>
                             <h1>Module Management</h1>
 
                             <p>
@@ -3497,4 +3498,16 @@ onBeforeUnmount(() => {
         transform: rotate(360deg);
     }
 }
+
+/* Premium developer page heading refinement */
+.developer-module-header{align-items:center;gap:22px;margin-bottom:22px;padding:5px 0 8px}
+.developer-module-header .page-heading{flex:1 1 560px;min-width:280px}
+.developer-module-header .breadcrumb{margin-bottom:10px}
+.developer-module-header .heading-row{align-items:center;gap:14px}
+.developer-module-header .heading-icon{width:46px;height:46px;flex-basis:46px;border-radius:14px;background:#effaf5;border-color:#ccecdf;color:#07966d}
+.developer-module-header .module-eyebrow{display:block;margin:0 0 3px;color:#07966d;font-size:9px;font-weight:850;letter-spacing:.15em}
+.developer-module-header .heading-row h1{font-size:24px;letter-spacing:-.035em}
+.developer-module-header .heading-row p{margin-top:5px;font-size:12px;color:var(--ms-text-muted)}
+.developer-module-header .header-actions{align-self:center;gap:9px}
+@media(max-width:700px){.developer-module-header{align-items:flex-start;flex-direction:column;gap:14px}.developer-module-header .page-heading{width:100%;min-width:0}.developer-module-header .heading-row{align-items:flex-start}.developer-module-header .heading-icon{width:40px;height:40px;flex-basis:40px}.developer-module-header .header-actions{width:100%;align-self:stretch}.developer-module-header .header-actions .btn{flex:1}}
 </style>

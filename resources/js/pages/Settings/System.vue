@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { Head } from '@inertiajs/vue3';
 
 import ErpLayout from '@/layouts/ErpLayout.vue';
@@ -799,6 +799,7 @@ const settings = ref<Record<string, unknown>>({});
 const originalSettings = ref<Record<string, unknown>>({});
 
 const activeCategory = ref<SettingGroup | 'overview'>('overview');
+const categorySearch = ref('');
 const isLoading = ref(false);
 const isSaving = ref(false);
 const operationMessage = ref('');
@@ -807,6 +808,16 @@ const operationMessageType = ref<'success' | 'error'>('success');
 const activeCategoryDefinition = computed(() =>
     categories.find((category) => category.id === activeCategory.value),
 );
+
+const filteredCategories = computed(() => {
+    const query = categorySearch.value.trim().toLowerCase();
+
+    if (!query) return categories;
+
+    return categories.filter((category) =>
+        `${category.label} ${category.description}`.toLowerCase().includes(query),
+    );
+});
 
 const activeDefinitions = computed(() =>
     definitions.filter(
@@ -1170,8 +1181,20 @@ async function saveSettings(): Promise<void> {
     }
 }
 
+function handleSettingsShortcut(event: KeyboardEvent): void {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        if (hasChanges.value && !isSaving.value) void saveSettings();
+    }
+}
+
 onMounted(() => {
     void fetchSettings();
+    window.addEventListener('keydown', handleSettingsShortcut);
+});
+
+onBeforeUnmount(() => {
+    window.removeEventListener('keydown', handleSettingsShortcut);
 });
 </script>
 
@@ -1301,9 +1324,27 @@ onMounted(() => {
                         <small>Choose an area to configure.</small>
                     </div>
 
+                    <label class="category-search">
+                        <Icon name="search" :size="14" />
+                        <input
+                            v-model="categorySearch"
+                            type="search"
+                            placeholder="Find a category..."
+                            aria-label="Search settings categories"
+                        />
+                        <button
+                            v-if="categorySearch"
+                            type="button"
+                            aria-label="Clear category search"
+                            @click="categorySearch = ''"
+                        >
+                            <Icon name="close" :size="12" />
+                        </button>
+                    </label>
+
                     <nav class="category-nav" aria-label="Settings categories">
                         <button
-                            v-for="category in categories"
+                            v-for="category in filteredCategories"
                             :key="category.id"
                             type="button"
                             class="category-item"
@@ -1326,6 +1367,9 @@ onMounted(() => {
                                 {{ categoryConfigured(category.id) }}
                             </span>
                         </button>
+                        <div v-if="filteredCategories.length === 0" class="category-empty">
+                            No matching categories.
+                        </div>
                     </nav>
 
                     <div class="sidebar-security">
@@ -1381,13 +1425,18 @@ onMounted(() => {
                                 </div>
 
                                 <div>
-                                    <strong
-                                        >Platform configuration is ready</strong
-                                    >
+                                    <strong>
+                                        {{
+                                            configuredCount === totalCount
+                                                ? 'Platform configuration is complete'
+                                                : 'Platform configuration needs attention'
+                                        }}
+                                    </strong>
                                     <span>
-                                        All active settings are loaded from the
-                                        server and changes are protected by
-                                        authorization and activity logging.
+                                        {{ configuredCount }} of {{ totalCount }}
+                                        settings are configured. Changes are
+                                        protected by server-side authorization
+                                        and recorded in Activity Logs.
                                     </span>
                                 </div>
                             </div>
@@ -1420,7 +1469,14 @@ onMounted(() => {
                                     <span>{{ category.description }}</span>
 
                                     <div class="category-progress">
-                                        <div class="progress-track">
+                                        <div
+                                            class="progress-track"
+                                            role="progressbar"
+                                            :aria-valuenow="category.configured"
+                                            :aria-valuemin="0"
+                                            :aria-valuemax="category.total"
+                                            :aria-label="`${category.label} configuration progress`"
+                                        >
                                             <span
                                                 :style="{
                                                     width:
@@ -1435,6 +1491,13 @@ onMounted(() => {
                                                 category.total
                                             }}
                                             configured
+                                            <span class="progress-percent">
+                                                {{
+                                                    category.total > 0
+                                                        ? Math.round((category.configured / category.total) * 100)
+                                                        : 0
+                                                }}%
+                                            </span>
                                         </small>
                                     </div>
                                 </button>
@@ -3529,7 +3592,7 @@ onMounted(() => {
                                 <small>
                                     {{
                                         hasChanges
-                                            ? 'Review your changes before saving.'
+                                            ? 'Review your changes before saving. Ctrl + S to save.'
                                             : 'Configuration is synchronized with the server.'
                                     }}
                                 </small>
@@ -5236,4 +5299,585 @@ onMounted(() => {
         animation-duration: 0.01ms !important;
     }
 }
+
+
+/* ==========================================================================
+   Premium settings workspace refinement
+   Presentation-only overrides; existing state and form behavior are intact.
+   ========================================================================== */
+.settings-page {
+    padding-bottom: 28px;
+}
+.settings-page .page-header {
+    align-items: center;
+    gap: 20px;
+    margin-bottom: 18px;
+}
+.settings-page .breadcrumb {
+    margin-bottom: 8px;
+    font-size: 11px;
+}
+.settings-page .heading-row {
+    gap: 14px;
+}
+.settings-page .heading-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+}
+.settings-page .heading-row h1 {
+    font-size: clamp(22px, 2vw, 27px);
+    letter-spacing: -0.04em;
+}
+.settings-page .heading-row p {
+    max-width: 720px;
+    font-size: 12px;
+    line-height: 1.55;
+}
+.settings-page .header-actions {
+    gap: 9px;
+}
+.settings-page .btn {
+    min-height: 42px;
+    padding: 0 15px;
+    border-radius: 10px;
+    font-size: 11px;
+}
+.settings-page .stat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+}
+.settings-page .stat-card {
+    min-height: 88px;
+    gap: 13px;
+    padding: 15px 17px;
+    border-radius: 14px;
+    box-shadow: 0 2px 8px rgb(15 23 42 / 3%);
+    transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+.settings-page .stat-card:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--primary) 24%, var(--border));
+    box-shadow: 0 9px 22px rgb(15 23 42 / 6%);
+}
+.settings-page .stat-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 11px;
+}
+.settings-page .stat-card span {
+    font-size: 10px;
+    letter-spacing: .035em;
+}
+.settings-page .stat-card strong {
+    margin-top: 5px;
+    font-size: 20px;
+    letter-spacing: -.035em;
+}
+.settings-page .settings-layout {
+    grid-template-columns: minmax(230px, 265px) minmax(0, 1fr);
+    gap: 16px;
+}
+.settings-page .settings-sidebar {
+    top: 14px;
+    padding: 14px;
+    border-radius: 15px;
+    box-shadow: 0 3px 12px rgb(15 23 42 / 3%);
+}
+.settings-page .sidebar-heading {
+    padding: 5px 6px 14px;
+}
+.settings-page .sidebar-heading strong {
+    font-size: 15px;
+}
+.settings-page .sidebar-heading small {
+    font-size: 10px;
+}
+.settings-page .category-nav {
+    gap: 5px;
+}
+.settings-page .category-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 39px;
+    margin: 0 0 10px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-muted, var(--surface));
+    color: var(--text-muted);
+}
+.settings-page .category-search:focus-within {
+    border-color: color-mix(in srgb, var(--primary) 48%, var(--border));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 9%, transparent);
+}
+.settings-page .category-search input {
+    width: 100%; min-width: 0; border: 0; outline: 0; background: transparent;
+    color: var(--text-primary); font: inherit; font-size: 10px;
+}
+.settings-page .category-search input::placeholder { color: var(--text-muted); }
+.settings-page .category-search button {
+    display: grid; place-items: center; width: 22px; height: 22px; flex: 0 0 auto;
+    border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer;
+}
+.settings-page .category-empty {
+    padding: 14px 8px; color: var(--text-muted); font-size: 10px; text-align: center;
+}
+.settings-page .category-item {
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    gap: 10px;
+    min-height: 54px;
+    padding: 8px;
+    border-radius: 11px;
+}
+.settings-page .category-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+}
+.settings-page .category-copy strong {
+    font-size: 11px;
+}
+.settings-page .category-copy small {
+    font-size: 9px;
+}
+.settings-page .category-count {
+    min-width: 23px;
+    height: 23px;
+    font-size: 9px;
+}
+.settings-page .sidebar-security {
+    margin-top: 13px;
+    padding: 11px;
+    border-radius: 11px;
+}
+.settings-page .sidebar-security strong {
+    font-size: 10px;
+}
+.settings-page .sidebar-security small {
+    font-size: 9px;
+}
+.settings-page .content-heading {
+    align-items: center;
+    margin-bottom: 13px;
+}
+.settings-page .content-heading h2 {
+    font-size: 19px;
+    letter-spacing: -.035em;
+}
+.settings-page .content-heading p {
+    font-size: 11px;
+}
+.settings-page .section-kicker {
+    font-size: 9px;
+}
+.settings-page .section-badge {
+    padding: 7px 11px;
+    font-size: 9px;
+}
+.settings-page .settings-card,
+.settings-page .overview-panel,
+.settings-page .setting-group-card {
+    border-radius: 14px;
+    box-shadow: 0 2px 9px rgb(15 23 42 / 3%);
+}
+.settings-page .overview-hero {
+    padding: 18px;
+    border-radius: 14px;
+}
+.settings-page .overview-hero-icon {
+    width: 46px;
+    height: 46px;
+    border-radius: 12px;
+}
+.settings-page .overview-hero strong {
+    font-size: 13px;
+}
+.settings-page .overview-hero span {
+    font-size: 10px;
+    line-height: 1.5;
+}
+.settings-page .category-grid {
+    gap: 12px;
+}
+.settings-page .category-grid > * {
+    border-radius: 13px;
+    transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+.settings-page .category-grid > *:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 20px rgb(15 23 42 / 5%);
+}
+.settings-page .field > span {
+    font-size: 11px;
+    font-weight: 700;
+}
+.settings-page .field > small {
+    font-size: 10px;
+}
+.settings-page .field input,
+.settings-page .field textarea,
+.settings-page .field select {
+    min-height: 42px;
+    border-radius: 9px;
+    font-size: 11px;
+}
+.settings-page .system-setting-row {
+    padding: 15px 16px;
+}
+.settings-page .save-bar {
+    position: sticky;
+    bottom: 10px;
+    z-index: 5;
+    padding: 12px 15px;
+    border-radius: 13px;
+    box-shadow: 0 8px 26px rgb(15 23 42 / 8%);
+}
+.settings-page .save-bar strong {
+    font-size: 11px;
+}
+.settings-page .save-bar small {
+    font-size: 9px;
+}
+.settings-page .operation-message {
+    padding: 12px 14px;
+    border-radius: 12px;
+}
+@media (max-width: 980px) {
+    .settings-page .save-bar { position: static; }
+    .settings-page .settings-layout {
+        grid-template-columns: 1fr;
+    }
+    .settings-page .settings-sidebar {
+        position: static;
+    }
+    .settings-page .category-nav {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media (max-width: 760px) {
+    .settings-page .page-header {
+        align-items: stretch;
+    }
+    .settings-page .stat-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .settings-page .header-actions .btn {
+        flex: 1;
+    }
+}
+@media (max-width: 560px) {
+    .settings-page .stat-grid,
+    .settings-page .category-nav {
+        grid-template-columns: 1fr;
+    }
+    .settings-page .heading-icon {
+        width: 42px;
+        height: 42px;
+    }
+    .settings-page .heading-row h1 {
+        font-size: 21px;
+    }
+}
+
+
+/* Standard ERP page heading alignment — matches Orders / Products. */
+.settings-page .page-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+}
+.settings-page .page-heading {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+}
+.settings-page .breadcrumb {
+    margin: 0 0 8px;
+    line-height: 1.2;
+}
+.settings-page .heading-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.settings-page .heading-icon {
+    width: 42px;
+    height: 42px;
+    flex: 0 0 42px;
+    border-radius: 12px;
+}
+.settings-page .heading-row h1 {
+    font-size: 24px;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+}
+.settings-page .heading-row p {
+    margin-top: 5px;
+    font-size: 12px;
+    line-height: 1.5;
+}
+@media (max-width: 760px) {
+    .settings-page .page-header {
+        align-items: stretch;
+        flex-direction: column;
+    }
+    .settings-page .header-actions {
+        display: flex;
+        width: 100%;
+    }
+}
+@media (max-width: 560px) {
+    .settings-page .heading-icon {
+        width: 40px;
+        height: 40px;
+        flex-basis: 40px;
+    }
+    .settings-page .heading-row h1 {
+        font-size: 21px;
+    }
+}
+
+
+/* Premium overview refinement */
+.settings-page .overview-panel {
+    min-width: 0;
+    padding: clamp(16px, 2vw, 24px);
+    border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+    border-radius: 18px;
+    background: var(--surface);
+    box-shadow: 0 8px 28px rgb(15 23 42 / 4%);
+}
+
+.settings-page .overview-panel .content-heading {
+    align-items: center;
+    gap: 18px;
+    margin-bottom: 18px;
+}
+
+.settings-page .overview-panel .content-heading h2 {
+    margin-top: 5px;
+    font-size: clamp(18px, 1.55vw, 22px);
+    line-height: 1.2;
+    letter-spacing: -0.035em;
+}
+
+.settings-page .overview-panel .content-heading p {
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+.settings-page .overview-panel .section-kicker {
+    font-size: 10px;
+    letter-spacing: 0.11em;
+}
+
+.settings-page .overview-panel .section-badge {
+    padding: 8px 11px;
+    border-radius: 10px;
+    font-size: 10px;
+    white-space: nowrap;
+}
+
+.settings-page .overview-hero {
+    position: relative;
+    gap: 14px;
+    margin-bottom: 16px;
+    padding: 17px 18px;
+    border-radius: 14px;
+    background: linear-gradient(
+        115deg,
+        color-mix(in srgb, var(--primary) 8%, var(--surface)),
+        color-mix(in srgb, var(--primary) 3%, var(--surface))
+    );
+}
+
+.settings-page .overview-hero-icon {
+    width: 46px;
+    height: 46px;
+    border: 1px solid color-mix(in srgb, var(--primary) 15%, var(--border));
+    border-radius: 13px;
+}
+
+.settings-page .overview-hero strong {
+    font-size: 13px;
+    line-height: 1.35;
+}
+
+.settings-page .overview-hero span {
+    max-width: 820px;
+    margin-top: 5px;
+    font-size: 11px;
+    line-height: 1.55;
+}
+
+.settings-page .category-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.settings-page .category-card {
+    position: relative;
+    display: flex;
+    min-height: 164px;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 16px;
+    border-radius: 14px;
+    box-shadow: 0 2px 8px rgb(15 23 42 / 3%);
+    transition:
+        transform 180ms ease,
+        border-color 180ms ease,
+        box-shadow 180ms ease,
+        background 180ms ease;
+}
+
+.settings-page .category-card:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--primary) 38%, var(--border));
+    background: color-mix(in srgb, var(--primary) 2.5%, var(--surface));
+    box-shadow: 0 10px 24px rgb(15 23 42 / 7%);
+}
+
+.settings-page .category-card:focus-visible {
+    outline: 3px solid color-mix(in srgb, var(--primary) 28%, transparent);
+    outline-offset: 2px;
+}
+
+.settings-page .category-card-top {
+    margin-bottom: 12px;
+}
+
+.settings-page .category-card-icon {
+    width: 38px;
+    height: 38px;
+    border: 1px solid color-mix(in srgb, var(--primary) 12%, var(--border));
+    border-radius: 11px;
+}
+
+.settings-page .category-card > strong {
+    font-size: 13px;
+    line-height: 1.35;
+}
+
+.settings-page .category-card > span {
+    min-height: 34px;
+    margin-top: 5px;
+    font-size: 10px;
+    line-height: 1.5;
+}
+
+.settings-page .category-progress {
+    margin-top: auto;
+    padding-top: 14px;
+}
+
+.settings-page .progress-track {
+    height: 6px;
+    border-radius: 999px;
+}
+
+.settings-page .progress-track span {
+    min-height: 6px;
+}
+
+.settings-page .category-progress small {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 7px;
+    font-size: 9px;
+}
+
+.settings-page .progress-percent {
+    color: var(--text-secondary);
+    font-weight: 750;
+    font-variant-numeric: tabular-nums;
+}
+
+.settings-page .overview-note {
+    gap: 10px;
+    margin-top: 16px;
+    padding: 13px 14px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--surface) 92%, var(--primary));
+}
+
+.settings-page .overview-note strong {
+    font-size: 10px;
+}
+
+.settings-page .overview-note span {
+    font-size: 10px;
+    line-height: 1.55;
+}
+
+@media (max-width: 1100px) {
+    .settings-page .overview-panel {
+        padding: 16px;
+    }
+
+    .settings-page .category-grid {
+        gap: 10px;
+    }
+}
+
+@media (max-width: 760px) {
+    .settings-page .overview-panel .content-heading {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 10px;
+    }
+
+    .settings-page .overview-panel .section-badge {
+        white-space: normal;
+    }
+
+    .settings-page .category-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 520px) {
+    .settings-page .overview-panel {
+        padding: 13px;
+        border-radius: 14px;
+    }
+
+    .settings-page .overview-hero {
+        align-items: flex-start;
+        padding: 13px;
+    }
+
+    .settings-page .overview-hero-icon {
+        width: 40px;
+        height: 40px;
+    }
+
+    .settings-page .category-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .settings-page .category-card {
+        min-height: 150px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .settings-page .category-card {
+        transition: none;
+    }
+
+    .settings-page .category-card:hover {
+        transform: none;
+    }
+}
+
 </style>

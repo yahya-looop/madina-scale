@@ -3730,4 +3730,270 @@ const roleSubmitLabel = computed<string>(() => {
         animation-duration: 0.01ms !important;
     }
 }
+
+
+/* -------------------------------------------------------------------------- */
+/* MADINA SCALE ACCESS CONTROL UI REFINEMENT                                  */
+/* -------------------------------------------------------------------------- */
+
+.access-page {
+    --access-radius: 16px;
+    --access-radius-sm: 12px;
+}
+
+.access-page .access-header {
+    align-items: center;
+    gap: 22px;
+    margin-bottom: 20px;
+}
+
+.access-page .access-breadcrumb {
+    margin-bottom: 12px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.access-page .access-title-row {
+    align-items: center;
+    gap: 14px;
+}
+
+.access-page .access-title-icon {
+    width: 54px;
+    height: 54px;
+    flex: 0 0 54px;
+    border-radius: 16px;
+}
+
+.access-page .access-header h1 {
+    font-size: clamp(22px, 2vw, 28px);
+    letter-spacing: -0.045em;
+}
+
+.access-page .access-header p {
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.access-page .access-header-actions {
+    gap: 9px;
+}
+
+.access-page .access-btn {
+    min-height: 41px;
+    padding: 0 15px;
+    border-radius: 10px;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.access-page .access-btn-primary {
+    color: #fff;
+    background: var(--primary);
+    box-shadow: 0 5px 14px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
+.access-page .access-stat-grid {
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.access-page .access-stat-card {
+    min-height: 92px;
+    padding: 14px 16px;
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: var(--shadow-xs, 0 2px 8px rgb(15 23 42 / 3%));
+}
+
+.access-page .access-stat-icon {
+    width: 42px;
+    height: 42px;
+    flex: 0 0 42px;
+    border-radius: 12px;
+}
+
+.access-page .access-stat-content > span {
+    font-size: 10px;
+    font-weight: 650;
+}
+
+.access-page .access-stat-content strong {
+    margin-top: 4px;
+    font-size: 20px;
+    letter-spacing: -0.04em;
+}
+
+.access-page .access-stat-card small {
+    margin-top: 3px;
+    font-size: 9px;
+    line-height: 1.4;
+}
+
+.access-page .access-workspace {
+    min-height: 620px;
+    border-radius: 16px;
+    box-shadow: var(--shadow-xs, 0 2px 8px rgb(15 23 42 / 3%));
+}
+
+.access-page .role-panel {
+    background: color-mix(in srgb, var(--surface-muted) 48%, var(--surface));
+}
+
+.access-page .role-panel-header,
+.access-page .permission-header {
+    padding: 17px;
+}
+
+.access-page .role-panel-header h2,
+.access-page .permission-header h2 {
+    font-size: 14px;
+    letter-spacing: -0.025em;
+}
+
+.access-page .role-search {
+    margin: 0 14px 12px;
+    border-radius: 10px;
+}
+
+.access-page .role-list {
+    padding: 0 10px 12px;
+}
+
+.access-page .role-item {
+    margin-bottom: 5px;
+    border-radius: 11px;
+}
+
+.access-page .permission-panel {
+    min-width: 0;
+}
+
+.access-page .permission-tabs {
+    gap: 5px;
+    padding: 10px 15px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+}
+
+.access-page .permission-tab {
+    min-height: 38px;
+    padding: 0 13px;
+    border-radius: 9px;
+    font-size: 10px;
+    font-weight: 650;
+}
+
+.access-page .permission-tab.active {
+    color: #fff;
+    background: var(--primary);
+}
+
+.access-page .permission-toolbar {
+    gap: 12px;
+    padding: 14px 16px;
+}
+
+.access-page .permission-search {
+    min-height: 40px;
+    border-radius: 10px;
+}
+
+.access-page .permission-search input {
+    font-size: 10px;
+}
+
+.access-page .permission-toolbar-actions {
+    gap: 9px;
+}
+
+.access-page .permission-group {
+    margin: 0 14px 10px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+}
+
+.access-page .permission-group-header {
+    min-height: 52px;
+    padding: 10px 13px;
+}
+
+.access-page .permission-row {
+    min-height: 55px;
+    padding: 10px 13px;
+}
+
+.access-page .permission-copy strong {
+    font-size: 10px;
+}
+
+.access-page .permission-copy small {
+    font-size: 8px;
+    line-height: 1.4;
+}
+
+.access-page .permission-save-bar {
+    border-radius: 12px;
+    box-shadow: 0 6px 18px rgb(15 23 42 / 7%);
+}
+
+@media (max-width: 820px) {
+    .access-page .access-header {
+        align-items: stretch;
+    }
+
+    .access-page .access-header-actions .access-btn {
+        justify-content: center;
+    }
+
+    .access-page .access-workspace {
+        border-radius: 14px;
+    }
+}
+
+@media (max-width: 560px) {
+    .access-page .access-stat-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .access-page .access-stat-card {
+        min-height: 82px;
+        padding: 11px;
+        gap: 9px;
+    }
+
+    .access-page .access-stat-icon {
+        width: 34px;
+        height: 34px;
+        flex-basis: 34px;
+    }
+
+    .access-page .access-stat-content strong {
+        font-size: 17px;
+    }
+
+    .access-page .access-header-actions {
+        flex-direction: column;
+    }
+
+    .access-page .access-header-actions .access-btn {
+        width: 100%;
+    }
+
+    .access-page .permission-tabs {
+        overflow-x: auto;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .access-page *,
+    .access-page *::before,
+    .access-page *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+    }
+}
+
 </style>

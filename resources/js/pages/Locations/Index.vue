@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Head, router } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
@@ -272,6 +272,9 @@ const isChangingStatus = ref<number | null>(null);
 const search = ref('');
 const typeFilter = ref<'all' | LocationType>('all');
 const statusFilter = ref<'all' | 'active' | 'inactive'>('all');
+const sortBy = ref<'name' | 'newest' | 'oldest' | 'type'>('newest');
+const currentPage = ref(1);
+const pageSize = ref(10);
 
 const showModal = ref(false);
 const modalMode = ref<ModalMode>('create');
@@ -316,8 +319,25 @@ const filteredLocations = computed(() => {
             (statusFilter.value === 'inactive' && !location.is_active);
 
         return matchesSearch && matchesType && matchesStatus;
+    }).sort((a, b) => {
+        if (sortBy.value === 'name') return a.name.localeCompare(b.name);
+        if (sortBy.value === 'type') return locationTypeLabel(a.type).localeCompare(locationTypeLabel(b.type));
+        const aDate = new Date(a.created_at).getTime() || 0;
+        const bDate = new Date(b.created_at).getTime() || 0;
+        return sortBy.value === 'oldest' ? aDate - bDate : bDate - aDate;
     });
 });
+
+const totalPages = computed(() => Math.max(1, Math.ceil(filteredLocations.value.length / pageSize.value)));
+const paginatedLocations = computed(() => {
+    const start = (currentPage.value - 1) * pageSize.value;
+    return filteredLocations.value.slice(start, start + pageSize.value);
+});
+const firstVisible = computed(() => filteredLocations.value.length ? (currentPage.value - 1) * pageSize.value + 1 : 0);
+const lastVisible = computed(() => Math.min(currentPage.value * pageSize.value, filteredLocations.value.length));
+
+watch([search, typeFilter, statusFilter, sortBy, pageSize], () => { currentPage.value = 1; });
+watch(totalPages, (pages) => { if (currentPage.value > pages) currentPage.value = pages; });
 
 const totalLocations = computed(() => locations.value.length);
 
@@ -791,6 +811,45 @@ function clearFilters(): void {
     search.value = '';
     typeFilter.value = 'all';
     statusFilter.value = 'all';
+    sortBy.value = 'newest';
+    currentPage.value = 1;
+}
+
+function exportLocationsCsv(): void {
+    const columns: Array<{ key: keyof Location; label: string }> = [
+        { key: 'name', label: 'Location' },
+        { key: 'code', label: 'Code' },
+        { key: 'type', label: 'Type' },
+        { key: 'district', label: 'District' },
+        { key: 'division', label: 'Division' },
+        { key: 'country_code', label: 'Country' },
+        { key: 'address', label: 'Address' },
+        { key: 'phone', label: 'Phone' },
+        { key: 'email', label: 'Email' },
+        { key: 'is_active', label: 'Status' },
+        { key: 'is_primary', label: 'Primary' },
+    ];
+    const escapeCsv = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const rows = [
+        columns.map((column) => escapeCsv(column.label)).join(','),
+        ...filteredLocations.value.map((location) => columns.map((column) => {
+            const value = column.key === 'type' ? locationTypeLabel(location.type)
+                : column.key === 'country_code' ? countryLabel(location.country_code)
+                : column.key === 'is_active' ? (location.is_active ? 'Active' : 'Inactive')
+                : column.key === 'is_primary' ? (location.is_primary ? 'Yes' : 'No')
+                : location[column.key];
+            return escapeCsv(value);
+        }).join(',')),
+    ];
+    const blob = new Blob([`\uFEFF${rows.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `madina-locations-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function handleKeydown(event: KeyboardEvent): void {
@@ -915,7 +974,7 @@ onBeforeUnmount(() => {
 
                 <article class="stat-card">
                     <div class="stat-icon warning">
-                        <ShieldX :size="17" :stroke-width="1.8" />
+                        <Icon name="shield-x" :size="17" :stroke-width="1.8" />
                     </div>
 
                     <div>
@@ -1002,6 +1061,23 @@ onBeforeUnmount(() => {
                             <option value="inactive">Inactive</option>
                         </select>
 
+                        <select v-model="sortBy" class="filter-control sort-control" aria-label="Sort locations">
+                            <option value="newest">Newest first</option>
+                            <option value="oldest">Oldest first</option>
+                            <option value="name">Name A–Z</option>
+                            <option value="type">Location type</option>
+                        </select>
+
+                        <button
+                            class="access-btn export-btn"
+                            type="button"
+                            :disabled="filteredLocations.length === 0"
+                            @click="exportLocationsCsv"
+                        >
+                            <Icon name="download" :size="14" />
+                            Export CSV
+                        </button>
+
                         <button
                             class="access-btn refresh-btn"
                             type="button"
@@ -1018,7 +1094,7 @@ onBeforeUnmount(() => {
                 <div class="table-meta">
                     <div>
                         <strong>
-                            {{ filteredLocations.length }}
+                            {{ firstVisible }}–{{ lastVisible }} of {{ filteredLocations.length }}
                         </strong>
 
                         <span>
@@ -1106,7 +1182,7 @@ onBeforeUnmount(() => {
 
                         <tbody>
                             <tr
-                                v-for="location in filteredLocations"
+                                v-for="location in paginatedLocations"
                                 :key="location.id"
                             >
                                 <td>
@@ -1248,8 +1324,9 @@ onBeforeUnmount(() => {
                                             "
                                             @click="changeStatus(location)"
                                         >
-                                            <ShieldX
+                                            <Icon
                                                 v-if="location.is_active"
+                                                name="shield-x"
                                                 :size="14"
                                                 :stroke-width="1.8"
                                             />
@@ -1264,6 +1341,29 @@ onBeforeUnmount(() => {
                             </tr>
                         </tbody>
                     </table>
+                </div>
+
+                <div v-if="filteredLocations.length > 0" class="pagination-bar">
+                    <div class="pagination-summary">
+                        Showing <strong>{{ firstVisible }}–{{ lastVisible }}</strong> of <strong>{{ filteredLocations.length }}</strong> locations
+                    </div>
+                    <div class="pagination-controls">
+                        <label class="page-size-control">
+                            <span>Rows</span>
+                            <select v-model.number="pageSize" aria-label="Rows per page">
+                                <option :value="10">10</option>
+                                <option :value="25">25</option>
+                                <option :value="50">50</option>
+                            </select>
+                        </label>
+                        <button type="button" class="pagination-btn" :disabled="currentPage <= 1" aria-label="Previous page" @click="currentPage--">
+                            <Icon name="chevron-left" :size="14" />
+                        </button>
+                        <span class="page-indicator">{{ currentPage }} / {{ totalPages }}</span>
+                        <button type="button" class="pagination-btn" :disabled="currentPage >= totalPages" aria-label="Next page" @click="currentPage++">
+                            <Icon name="chevron-right" :size="14" />
+                        </button>
+                    </div>
                 </div>
             </section>
         </div>
@@ -1704,8 +1804,9 @@ onBeforeUnmount(() => {
                                             name="check"
                                             :size="15"
                                         />
-                                        <ShieldX
+                                        <Icon
                                             v-else
+                                            name="shield-x"
                                             :size="15"
                                             :stroke-width="1.8"
                                         />
@@ -1741,8 +1842,9 @@ onBeforeUnmount(() => {
                                             name="check"
                                             :size="16"
                                         />
-                                        <ShieldX
+                                        <Icon
                                             v-else
+                                            name="shield-x"
                                             :size="16"
                                             :stroke-width="1.8"
                                         />
@@ -3296,4 +3398,283 @@ onBeforeUnmount(() => {
         font-size: 15px;
     }
 }
+
+
+/* ==========================================================================
+   Premium locations directory refinement
+   Presentation-only overrides; API, filters, forms and actions are unchanged.
+   ========================================================================== */
+.locations-page {
+    padding-bottom: 28px;
+}
+.locations-page .page-header {
+    align-items: center;
+    margin-bottom: 18px;
+}
+.locations-page .breadcrumb {
+    margin-bottom: 8px;
+    font-size: 11px;
+}
+.locations-page .title-row {
+    gap: 14px;
+}
+.locations-page .page-title-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+}
+.locations-page .title-row h1 {
+    font-size: clamp(22px, 2vw, 27px);
+    letter-spacing: -.04em;
+}
+.locations-page .title-row p {
+    font-size: 12px;
+    line-height: 1.5;
+}
+.locations-page .access-btn {
+    min-height: 42px;
+    padding: 0 15px;
+    border-radius: 10px;
+    font-size: 11px;
+}
+.locations-page .stat-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 11px;
+    margin-bottom: 16px;
+}
+.locations-page .stat-card {
+    min-height: 88px;
+    gap: 11px;
+    padding: 14px;
+    border-radius: 14px;
+    box-shadow: 0 2px 8px rgb(15 23 42 / 3%);
+    transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+.locations-page .stat-card:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--primary) 24%, var(--border));
+    box-shadow: 0 9px 22px rgb(15 23 42 / 6%);
+}
+.locations-page .stat-icon {
+    width: 39px;
+    height: 39px;
+    border-radius: 11px;
+}
+.locations-page .stat-card span {
+    font-size: 9px;
+    letter-spacing: .025em;
+}
+.locations-page .stat-card strong {
+    margin-top: 5px;
+    font-size: 20px;
+    letter-spacing: -.035em;
+}
+.locations-page .content-card {
+    overflow: hidden;
+    border-radius: 15px;
+    box-shadow: 0 3px 12px rgb(15 23 42 / 3%);
+}
+.locations-page .toolbar {
+    gap: 12px;
+    padding: 15px 16px;
+    background: color-mix(in srgb, var(--surface-muted) 55%, var(--surface));
+}
+.locations-page .search-box {
+    min-height: 43px;
+    border-radius: 10px;
+}
+.locations-page .search-box input {
+    font-size: 11px;
+}
+.locations-page .toolbar-actions {
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.locations-page .export-btn {
+    min-height: 43px; padding: 0 12px; border: 1px solid var(--border);
+    border-radius: 10px; background: var(--surface); color: var(--text-secondary);
+    font-size: 10px; font-weight: 650;
+}
+.locations-page .export-btn:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+    color: var(--primary); background: color-mix(in srgb, var(--primary) 4%, var(--surface));
+}
+.locations-page .export-btn:disabled { opacity: .45; cursor: not-allowed; }
+.locations-page .filter-control {
+    min-height: 43px;
+    border-radius: 10px;
+    font-size: 10px;
+}
+.locations-page .table-meta {
+    padding: 11px 16px;
+    font-size: 10px;
+}
+.locations-page .table-wrap {
+    padding: 0 0 2px;
+}
+.locations-page .locations-table {
+    min-width: 850px;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+.locations-page .locations-table th {
+    padding: 13px 15px;
+    background: var(--surface-muted);
+    font-size: 9px;
+    letter-spacing: .055em;
+}
+.locations-page .locations-table td {
+    padding: 14px 15px;
+    font-size: 10px;
+    line-height: 1.45;
+}
+.locations-page .locations-table tbody tr {
+    transition: background-color 160ms ease;
+}
+.locations-page .locations-table tbody tr:hover {
+    background: color-mix(in srgb, var(--primary) 3%, var(--surface));
+}
+.locations-page .location-cell {
+    gap: 10px;
+}
+.locations-page .location-name-row strong,
+.locations-page .location-name-link {
+    font-size: 11px;
+    font-weight: 750;
+}
+.locations-page .location-name-row small,
+.locations-page .location-code {
+    font-size: 9px;
+}
+.locations-page .pagination-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 16px; border-top: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface-muted) 42%, var(--surface));
+}
+.locations-page .pagination-summary { color: var(--text-muted); font-size: 10px; }
+.locations-page .pagination-summary strong { color: var(--text-primary); font-weight: 700; }
+.locations-page .pagination-controls { display: flex; align-items: center; gap: 7px; }
+.locations-page .page-size-control { display: flex; align-items: center; gap: 6px; margin-right: 5px; color: var(--text-muted); font-size: 10px; }
+.locations-page .page-size-control select { min-height: 31px; padding: 0 7px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-primary); font-size: 10px; }
+.locations-page .pagination-btn { display: grid; place-items: center; width: 31px; height: 31px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-secondary); cursor: pointer; transition: .16s ease; }
+.locations-page .pagination-btn:hover:not(:disabled) { border-color: color-mix(in srgb, var(--primary) 35%, var(--border)); color: var(--primary); }
+.locations-page .pagination-btn:disabled { opacity: .38; cursor: not-allowed; }
+.locations-page .page-indicator { min-width: 48px; color: var(--text-secondary); font-size: 10px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+.locations-page .table-wrap::-webkit-scrollbar {
+    height: 9px;
+}
+.locations-page .table-wrap::-webkit-scrollbar-thumb {
+    border: 2px solid var(--surface);
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--text-muted) 32%, transparent);
+}
+@media (max-width: 1100px) {
+    .locations-page .stat-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+@media (max-width: 760px) {
+    .locations-page .page-header {
+        align-items: stretch;
+        flex-direction: column;
+    }
+    .locations-page .page-header-actions,
+    .locations-page .page-header-actions .access-btn {
+        width: 100%;
+    }
+    .locations-page .stat-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .locations-page .toolbar {
+        align-items: stretch;
+        flex-direction: column;
+    }
+    .locations-page .toolbar-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .locations-page .toolbar-actions .refresh-btn,
+    .locations-page .toolbar-actions .export-btn {
+        grid-column: 1 / -1;
+    }
+    .locations-page .pagination-bar { align-items: flex-start; flex-direction: column; }
+    .locations-page .pagination-controls { width: 100%; justify-content: flex-end; }
+}
+@media (max-width: 440px) {
+    .locations-page .stat-grid {
+        gap: 8px;
+    }
+    .locations-page .stat-card {
+        min-height: 78px;
+        padding: 10px;
+    }
+    .locations-page .stat-icon {
+        width: 34px;
+        height: 34px;
+    }
+    .locations-page .stat-card strong {
+        font-size: 18px;
+    }
+}
+
+
+/* Standard ERP page heading alignment — matches Orders / Products. */
+.locations-page .page-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+}
+.locations-page .page-heading {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+}
+.locations-page .breadcrumb {
+    margin: 0 0 8px;
+    line-height: 1.2;
+}
+.locations-page .title-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.locations-page .page-title-icon {
+    width: 42px;
+    height: 42px;
+    flex: 0 0 42px;
+    border-radius: 12px;
+}
+.locations-page .title-row h1 {
+    font-size: 24px;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+}
+.locations-page .title-row p {
+    margin-top: 5px;
+    font-size: 12px;
+    line-height: 1.5;
+}
+@media (max-width: 760px) {
+    .locations-page .page-header {
+        align-items: stretch;
+        flex-direction: column;
+    }
+    .locations-page .page-header-actions,
+    .locations-page .page-header-actions .access-btn {
+        width: 100%;
+    }
+}
+@media (max-width: 560px) {
+    .locations-page .page-title-icon {
+        width: 40px;
+        height: 40px;
+        flex-basis: 40px;
+    }
+    .locations-page .title-row h1 {
+        font-size: 21px;
+    }
+}
+
 </style>

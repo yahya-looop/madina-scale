@@ -347,22 +347,22 @@ onMounted(() => {
             <!-- =========================================================
         PAGE HEADER
         ========================================================= -->
-            <header class="page-header">
-                <div class="page-header-copy">
-                    <nav class="page-breadcrumb" aria-label="Breadcrumb">
+            <header class="users-page-header">
+                <div class="users-page-heading">
+                    <nav class="users-breadcrumb" aria-label="Breadcrumb">
                         <span>Identity &amp; Access</span>
                         <AppIcon
                             name="chevron-right"
                             :size="12"
                             class="breadcrumb-icon"
                         />
-                        <span class="is-current"> Users </span>
+                        <span class="is-current">Users</span>
                     </nav>
-                    <div class="page-title-row">
-                        <div class="page-title-icon" aria-hidden="true">
-                            <AppIcon name="users" :size="21" />
+                    <div class="users-title-row">
+                        <div class="users-title-icon" aria-hidden="true">
+                            <AppIcon name="users" :size="22" />
                         </div>
-                        <div>
+                        <div class="users-title-copy">
                             <h1>User Management</h1>
                             <p>
                                 Manage platform users, account status and
@@ -371,7 +371,7 @@ onMounted(() => {
                         </div>
                     </div>
                 </div>
-                <div class="header-actions">
+                <div class="users-header-actions">
                     <button
                         class="btn btn-secondary"
                         type="button"
@@ -412,40 +412,53 @@ onMounted(() => {
             <!-- =========================================================
         STATISTICS
         ========================================================= -->
-            <section class="stat-grid" aria-label="User statistics">
-                <article class="stat-card">
-                    <div class="stat-icon">
-                        <AppIcon name="users" :size="17" />
-                    </div>
-                    <div>
+            <section class="users-stats-grid" aria-label="User statistics">
+                <article class="users-stat-card users-stat-total">
+                    <div class="users-stat-content">
                         <span>Total users</span>
                         <strong>{{ totalUsers }}</strong>
+                        <small>Accounts in this workspace</small>
+                    </div>
+                    <div class="users-stat-icon">
+                        <AppIcon name="users" :size="19" />
                     </div>
                 </article>
-                <article class="stat-card">
-                    <div class="stat-icon active">
-                        <AppIcon name="check" :size="17" />
-                    </div>
-                    <div>
-                        <span>Active</span>
+                <article class="users-stat-card users-stat-active">
+                    <div class="users-stat-content">
+                        <span>Active users</span>
                         <strong>{{ activeUsers }}</strong>
+                        <small>Accounts with active access</small>
+                    </div>
+                    <div class="users-stat-icon">
+                        <AppIcon name="check" :size="19" />
                     </div>
                 </article>
-                <article class="stat-card">
-                    <div class="stat-icon inactive">
-                        <AppIcon name="lock" :size="17" />
-                    </div>
-                    <div>
-                        <span>Inactive</span>
+                <article class="users-stat-card users-stat-inactive">
+                    <div class="users-stat-content">
+                        <span>Inactive users</span>
                         <strong>{{ inactiveUsers }}</strong>
+                        <small>Accounts currently disabled</small>
+                    </div>
+                    <div class="users-stat-icon">
+                        <AppIcon name="lock" :size="19" />
                     </div>
                 </article>
             </section>
             <!-- =========================================================
         USERS WORKSPACE
         ========================================================= -->
-            <section class="workspace-card" aria-labelledby="users-table-title">
-                <h2 id="users-table-title" class="sr-only">User list</h2>
+            <section class="workspace-card users-directory-card" aria-labelledby="users-table-title">
+                <div class="users-directory-header">
+                    <div class="users-directory-copy">
+                        <span class="users-section-eyebrow">IDENTITY &amp; ACCESS</span>
+                        <h2 id="users-table-title">User Directory</h2>
+                        <p>Search accounts, review assigned roles and manage user access.</p>
+                    </div>
+                    <div class="users-directory-count" aria-live="polite">
+                        <strong>{{ filteredUsers.length }}</strong>
+                        <span>of {{ totalUsers }} users</span>
+                    </div>
+                </div>
                 <!-- Toolbar -->
                 <div class="toolbar">
                     <label class="search-field">
@@ -1548,4 +1561,617 @@ tbody tr:hover {
         transition: none !important;
     }
 }
+
+/* =====================================================================
+   USER MANAGEMENT — refreshed ERP directory design
+   Presentation-only styles. Existing API, filters and row actions remain.
+   ===================================================================== */
+.users-page {
+    --users-green: var(--primary, #079b70);
+    --users-line: var(--border, #e7ebef);
+    --users-muted: var(--text-tertiary, #87919e);
+    min-width: 0;
+}
+.users-page-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 24px;
+    margin: 0 0 20px;
+}
+.users-page-heading {
+    min-width: 0;
+}
+.users-breadcrumb {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 9px;
+    color: var(--text-tertiary, #8993a0);
+    font-size: 11px;
+    font-weight: 650;
+    line-height: 1.3;
+}
+.users-breadcrumb .is-current {
+    color: var(--text-secondary, #596573);
+}
+.users-title-row {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    min-width: 0;
+}
+.users-title-icon {
+    display: inline-flex;
+    width: 48px;
+    height: 48px;
+    flex: 0 0 48px;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid color-mix(in srgb, var(--users-green) 20%, var(--users-line));
+    border-radius: 14px;
+    color: var(--users-green);
+    background: color-mix(in srgb, var(--users-green) 9%, var(--surface, #fff));
+    box-shadow: 0 7px 20px color-mix(in srgb, var(--users-green) 8%, transparent);
+}
+.users-title-copy {
+    min-width: 0;
+}
+.users-title-copy h1 {
+    margin: 0;
+    color: var(--text-primary, #17202a);
+    font-size: clamp(22px, 2vw, 25px);
+    font-weight: 760;
+    line-height: 1.16;
+    letter-spacing: -0.035em;
+}
+.users-title-copy p {
+    max-width: 650px;
+    margin: 5px 0 0;
+    color: var(--text-secondary, #687383);
+    font-size: 12px;
+    line-height: 1.55;
+}
+.users-header-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 9px;
+}
+.users-header-actions .btn {
+    min-height: 42px;
+    padding-inline: 15px;
+    border-radius: 10px;
+}
+.users-header-actions .btn-primary {
+    color: #fff;
+    background: var(--users-green);
+}
+.users-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 18px;
+}
+.users-stat-card {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    min-height: 112px;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    overflow: hidden;
+    padding: 17px 18px 15px;
+    border: 1px solid var(--users-line);
+    border-radius: 15px;
+    background: var(--surface, #fff);
+    box-shadow: 0 5px 18px rgb(15 23 42 / 3%);
+    transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+.users-stat-card::after {
+    position: absolute;
+    right: -23px;
+    bottom: -43px;
+    width: 104px;
+    height: 104px;
+    border: 1px solid color-mix(in srgb, currentColor 9%, transparent);
+    border-radius: 50%;
+    content: '';
+    pointer-events: none;
+}
+.users-stat-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 26px rgb(15 23 42 / 6%);
+}
+.users-stat-content {
+    display: grid;
+    min-width: 0;
+    gap: 4px;
+}
+.users-stat-content > span {
+    color: var(--text-secondary, #7a8491);
+    font-size: 12px;
+    font-weight: 650;
+}
+.users-stat-content strong {
+    color: var(--text-primary, #17202a);
+    font-size: 25px;
+    font-weight: 780;
+    line-height: 1.1;
+    letter-spacing: -0.035em;
+    font-variant-numeric: tabular-nums;
+}
+.users-stat-content small {
+    color: var(--text-tertiary, #929ba6);
+    font-size: 11px;
+    line-height: 1.35;
+}
+.users-stat-icon {
+    display: grid;
+    width: 42px;
+    height: 42px;
+    flex: 0 0 42px;
+    place-items: center;
+    border: 1px solid transparent;
+    border-radius: 12px;
+}
+.users-stat-total .users-stat-icon {
+    color: #2874d8;
+    border-color: #e0ebfc;
+    background: #eff6ff;
+}
+.users-stat-active .users-stat-icon {
+    color: #079b70;
+    border-color: #d9f2e7;
+    background: #ecfbf4;
+}
+.users-stat-inactive .users-stat-icon {
+    color: #b7791f;
+    border-color: #f5e9ce;
+    background: #fff8e9;
+}
+.users-directory-card {
+    border-radius: 16px;
+}
+.users-directory-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 19px 18px 16px;
+    border-bottom: 1px solid var(--users-line);
+    background: var(--surface, #fff);
+}
+.users-directory-copy {
+    min-width: 0;
+}
+.users-section-eyebrow {
+    display: inline-block;
+    margin-bottom: 5px;
+    color: var(--users-green);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: .075em;
+}
+.users-directory-copy h2 {
+    margin: 0;
+    color: var(--text-primary, #17202a);
+    font-size: 16px;
+    font-weight: 760;
+    letter-spacing: -.02em;
+}
+.users-directory-copy p {
+    margin: 4px 0 0;
+    color: var(--text-secondary, #7b8794);
+    font-size: 11px;
+    line-height: 1.45;
+}
+.users-directory-count {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: baseline;
+    gap: 5px;
+    padding: 8px 11px;
+    border: 1px solid color-mix(in srgb, var(--users-green) 15%, var(--users-line));
+    border-radius: 999px;
+    color: var(--text-secondary, #697585);
+    background: color-mix(in srgb, var(--users-green) 5%, var(--surface, #fff));
+    font-size: 11px;
+}
+.users-directory-count strong {
+    color: var(--users-green);
+    font-size: 13px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+.users-directory-card .toolbar {
+    padding: 13px 17px;
+    background: var(--surface-muted, #fbfcfd);
+}
+.users-directory-card .search-field {
+    width: min(560px, 100%);
+    height: 42px;
+    border-radius: 10px;
+    background: var(--surface, #fff);
+}
+.users-directory-card .toolbar select {
+    min-width: 155px;
+    height: 42px;
+    border-radius: 10px;
+}
+.users-directory-card .table-wrap {
+    max-width: 100%;
+}
+.users-directory-card table {
+    min-width: 880px;
+}
+.users-directory-card thead th {
+    padding-top: 13px;
+    padding-bottom: 13px;
+    background: var(--surface-muted, #f4f7fa);
+}
+.users-directory-card tbody td {
+    padding-top: 14px;
+    padding-bottom: 14px;
+}
+.users-directory-card .table-footer {
+    background: var(--surface-muted, #fbfcfd);
+}
+@media (max-width: 900px) {
+    .users-page-header {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 15px;
+    }
+    .users-header-actions {
+        width: 100%;
+    }
+    .users-header-actions .btn {
+        flex: 1 1 0;
+    }
+    .users-stats-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media (max-width: 620px) {
+    .users-title-icon {
+        width: 42px;
+        height: 42px;
+        flex-basis: 42px;
+    }
+    .users-title-copy h1 {
+        font-size: 21px;
+    }
+    .users-title-copy p {
+        font-size: 11px;
+    }
+    .users-stats-grid {
+        grid-template-columns: 1fr;
+        gap: 10px;
+    }
+    .users-stat-card {
+        min-height: 96px;
+        padding: 14px 15px;
+    }
+    .users-directory-header {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 10px;
+        padding: 16px 14px 13px;
+    }
+    .users-directory-card .toolbar {
+        padding: 12px;
+    }
+    .users-directory-card .search-field,
+    .users-directory-card .toolbar select {
+        width: 100%;
+    }
+    .users-directory-card .toolbar-actions {
+        width: 100%;
+    }
+    .users-directory-card .toolbar-actions .btn {
+        justify-content: center;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .users-stat-card {
+        transition: none;
+    }
+    .users-stat-card:hover {
+        transform: none;
+    }
+}
+
+/* =====================================================================
+   USER MANAGEMENT — refined KPI + directory finish
+   Removes decorative circular artwork and gives the directory a clearer,
+   more structured register layout. Data and interactions remain untouched.
+   ===================================================================== */
+.users-stat-card {
+    min-height: 116px;
+    align-items: center;
+    padding: 18px 19px;
+    border-radius: 14px;
+    box-shadow: 0 3px 12px rgb(15 23 42 / 2.5%);
+}
+.users-stat-card::after {
+    display: none;
+    content: none;
+}
+.users-stat-card::before {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 3px;
+    border-radius: 14px 0 0 14px;
+    background: var(--users-accent, var(--users-green));
+    content: '';
+    opacity: .9;
+}
+.users-stat-total {
+    --users-accent: #3979d8;
+}
+.users-stat-active {
+    --users-accent: #079b70;
+}
+.users-stat-inactive {
+    --users-accent: #c58a2b;
+}
+.users-stat-content {
+    gap: 6px;
+    padding-left: 2px;
+}
+.users-stat-content > span {
+    color: var(--text-secondary, #697586);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .005em;
+}
+.users-stat-content strong {
+    font-size: clamp(25px, 2.2vw, 29px);
+    line-height: 1;
+}
+.users-stat-content small {
+    margin-top: 1px;
+    font-size: 11px;
+}
+.users-stat-icon {
+    width: 40px;
+    height: 40px;
+    flex-basis: 40px;
+    border-radius: 11px;
+}
+.users-stat-card:hover {
+    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--users-accent, var(--users-green)) 22%, var(--users-line));
+    box-shadow: 0 8px 20px rgb(15 23 42 / 5%);
+}
+.users-directory-card {
+    overflow: hidden;
+    border: 1px solid var(--users-line);
+    border-radius: 15px;
+    box-shadow: 0 4px 18px rgb(15 23 42 / 2.5%);
+}
+.users-directory-header {
+    align-items: center;
+    padding: 20px 20px 17px;
+    background: var(--surface, #fff);
+}
+.users-section-eyebrow {
+    margin-bottom: 6px;
+    font-size: 10px;
+    letter-spacing: .09em;
+}
+.users-directory-copy h2 {
+    font-size: 17px;
+    letter-spacing: -.025em;
+}
+.users-directory-copy p {
+    margin-top: 5px;
+    font-size: 12px;
+}
+.users-directory-count {
+    padding: 9px 12px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 650;
+}
+.users-directory-count strong {
+    font-size: 14px;
+}
+.users-directory-card .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 13px 18px;
+    border-bottom: 1px solid var(--users-line);
+    background: var(--surface-muted, #f8fafc);
+}
+.users-directory-card .search-field {
+    width: min(620px, 100%);
+    height: 43px;
+    border: 1px solid var(--users-line);
+    border-radius: 10px;
+    box-shadow: none;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.users-directory-card .search-field:focus-within {
+    border-color: color-mix(in srgb, var(--users-green) 55%, var(--users-line));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--users-green) 10%, transparent);
+}
+.users-directory-card .toolbar select {
+    min-width: 165px;
+    height: 43px;
+    border: 1px solid var(--users-line);
+    border-radius: 10px;
+    background-color: var(--surface, #fff);
+}
+.users-directory-card .table-wrap {
+    padding: 0;
+    overflow-x: auto;
+    background: var(--surface, #fff);
+}
+.users-directory-card table {
+    width: 100%;
+    min-width: 900px;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+.users-directory-card thead th {
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--users-line);
+    color: var(--text-tertiary, #7d8896);
+    background: var(--surface-muted, #f5f7fa);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: .065em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+.users-directory-card tbody td {
+    padding: 13px 16px;
+    border-bottom: 1px solid color-mix(in srgb, var(--users-line) 78%, transparent);
+    color: var(--text-secondary, #596573);
+    font-size: 12px;
+    vertical-align: middle;
+}
+.users-directory-card tbody tr:last-child td {
+    border-bottom: 0;
+}
+.users-directory-card tbody tr:not(:has(.empty-state)) {
+    transition: background-color 140ms ease;
+}
+.users-directory-card tbody tr:not(:has(.empty-state)):hover td {
+    background: color-mix(in srgb, var(--users-green) 3.5%, var(--surface, #fff));
+}
+.users-directory-card .user-cell {
+    gap: 11px;
+    width: 100%;
+}
+.users-directory-card .avatar {
+    width: 40px;
+    height: 40px;
+    flex-basis: 40px;
+    border: 1px solid color-mix(in srgb, var(--users-green) 15%, var(--users-line));
+    border-radius: 12px;
+    font-size: 11px;
+}
+.users-directory-card .user-copy {
+    gap: 4px;
+}
+.users-directory-card .user-copy strong {
+    font-size: 12px;
+    font-weight: 750;
+}
+.users-directory-card .user-copy small {
+    font-size: 11px;
+}
+.users-directory-card .status-badge {
+    min-height: 25px;
+    padding: 5px 9px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font-size: 10px;
+    letter-spacing: .01em;
+}
+.users-directory-card .status-badge.active {
+    border-color: #d8eee4;
+    background: #eff9f4;
+}
+.users-directory-card .status-badge.inactive {
+    border-color: #f1e4c9;
+    background: #fff9ed;
+}
+.users-directory-card .roles-cell {
+    min-width: 180px;
+    gap: 5px;
+}
+.users-directory-card .role-chip,
+.users-directory-card .role-more {
+    min-height: 26px;
+    padding: 0 9px;
+    border-radius: 7px;
+    font-size: 10px;
+    font-weight: 650;
+}
+.users-directory-card .last-login-time,
+.users-directory-card .date-cell {
+    color: var(--text-secondary, #596573);
+    font-size: 11px;
+    font-weight: 650;
+    white-space: nowrap;
+}
+.users-directory-card .last-login-ip {
+    margin-top: 3px;
+    color: var(--text-tertiary, #929ba6);
+    font-size: 10px;
+}
+.users-directory-card .row-actions {
+    justify-content: flex-end;
+    gap: 6px;
+}
+.users-directory-card .icon-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: var(--surface, #fff);
+}
+.users-directory-card .icon-btn:hover {
+    color: var(--users-green);
+    border-color: color-mix(in srgb, var(--users-green) 30%, var(--users-line));
+    background: color-mix(in srgb, var(--users-green) 5%, var(--surface, #fff));
+}
+.users-directory-card .table-footer {
+    padding: 12px 18px;
+    border-top: 1px solid var(--users-line);
+    color: var(--text-tertiary, #7d8896);
+    font-size: 11px;
+}
+@media (max-width: 900px) {
+    .users-stat-card {
+        min-height: 108px;
+    }
+    .users-directory-card .toolbar {
+        align-items: stretch;
+    }
+}
+@media (max-width: 620px) {
+    .users-stat-card {
+        min-height: 94px;
+        padding: 14px 15px;
+    }
+    .users-stat-content strong {
+        font-size: 25px;
+    }
+    .users-directory-header {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 12px;
+        padding: 16px 14px;
+    }
+    .users-directory-count {
+        align-self: flex-start;
+    }
+    .users-directory-card .toolbar {
+        flex-direction: column;
+        padding: 12px;
+    }
+    .users-directory-card .search-field,
+    .users-directory-card .toolbar select {
+        width: 100%;
+        min-width: 0;
+    }
+    .users-directory-card .toolbar-actions {
+        width: 100%;
+        flex-wrap: wrap;
+    }
+    .users-directory-card .toolbar-actions select {
+        flex: 1 1 160px;
+    }
+    .users-directory-card .table-wrap {
+        overscroll-behavior-x: contain;
+    }
+}
+
 </style>
