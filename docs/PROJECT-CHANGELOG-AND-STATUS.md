@@ -80,6 +80,8 @@ e377c3e  2026-12-17  Update: API & analytics system
 - Inbox UI was reworked for customer website support and private team conversations, including conversation list, chat area and customer/session details.
 - Website Management page headers were standardized to the Orders Management header pattern; Banner Management cards/content received a separate visual update.
 - The SEO page is being upgraded to a live metadata audit and crawl-resource workspace. This 23 December source update adds the SEO overview API, live audit metrics/table, duplicate-menu cleanup and a focused regression test. Its integration tests/build remain to be run in the user's environment.
+- Dashboard now has a permission-aware Business Overview layout with selectable reporting periods, database-backed gross-sales/order KPIs, previous-period comparisons, fulfillment and returning-customer indicators, lifetime business history, sales-channel mix, costed fulfilled-line gross-profit context, posted-ledger cash/receivables/payables, procurement commitments/invoice aging, shipment health and sales return/refund status. Section visibility and quick actions follow ERP module permissions; location-scoped datasets reuse the existing location access service. Traffic/conversion/ROAS remain explicitly unavailable until their measurement sources are connected.
+
 
 These are UI and source changes; visual browser acceptance must still be performed at desktop and mobile breakpoints.
 
@@ -136,6 +138,30 @@ Then open `/backend/seo` and verify:
 After backend checks, run the root ERP/Vite production build using the root scripts and supported local dependencies. For Storefront changes, separately run `npm run typecheck` and `npm run build` from `storefront/`.
 
 **Validation status for this archive:** this review workspace deliberately omitted `vendor/` and `node_modules/`; the changed PHP files can be syntax-checked here, but Pest, database migration/seeder behavior, Inertia browser UI and production frontend build have not been run against the user's local environment. Do not report these as passed until actual output is available.
+
+## 5A. Dashboard update — 23 December 2026
+
+Changed source:
+- `app/Services/DashboardService.php`
+- `resources/js/pages/Dashboard.vue`
+- `resources/js/components/dashboard/KpiCard.vue`
+- `resources/js/config/dashboard.ts`
+- `tests/Feature/DashboardTest.php`
+
+The dashboard update is additive and does not introduce a new table or migration. It uses existing order, item-cost, inventory, customer, ledger, procurement, shipment and calendar data. Permission checks are applied server-side before returning module-specific data, with corresponding UI sections and quick actions hidden for roles without the relevant view/create permissions.
+
+Validation performed in the review workspace:
+- PHP syntax checks passed for `DashboardService.php` and `DashboardTest.php`.
+- `vue-tsc --noEmit` reported no diagnostics in `Dashboard.vue`, `KpiCard.vue` or `dashboard.ts`; it still reports 12 diagnostics in the existing Reports page.
+- `git diff --check` passed.
+- Pest could not start in this Linux review container because PHP extensions `dom`, `mbstring` and `xml` are unavailable.
+- Vite production build could not run because the archive's installed Rolldown dependencies do not contain the Linux native binding. Rebuild dependencies on the user's supported Windows/Node environment before production build.
+
+Release gates:
+1. Run the focused Dashboard feature tests and full backend suite on the local Windows/PostgreSQL environment.
+2. Run Pint and the root ERP frontend typecheck/build with supported local dependencies.
+3. Verify restricted roles and Sales, Inventory, Finance, Procurement and Marketing roles, including users assigned to multiple locations.
+4. Reconcile finance balances, costed fulfilled-line metrics and supplier outstanding balances against their source module pages before production use.
 
 ## 6. General next work order
 

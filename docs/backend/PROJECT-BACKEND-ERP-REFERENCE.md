@@ -145,6 +145,38 @@ tracking_code,invoice_reference,gross_cod,delivery_charge,cod_fee,return_charge,
 - Posted journals are immutable; corrections use reversals/adjustments.
 - Order allocations and refund balances cannot exceed verified paid amounts.
 
+## 5A. Executive Dashboard and role-aware business intelligence
+
+`GET /backend/dashboard` renders the Inertia `Dashboard` page through `DashboardController` and `DashboardService`. The dashboard remains a read-only reporting surface; operational records continue to be created and changed through their module workflows.
+
+### Data and reporting rules
+
+- Reporting ranges are `7`, `30`, `90` days and year-to-date. Current-period sales figures are compared with the immediately preceding period of equal length.
+- Gross sales (order grand total), valid order count, distinct purchasing customers, average order value, order status, daily trend, sales channels, recent orders and top products are sourced from `sales_orders` and `sales_order_items`, scoped to locations visible to the signed-in user.
+- Lifetime business history uses all valid, location-visible orders and reports gross order value and is independent of the selected reporting period.
+- Returning customers are customers with a valid order in the selected period and at least one earlier valid order.
+- Fulfillment rate is delivered/completed orders divided by valid orders in the selected period.
+- Product economics use `fulfilled_cost_quantity` and `fulfilled_cost_value` snapshots only. Gross profit/margin are explicitly limited to costed fulfilled order lines; they are not a substitute for the full-period accounting P&L.
+- Inventory indicators use `inventory_stocks` and the user's location scope.
+- Sales returns and refunds use location-scoped `sales_returns` records and require `system.sales_returns.view`. Finance snapshot uses posted journal entries and chart-of-account codes `1000`, `1010`, `1020`, `1100`, and `2000` for cash/bank, receivables and payables.
+- Procurement health uses open purchase orders and supplier invoices outstanding; shipment health uses `sales_order_shipments`.
+- Traffic, product views, conversion and paid marketing ROAS remain unavailable unless reliable tracking/attribution sources are connected. No sample traffic or fabricated campaign data is rendered.
+
+### Role and data visibility
+
+Dashboard sections and quick actions are controlled by the same module permissions used elsewhere in the ERP: orders, customers, products, inventory, finance, procurement, marketing, shipping and reports. Sales data is not returned to users without `system.orders.view`; product and inventory data are separately gated. Finance and procurement summaries require their respective view permissions. Order, item, inventory, finance and procurement queries are location-scoped where their underlying records carry location ownership.
+
+### Current dashboard UI
+
+The Dashboard page now includes a business overview header with reporting-period control and refresh, role context, priority tasks, permission-aware KPI cards, sales/order analytics, order distribution, top products, recent orders, inventory health, customer growth, lifetime history, sales-channel performance, costed fulfilled-line economics, posted-ledger finance balances, procurement health and delivery operations. Sections collapse according to the user's active module permissions.
+
+### Dashboard verification gates
+
+- Run `tests/Feature/DashboardTest.php` after installing the project's required PHP extensions.
+- Run `npm run types:check` and `npm run build` from the project root with the supported Node version and platform-specific optional dependencies installed.
+- Validate representative roles (Sales, Inventory, Finance, Procurement, Marketing and a restricted role), users with one and multiple locations, empty datasets, and non-empty ledger/order histories.
+- Reconcile dashboard totals against Orders, Inventory, Finance, Procurement and Shipping pages before production sign-off.
+
 ## 6. Website Management and SEO — current implementation
 
 ### CMS page model and editor

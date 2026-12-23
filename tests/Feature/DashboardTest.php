@@ -208,3 +208,73 @@ test('view-only permissions do not grant dashboard management capabilities', fun
             ->where('capabilities.canViewReports', true),
     );
 });
+
+
+test('dashboard hides sales and inventory metrics when the user lacks those module permissions', function () {
+    $user = User::factory()->create(['status' => 'active']);
+
+    $response = $this->actingAs($user)->get(route('dashboard'));
+
+    $response->assertSuccessful();
+    $response->assertInertia(fn (Assert $page) => $page
+        ->component('Dashboard')
+        ->where('capabilities.canViewOrders', false)
+        ->where('capabilities.canViewInventory', false)
+        ->where('dashboard.summary.revenue', 0)
+        ->where('dashboard.summary.orders', 0)
+        ->where('dashboard.inventory.stock_records', 0)
+        ->has('dashboard.top_products', 0)
+        ->has('dashboard.recent_orders', 0)
+    );
+});
+
+test('dashboard exposes module-specific metrics only when the corresponding permissions are assigned', function () {
+    $user = User::factory()->create(['status' => 'active']);
+
+    assignDashboardPermissions($user, [
+        'system.orders.view',
+        'system.products.view',
+        'system.inventory.view',
+        'system.finance.view',
+        'system.procurement.view',
+    ]);
+
+    $response = $this->actingAs($user)->get(route('dashboard'));
+
+    $response->assertSuccessful();
+    $response->assertInertia(fn (Assert $page) => $page
+        ->component('Dashboard')
+        ->where('capabilities.canViewOrders', true)
+        ->where('capabilities.canViewProducts', true)
+        ->where('capabilities.canViewInventory', true)
+        ->where('capabilities.canViewFinance', true)
+        ->where('capabilities.canViewProcurement', true)
+        ->has('dashboard.business_history')
+        ->has('dashboard.fulfillment')
+        ->has('dashboard.finance')
+        ->has('dashboard.procurement')
+    );
+});
+
+test('dashboard exposes detailed delivery operations metrics only to shipping viewers', function () {
+    $user = User::factory()->create(['status' => 'active']);
+
+    assignDashboardPermissions($user, ['system.shipping.view']);
+
+    $response = $this->actingAs($user)->get(route('dashboard'));
+
+    $response->assertSuccessful();
+    $response->assertInertia(fn (Assert $page) => $page
+        ->component('Dashboard')
+        ->where('capabilities.canViewShipping', true)
+        ->where('dashboard.shipping.total_in_period', 0)
+        ->where('dashboard.shipping.active_shipments', 0)
+        ->where('dashboard.shipping.pending_dispatch', 0)
+        ->where('dashboard.shipping.delivery_success_rate', null)
+        ->has('dashboard.shipping.status_breakdown', 0)
+        ->has('dashboard.shipping.courier_performance', 0)
+        ->has('dashboard.shipping.location_performance', 0)
+        ->has('dashboard.shipping.recent_shipments', 0)
+    );
+});
+

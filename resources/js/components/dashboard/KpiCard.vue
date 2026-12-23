@@ -11,14 +11,14 @@ const emit = defineEmits<{ select: [] }>();
         <div class="kpi-head">
             <span class="kpi-icon" :class="`tone-${kpi.tone}`"
                 ><Icon :name="kpi.icon" :size="20" /></span
-            ><button class="card-dots"><Icon name="dots" :size="18" /></button>
+            ><span class="card-dots" aria-hidden="true"><Icon name="dots" :size="18" /></span>
         </div>
         <p>{{ kpi.label }}</p>
         <strong>{{ kpi.value }}</strong>
         <div class="kpi-bottom">
             <span class="growth" :class="{ negative: !kpi.positive }"
-                >↗ {{ kpi.change }}</span
-            ><small>vs last 30 days</small
+                 >{{ kpi.change.includes('%') ? (kpi.positive ? '↗ ' : '↘ ') : '' }}{{ kpi.change }}</span
+            ><small>{{ kpi.comparisonLabel || comparisonLabel }}</small
             ><svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none">
                 <polyline
                     :points="
