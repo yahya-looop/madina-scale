@@ -45,6 +45,7 @@ use App\Http\Controllers\RoleController;
 use App\Http\Controllers\SalesOrderController;
 use App\Http\Controllers\SalesReturnController;
 use App\Http\Controllers\SettingsController;
+use App\Http\Controllers\SeoManagementController;
 use App\Http\Controllers\ShippingDeliveryController;
 use App\Http\Controllers\CourierProviderController;
 use App\Http\Controllers\CourierCodSettlementController;
@@ -458,6 +459,8 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::get('/cms/site-settings', [CmsSiteSettingsController::class, 'show'])->middleware('permission:system.content.view');
     Route::put('/cms/site-settings', [CmsSiteSettingsController::class, 'update'])->middleware('permission:system.content.update');
     Route::get('/cms/website-inventory', [\App\Http\Controllers\CmsWebsiteInventoryController::class, 'index'])->middleware('permission:system.content.view');
+    Route::get('/seo/overview', [SeoManagementController::class, 'overview'])->middleware('permission:system.seo.view');
+
     Route::get('/cms/pages/slug-suggestion', [CmsPageController::class, 'suggestSlug'])->middleware('permission:system.content.view');
     Route::get('/cms/pages', [CmsPageController::class, 'index'])->middleware('permission:system.content.view');
     Route::get('/cms/pages/{cmsPage}', [CmsPageController::class, 'show'])->middleware('permission:system.content.view');

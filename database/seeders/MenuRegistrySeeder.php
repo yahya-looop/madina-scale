@@ -59,7 +59,6 @@ class MenuRegistrySeeder extends Seeder
                 ['label' => 'Media Library', 'route' => '/backend/content/media', 'icon' => 'photo-plus', 'permission' => 'system.content.view', 'module' => 'content'],
                 ['label' => 'Banner Management', 'route' => '/backend/content/banners', 'icon' => 'photo-off', 'permission' => 'system.content.view', 'module' => 'content'],
                 ['label' => 'Reusable Sections', 'route' => '/backend/content/sections', 'icon' => 'stack-2', 'permission' => 'system.content.view', 'module' => 'content'],
-                ['label' => 'SEO Management', 'route' => '/backend/seo', 'icon' => 'scan-eye', 'permission' => 'system.seo.view', 'module' => 'seo'],
             ]],
             ['label' => 'Marketing', 'icon' => 'bell-ringing', 'module' => 'marketing', 'children' => [
                 ['label' => 'Marketing Overview', 'route' => '/backend/marketing', 'icon' => 'chart-dots', 'permission' => 'system.marketing.view', 'module' => 'marketing'],

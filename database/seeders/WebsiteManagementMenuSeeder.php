@@ -66,6 +66,13 @@ class WebsiteManagementMenuSeeder extends Seeder
             );
         }
 
+        // Remove legacy duplicate SEO entries created by MenuRegistrySeeder.
+        // The WebsiteManagementMenuSeeder is the single source of truth for this child.
+        $parent->children()
+            ->where('route', '/backend/seo')
+            ->where('key', '!=', 'content.content.seo-management')
+            ->delete();
+
         // Remove obsolete children from this system group only.
         $parent->children()->whereNotIn('key', $keepKeys)->delete();
     }

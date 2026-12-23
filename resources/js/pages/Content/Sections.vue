@@ -119,34 +119,27 @@ onMounted(load);
 <template>
     <ErpLayout
         ><div class="wrap order-master-page">
-            <header class="erp-page-header">
-                <div class="erp-page-heading">
-                    <nav class="erp-page-breadcrumb" aria-label="Breadcrumb">
-                        <span>Workspace</span><span aria-hidden="true">›</span
-                        ><span>Website Management</span
-                        ><span aria-hidden="true">›</span
-                        ><strong>Reusable Sections</strong>
+            <header class="wm-page-heading">
+                <div class="wm-heading-left">
+                    <nav class="wm-breadcrumb" aria-label="Breadcrumb">
+                        <span>Workspace</span><span aria-hidden="true">›</span>
+                        <span>Website Management</span><span aria-hidden="true">›</span>
+                        <strong>Reusable Sections</strong>
                     </nav>
-                    <div class="erp-page-title-line">
-                        <span class="erp-page-title-icon"
-                            ><Icon name="layout-grid" :size="20"
-                        /></span>
-                        <div>
-                            <small>WEBSITE MANAGEMENT</small>
+                    <div class="wm-heading-row">
+                        <span class="wm-heading-icon"><Icon name="layout-grid" :size="20" /></span>
+                        <div class="wm-heading-copy">
                             <h1>Reusable Content Sections</h1>
-                            <p>
-                                Create structured content blocks that can be
-                                reused across website pages.
-                            </p>
+                            <p>Create structured content blocks that can be reused across website pages.</p>
                         </div>
                     </div>
                 </div>
-                <button class="primary" @click="reset">
-                    ＋ Create section
+                <button class="primary wm-heading-action" @click="reset">
+                    <Icon name="plus" :size="16" /> Create section
                 </button>
             </header>
             <p v-if="error" class="error">{{ error }}</p>
-            <section class="list">
+            <section class="list cms-section-list">
                 <article v-for="s in rows" :key="s.id">
                     <div>
                         <strong>{{ s.name }}</strong
@@ -332,5 +325,155 @@ footer {
         align-items: flex-start;
         flex-direction: column;
     }
+}
+
+/* Consistent premium Website Management heading and section inventory */
+.wrap { min-width:0; }
+.cms-hero-header {
+  display:flex; align-items:center; justify-content:space-between; gap:22px;
+  padding:22px 24px; margin-bottom:22px; border:1px solid #e3ece8;
+  border-radius:20px; background:linear-gradient(135deg,#fff 0%,#f3fbf7 100%);
+  box-shadow:0 8px 26px rgba(15,55,42,.045);
+}
+.cms-heading-content { min-width:0; display:grid; gap:14px; }
+.cms-breadcrumb { display:flex; align-items:center; flex-wrap:wrap; gap:9px; color:#84918f; font-size:12px; font-weight:600; }
+.cms-breadcrumb strong { color:#334155; }
+.cms-title-line { display:flex; align-items:center; gap:16px; }
+.cms-title-line .erp-page-title-icon {
+  width:54px; height:54px; display:grid; place-items:center; flex:none;
+  border-radius:16px; color:#078b62; background:#e8f7f1; border:1px solid #ccebdd;
+}
+.cms-title-line h1 { margin:3px 0 5px; color:#172536; font-size:clamp(24px,2.1vw,31px); line-height:1.15; font-weight:780; letter-spacing:-.045em; }
+.cms-title-line p { margin:0; color:#718096; line-height:1.55; }
+.cms-header-action { min-height:46px; padding:0 18px; border-radius:12px; background:#079866; color:#fff; border-color:#079866; font-weight:750; box-shadow:0 7px 16px rgba(7,139,98,.16); transition:transform .18s,box-shadow .18s,background .18s; }
+.cms-header-action:hover { transform:translateY(-2px); background:#06734f; box-shadow:0 11px 22px rgba(7,139,98,.22); }
+.cms-header-action:focus-visible { outline:3px solid rgba(16,185,129,.25); outline-offset:3px; }
+.cms-section-list { overflow:hidden; border-color:#e3ebe8; border-radius:17px; box-shadow:0 6px 20px rgba(15,23,42,.04); }
+.cms-section-list article { padding:17px 19px; transition:background .18s; }
+.cms-section-list article:hover { background:#f8fcfa; }
+.cms-section-list article>div:first-child { display:grid; gap:5px; }
+.cms-section-list article strong { color:#1d2d3b; font-size:14px; }
+.cms-section-list article code { width:max-content; max-width:100%; margin:0; color:#087a58; background:#edf8f3; overflow-wrap:anywhere; }
+.cms-section-list article small { color:#7b8a85; font-size:11px; }
+.cms-section-list article>div:last-child { display:flex; gap:8px; }
+.cms-section-list article button { border-radius:9px; transition:background .16s,border-color .16s,color .16s,transform .16s; }
+.cms-section-list article button:hover { transform:translateY(-1px); border-color:#a9d7c4; color:#087a58; background:#f2faf6; }
+.cms-section-list article button.danger:hover { color:#b42318; border-color:#efc3bf; background:#fff4f2; }
+.cms-section-list .empty { padding:54px 20px; color:#718096; }
+@media(max-width:760px) {
+  .cms-hero-header { align-items:flex-start; flex-direction:column; padding:18px; border-radius:16px; }
+  .cms-title-line { align-items:flex-start; gap:12px; }
+  .cms-title-line .erp-page-title-icon { width:46px; height:46px; border-radius:14px; }
+  .cms-header-action { width:100%; justify-content:center; }
+  .cms-section-list article { align-items:flex-start; flex-direction:column; }
+}
+
+
+/* Shared Website Management page-heading standard, aligned with Orders Management */
+.wm-page-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  width: 100%;
+  min-width: 0;
+  margin: 0 0 22px;
+  padding: 4px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.wm-heading-left {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.wm-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  color: #89939f;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.wm-breadcrumb strong { color: #596575; font-weight: 700; }
+.wm-heading-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.wm-heading-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 50px;
+  width: 50px;
+  height: 50px;
+  border: 1px solid #d8eee5;
+  border-radius: 14px;
+  color: #079866;
+  background: #eaf8f2;
+}
+.wm-heading-copy { min-width: 0; }
+.wm-heading-copy h1 {
+  margin: 0 0 5px;
+  color: #172536;
+  font-size: clamp(23px, 2vw, 29px);
+  line-height: 1.16;
+  font-weight: 760;
+  letter-spacing: -.045em;
+}
+.wm-heading-copy p {
+  margin: 0;
+  color: #788493;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.wm-heading-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 18px;
+  border: 1px solid #079866;
+  border-radius: 11px;
+  background: #079866;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 5px 13px rgba(7, 152, 102, .14);
+  cursor: pointer;
+  transition: transform .18s ease, background .18s ease, box-shadow .18s ease;
+}
+.wm-heading-action:hover {
+  transform: translateY(-1px);
+  background: #087e57;
+  box-shadow: 0 8px 18px rgba(7, 126, 87, .2);
+}
+.wm-heading-action:focus-visible {
+  outline: 3px solid rgba(16, 185, 129, .25);
+  outline-offset: 3px;
+}
+@media (max-width: 760px) {
+  .wm-page-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+  .wm-heading-left { gap: 11px; }
+  .wm-heading-row { align-items: flex-start; gap: 11px; }
+  .wm-heading-icon { flex-basis: 44px; width: 44px; height: 44px; border-radius: 12px; }
+  .wm-heading-copy h1 { font-size: 23px; }
+  .wm-heading-copy p { font-size: 13px; }
+  .wm-heading-action { width: 100%; min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wm-heading-action { transition: none; }
 }
 </style>

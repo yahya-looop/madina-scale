@@ -577,23 +577,24 @@ onMounted(load);
 <template>
   <ErpLayout
     ><div class="cms-page order-master-page">
-      <header class="page-head erp-page-header">
-        <div class="erp-page-heading">
-          <nav class="erp-page-breadcrumb" aria-label="Breadcrumb">
-            <span>Workspace</span><span aria-hidden="true">›</span
-            ><span>Website Management</span><span aria-hidden="true">›</span
-            ><strong>Content Pages</strong>
+      <header class="wm-page-heading">
+        <div class="wm-heading-left">
+          <nav class="wm-breadcrumb" aria-label="Breadcrumb">
+            <span>Workspace</span><span aria-hidden="true">›</span>
+            <span>Website Management</span><span aria-hidden="true">›</span>
+            <strong>Content Pages</strong>
           </nav>
-          <div class="erp-page-title-line">
-            <span class="erp-page-title-icon"><Icon name="cms" :size="20" /></span>
-            <div>
-              <p class="eyebrow">WEBSITE MANAGEMENT</p>
+          <div class="wm-heading-row">
+            <span class="wm-heading-icon"><Icon name="cms" :size="20" /></span>
+            <div class="wm-heading-copy">
               <h1>Content Management</h1>
-              <p class="muted">Create, edit and publish pages for the public website.</p>
+              <p>Create, edit and publish pages for the public website.</p>
             </div>
           </div>
         </div>
-        <button class="primary" @click="createPage">＋ Create page</button>
+        <button class="primary wm-heading-action" @click="createPage">
+          <Icon name="plus" :size="16" /> Create page
+        </button>
       </header>
       <div class="intro-strip">
         <div>
@@ -2030,5 +2031,153 @@ td {
     width: 100%;
     justify-content: space-between;
   }
+}
+
+/* Premium Website Management page heading */
+.cms-hero-header {
+  display:flex; align-items:center; justify-content:space-between; gap:22px;
+  padding:22px 24px; margin-bottom:22px; border:1px solid #e3ece8;
+  border-radius:20px; background:linear-gradient(135deg,#fff 0%,#f3fbf7 100%);
+  box-shadow:0 8px 26px rgba(15,55,42,.045);
+}
+.cms-hero-header .erp-page-heading { min-width:0; display:grid; gap:14px; }
+.cms-hero-header .erp-page-breadcrumb {
+  display:flex; align-items:center; flex-wrap:wrap; gap:9px;
+  color:#84918f; font-size:12px; font-weight:600;
+}
+.cms-hero-header .erp-page-breadcrumb strong { color:#334155; }
+.cms-hero-header .erp-page-title-line { display:flex; align-items:center; gap:16px; }
+.cms-hero-header .erp-page-title-icon {
+  width:54px; height:54px; display:grid; place-items:center; flex:none;
+  border-radius:16px; color:#078b62; background:#e8f7f1; border:1px solid #ccebdd;
+}
+.cms-hero-header h1 {
+  margin:3px 0 5px; color:#172536; font-size:clamp(24px,2.1vw,31px);
+  line-height:1.15; font-weight:780; letter-spacing:-.045em;
+}
+.cms-hero-header .muted { margin:0; color:#718096; line-height:1.55; }
+.cms-hero-header .primary {
+  flex:none; min-height:46px; padding:0 18px; border-radius:12px;
+  box-shadow:0 7px 16px rgba(7,139,98,.16);
+  transition:transform .18s ease,box-shadow .18s ease,background .18s ease;
+}
+.cms-hero-header .primary:hover {
+  transform:translateY(-2px); background:#06734f; box-shadow:0 11px 22px rgba(7,139,98,.22);
+}
+.cms-hero-header .primary:focus-visible { outline:3px solid rgba(16,185,129,.25); outline-offset:3px; }
+@media(max-width:760px) {
+  .cms-hero-header { align-items:flex-start; flex-direction:column; padding:18px; border-radius:16px; }
+  .cms-hero-header .erp-page-title-line { align-items:flex-start; gap:12px; }
+  .cms-hero-header .erp-page-title-icon { width:46px; height:46px; border-radius:14px; }
+  .cms-hero-header .primary { width:100%; justify-content:center; }
+}
+
+
+/* Shared Website Management page-heading standard, aligned with Orders Management */
+.wm-page-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  width: 100%;
+  min-width: 0;
+  margin: 0 0 22px;
+  padding: 4px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.wm-heading-left {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.wm-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  color: #89939f;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.wm-breadcrumb strong { color: #596575; font-weight: 700; }
+.wm-heading-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.wm-heading-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 50px;
+  width: 50px;
+  height: 50px;
+  border: 1px solid #d8eee5;
+  border-radius: 14px;
+  color: #079866;
+  background: #eaf8f2;
+}
+.wm-heading-copy { min-width: 0; }
+.wm-heading-copy h1 {
+  margin: 0 0 5px;
+  color: #172536;
+  font-size: clamp(23px, 2vw, 29px);
+  line-height: 1.16;
+  font-weight: 760;
+  letter-spacing: -.045em;
+}
+.wm-heading-copy p {
+  margin: 0;
+  color: #788493;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.wm-heading-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 18px;
+  border: 1px solid #079866;
+  border-radius: 11px;
+  background: #079866;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 5px 13px rgba(7, 152, 102, .14);
+  cursor: pointer;
+  transition: transform .18s ease, background .18s ease, box-shadow .18s ease;
+}
+.wm-heading-action:hover {
+  transform: translateY(-1px);
+  background: #087e57;
+  box-shadow: 0 8px 18px rgba(7, 126, 87, .2);
+}
+.wm-heading-action:focus-visible {
+  outline: 3px solid rgba(16, 185, 129, .25);
+  outline-offset: 3px;
+}
+@media (max-width: 760px) {
+  .wm-page-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+  .wm-heading-left { gap: 11px; }
+  .wm-heading-row { align-items: flex-start; gap: 11px; }
+  .wm-heading-icon { flex-basis: 44px; width: 44px; height: 44px; border-radius: 12px; }
+  .wm-heading-copy h1 { font-size: 23px; }
+  .wm-heading-copy p { font-size: 13px; }
+  .wm-heading-action { width: 100%; min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wm-heading-action { transition: none; }
 }
 </style>
