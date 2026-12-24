@@ -6,6 +6,8 @@ import { Head, router } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 
 import Icon from '@/components/dashboard/Icon.vue';
+import ProductGlobalToastStack from '@/components/products/ProductGlobalToastStack.vue';
+import { useProductToasts } from '@/composables/useProductToasts';
 
 interface Props {
     userName?: string;
@@ -55,6 +57,8 @@ interface ApiPayload<T> {
     errors?: Record<string, string[]>;
 }
 
+const { toasts, notify, dismissToast } = useProductToasts();
+
 const props = withDefaults(defineProps<Props>(), {
     userName: '',
 
@@ -73,15 +77,6 @@ const isSaving = ref(false);
 
 const errors = ref<Record<string, string>>({});
 
-const toast = ref({
-    visible: false,
-
-    type: 'success' as 'success' | 'error',
-
-    message: '',
-});
-
-let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 const form = ref({
     category_id: '',
@@ -238,21 +233,7 @@ const statusLabel = computed(() => {
 });
 
 function showToast(message: string, type: 'success' | 'error' = 'success') {
-    toast.value = {
-        visible: true,
-
-        type,
-
-        message,
-    };
-
-    if (toastTimer) {
-        clearTimeout(toastTimer);
-    }
-
-    toastTimer = setTimeout(() => {
-        toast.value.visible = false;
-    }, 3200);
+    notify(type, message);
 }
 
 function getCsrfToken(): string {
@@ -704,10 +685,6 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-    if (toastTimer) {
-        clearTimeout(toastTimer);
-    }
-
     if (imagePreview.value) {
         URL.revokeObjectURL(imagePreview.value);
     }
@@ -1996,28 +1973,10 @@ onBeforeUnmount(() => {
                     </div>
                 </div>
             </div>
-
-            <!-- Toast -->
-
-            <Transition name="toast">
-                <div
-                    v-if="toast.visible"
-                    class="toast"
-                    :class="`toast-${toast.type}`"
-                >
-                    <Icon
-                        name="circle-check"
-                        v-if="toast.type === 'success'"
-                        :size="18"
-                    />
-
-                    <Icon name="alert-circle" v-else :size="18" />
-
-                    <span>{{ toast.message }}</span>
-                </div>
-            </Transition>
         </div>
-    </ErpLayout>
+    
+        <ProductGlobalToastStack :items="toasts" @dismiss="dismissToast" />
+</ErpLayout>
 </template>
 
 <style scoped>

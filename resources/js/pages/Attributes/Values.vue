@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import {computed, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue';
 import { Head, router } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
+import ProductGlobalToastStack from '@/components/products/ProductGlobalToastStack.vue';
+import { useProductToasts } from '@/composables/useProductToasts';
 
 interface Props {
     userName?: string;
     userEmail?: string;
     attributeId?: number | string;
 }
+const { toasts, notify, dismissToast } = useProductToasts();
+
 const props = withDefaults(defineProps<Props>(), {
     userName: '',
     userEmail: '',
@@ -71,6 +75,23 @@ const form = reactive<ValueForm>({
     status: 'active',
     sort_order: 0,
 });
+let previousDialogOverflow = '';
+let dialogBodyLocked = false;
+watch([modalOpen, deleteTarget], ([modalIsOpen, deleteIsOpen]) => {
+    const shouldLock = Boolean(modalIsOpen || deleteIsOpen);
+    if (shouldLock && !dialogBodyLocked) {
+        previousDialogOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        dialogBodyLocked = true;
+    } else if (!shouldLock && dialogBodyLocked) {
+        document.body.style.overflow = previousDialogOverflow;
+        dialogBodyLocked = false;
+    }
+}, { flush: 'sync' });
+onBeforeUnmount(() => {
+    if (dialogBodyLocked) document.body.style.overflow = previousDialogOverflow;
+});
+
 const totalCount = computed(() => values.value.length);
 const activeCount = computed(
     () => values.value.filter((item) => item.status === 'active').length,
@@ -269,6 +290,9 @@ function titleCase(value: string): string {
         .replace(/[-_]/g, ' ')
         .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
+watch(errorMessage, (value) => { if (value) { notify('error', value); errorMessage.value = ''; } }, { flush: 'sync' });
+watch(successMessage, (value) => { if (value) { notify('success', value); successMessage.value = ''; } }, { flush: 'sync' });
+
 onMounted(loadPage);
 </script>
 
@@ -331,22 +355,8 @@ onMounted(loadPage);
                     </button>
                 </div>
             </header>
-            <div v-if="errorMessage" class="notice error">
-                <Icon name="alert-circle" :size="16" /><span>{{
-                    errorMessage
-                }}</span
-                ><button type="button" @click="errorMessage = ''">
-                    <Icon name="x" :size="14" />
-                </button>
-            </div>
-            <div v-if="successMessage" class="notice success">
-                <Icon name="check-circle-2" :size="16" /><span>{{
-                    successMessage
-                }}</span
-                ><button type="button" @click="successMessage = ''">
-                    <Icon name="x" :size="14" />
-                </button>
-            </div>
+            
+            
             <section class="stats-grid">
                 <article class="stat-card">
                     <span class="stat-label">Total values</span
@@ -522,10 +532,12 @@ onMounted(loadPage);
                 </footer>
             </section>
             <Transition name="modal"
-                ><div
+                ><Teleport to="body">
+<div
                     v-if="modalOpen"
                     class="modal-backdrop"
                     @click.self="closeModal"
+                    @keydown.esc="closeModal"
                 >
                     <section
                         class="modal-panel"
@@ -707,10 +719,12 @@ onMounted(loadPage);
                             </div>
                         </form>
                     </section>
-                </div></Transition
+                </div>
+</Teleport></Transition
             >
             <Transition name="delete-modal">
-                <div
+                <Teleport to="body">
+<div
                     v-if="deleteTarget"
                     class="delete-backdrop"
                     @click.self="deletingId === null && (deleteTarget = null)"
@@ -778,9 +792,12 @@ onMounted(loadPage);
                         </footer>
                     </section>
                 </div>
+</Teleport>
             </Transition>
         </div>
-    </ErpLayout>
+    
+        <ProductGlobalToastStack :items="toasts" @dismiss="dismissToast" />
+</ErpLayout>
 </template>
 
 <style scoped>
@@ -1695,4 +1712,298 @@ td {
         width: 100%;
     }
 }
+
+
+/* Shared Order Management modal layering and surface treatment. */
+.modal-backdrop,
+.delete-modal-backdrop,
+.delete-backdrop {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 1000 !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: clamp(10px, 2.2vw, 28px);
+    background: #07101f9c !important;
+    -webkit-backdrop-filter: blur(9px) saturate(120%);
+    backdrop-filter: blur(9px) saturate(120%);
+}
+.delete-backdrop,
+.delete-modal-backdrop { z-index: 2000 !important; }
+.modal,
+.modal-panel,
+.delete-dialog,
+.delete-modal {
+    max-height: min(90dvh, 920px);
+    overflow: auto;
+    border: 1px solid #e4eaf0;
+    border-radius: 20px;
+    background: #fff;
+    box-shadow: 0 30px 100px rgb(2 8 23 / 32%);
+}
+@media (max-width: 640px) {
+    .modal-backdrop, .delete-backdrop, .delete-modal-backdrop { padding: 10px; align-items: flex-end; }
+    .modal, .modal-panel, .delete-dialog, .delete-modal { width: 100%; max-width: 100%; max-height: 92dvh; border-radius: 20px 20px 14px 14px; }
+}
+
+
+/* --------------------------------------------------------------------------
+   Product master-data dialogs — Order Management visual/layering standard.
+   All modal roots are Teleported to body; keep these as the final overrides.
+   -------------------------------------------------------------------------- */
+.modal-backdrop {
+    position: fixed !important;
+    z-index: 1000 !important;
+    isolation: isolate !important;
+    inset: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: clamp(12px, 2.4vw, 34px) !important;
+    overflow: hidden !important;
+    background: rgb(9 18 32 / 62%) !important;
+    -webkit-backdrop-filter: blur(10px) saturate(125%) !important;
+    backdrop-filter: blur(10px) saturate(125%) !important;
+}
+.modal,
+.modal-panel {
+    position: relative !important;
+    display: flex !important;
+    flex-direction: column !important;
+    width: min(760px, 100%) !important;
+    max-width: min(760px, 100%) !important;
+    max-height: min(92dvh, 980px) !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    overflow: hidden !important;
+    border: 1px solid rgb(226 232 240 / 88%) !important;
+    border-radius: 22px !important;
+    background: #fff !important;
+    color: #182230 !important;
+    box-shadow: 0 36px 100px rgb(2 8 23 / 28%), 0 8px 24px rgb(2 8 23 / 10%), 0 0 0 1px rgb(255 255 255 / 34%) !important;
+    animation: product-order-modal-in .2s ease-out both;
+}
+.modal-header {
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 5 !important;
+    flex: 0 0 auto !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 16px !important;
+    min-height: 82px !important;
+    padding: 20px 24px !important;
+    border-bottom: 1px solid #e8edf3 !important;
+    background: radial-gradient(circle at 96% 0%, rgb(16 163 127 / 9%), transparent 34%), linear-gradient(135deg, #fff 0%, #fbfdfd 100%) !important;
+}
+.modal-eyebrow { display: block; margin: 0 0 5px; color: #078765; font-size: 9px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+.modal-header h2 {
+    margin: 0 !important;
+    color: #172333 !important;
+    font-size: clamp(19px, 2vw, 24px) !important;
+    font-weight: 780 !important;
+    line-height: 1.2 !important;
+    letter-spacing: -.04em !important;
+}
+.modal-header p {
+    max-width: 680px !important;
+    margin: 6px 0 0 !important;
+    color: #667487 !important;
+    font-size: 12px !important;
+    line-height: 1.55 !important;
+}
+.modal-header .icon-btn,
+.modal-header .modal-close {
+    display: inline-grid !important;
+    flex: 0 0 40px !important;
+    width: 40px !important;
+    height: 40px !important;
+    place-items: center !important;
+    border: 1px solid #dce4eb !important;
+    border-radius: 12px !important;
+    background: #fff !important;
+    color: #344054 !important;
+}
+.modal-header .icon-btn:hover,
+.modal-header .modal-close:hover {
+    border-color: #0b9872 !important;
+    background: #effaf6 !important;
+    color: #087b5d !important;
+}
+.modal > form {
+    display: flex !important;
+    flex: 1 1 auto !important;
+    flex-direction: column !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+}
+.modal-body {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    padding: 22px 24px !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain !important;
+    scrollbar-gutter: stable !important;
+    background: #fff !important;
+}
+.modal-panel > .modal-body {
+    display: flex !important;
+    flex: 1 1 auto !important;
+    flex-direction: column !important;
+    min-height: 0 !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain !important;
+    scrollbar-gutter: stable !important;
+    background: #fff !important;
+}
+.modal-footer {
+    position: sticky !important;
+    bottom: 0 !important;
+    z-index: 5 !important;
+    flex: 0 0 auto !important;
+    display: flex !important;
+    justify-content: flex-end !important;
+    align-items: center !important;
+    gap: 9px !important;
+    margin: 0 !important;
+    padding: 15px 24px !important;
+    border-top: 1px solid #e8edf3 !important;
+    background: rgb(255 255 255 / 96%) !important;
+    -webkit-backdrop-filter: blur(12px) !important;
+    backdrop-filter: blur(12px) !important;
+}
+.modal-panel .modal-footer { margin-top: auto !important; }
+.modal-footer .btn,
+.modal-footer button {
+    min-height: 42px !important;
+    padding: 0 16px !important;
+    border-radius: 12px !important;
+    font-size: 12px !important;
+    font-weight: 750 !important;
+}
+.modal-footer .btn-primary,
+.modal-footer .btn.primary {
+    border: 1px solid #07966e !important;
+    background: linear-gradient(135deg, #0aa77c, #07845f) !important;
+    color: #fff !important;
+    box-shadow: 0 7px 18px rgb(7 150 110 / 18%) !important;
+}
+.modal-footer .btn:not(.btn-primary):not(.primary),
+.modal-footer .btn.secondary {
+    border: 1px solid #dce4eb !important;
+    background: #fff !important;
+    color: #344054 !important;
+}
+.modal input,
+.modal textarea,
+.modal select,
+.modal-panel input,
+.modal-panel textarea,
+.modal-panel select {
+    min-height: 40px;
+    border: 1px solid #dce4eb !important;
+    border-radius: 11px !important;
+    background: #fff !important;
+    color: #1d2939 !important;
+    transition: border-color .16s ease, box-shadow .16s ease, background .16s ease;
+}
+.modal textarea,
+.modal-panel textarea { min-height: 88px; }
+.modal input:focus,
+.modal textarea:focus,
+.modal select:focus,
+.modal-panel input:focus,
+.modal-panel textarea:focus,
+.modal-panel select:focus {
+    outline: none !important;
+    border-color: #0aa77c !important;
+    box-shadow: 0 0 0 3px rgb(10 167 124 / 12%) !important;
+}
+.modal .field,
+.modal-panel .field { min-width: 0; }
+.modal .field label,
+.modal-panel .field > span { color: #667487; font-size: 11px; font-weight: 700; }
+.modal .field-error,
+.modal-panel .field-error { color: #b42318; font-size: 10px; line-height: 1.45; }
+.delete-backdrop {
+    position: fixed !important;
+    z-index: 2000 !important;
+    isolation: isolate !important;
+    inset: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: clamp(12px, 2.4vw, 34px) !important;
+    background: rgb(12 22 18 / 46%) !important;
+    -webkit-backdrop-filter: blur(5px) saturate(120%) !important;
+    backdrop-filter: blur(5px) saturate(120%) !important;
+}
+.delete-dialog {
+    position: relative !important;
+    display: grid !important;
+    grid-template-columns: 46px minmax(0, 1fr) !important;
+    align-items: start !important;
+    gap: 14px !important;
+    width: min(480px, 100%) !important;
+    max-width: 480px !important;
+    max-height: min(88dvh, 760px) !important;
+    margin: 0 !important;
+    padding: 24px !important;
+    overflow: auto !important;
+    border: 1px solid #e4eaf0 !important;
+    border-radius: 20px !important;
+    background: #fff !important;
+    color: #182230 !important;
+    box-shadow: 0 30px 100px rgb(2 8 23 / 35%) !important;
+    animation: product-order-modal-in .18s ease-out both;
+}
+.delete-icon {
+    display: grid !important;
+    place-items: center !important;
+    width: 46px !important;
+    height: 46px !important;
+    margin: 0 !important;
+    border: 0 !important;
+    border-radius: 14px !important;
+    background: #fff4e8 !important;
+    color: #c17b20 !important;
+}
+.delete-copy { min-width: 0 !important; }
+.delete-copy h2 { margin: 0 !important; color: #172033 !important; font-size: 19px !important; font-weight: 800 !important; letter-spacing: -.03em !important; }
+.delete-copy > p:last-child { margin: 8px 0 0 !important; color: #697586 !important; font-size: 12px !important; line-height: 1.6 !important; }
+.delete-eyebrow { margin: 0 0 5px !important; color: #0f9670 !important; font-size: 9px !important; font-weight: 800 !important; letter-spacing: .13em !important; text-transform: uppercase !important; }
+.delete-record,
+.delete-warning,
+.delete-actions { grid-column: 1 / -1 !important; }
+.delete-record { margin-top: 2px !important; padding: 13px 14px !important; border: 1px solid #e6edf1 !important; border-radius: 12px !important; background: #f8fafb !important; }
+.delete-warning { margin-top: 0 !important; padding: 11px 12px !important; border: 1px solid #f0dfb5 !important; border-radius: 11px !important; background: #fffaf0 !important; color: #78613a !important; font-size: 11px !important; line-height: 1.55 !important; }
+.delete-actions { display: flex !important; justify-content: flex-end !important; gap: 9px !important; margin-top: 0 !important; padding-top: 14px !important; border-top: 1px solid #edf0f4 !important; }
+.delete-actions .btn { min-height: 40px !important; padding: 0 15px !important; border-radius: 11px !important; font-size: 11px !important; font-weight: 750 !important; }
+.delete-actions .btn-danger-solid { border: 1px solid #c92f35 !important; background: #d9363e !important; color: #fff !important; }
+@keyframes product-order-modal-in { from { opacity: 0; transform: translateY(8px) scale(.99); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@media (max-width: 640px) {
+    .modal-backdrop { padding: 10px !important; }
+    .modal, .modal-panel { width: 100% !important; max-width: 100% !important; max-height: 94dvh !important; border-radius: 20px !important; }
+    .modal-header { min-height: 72px !important; padding: 17px 18px !important; }
+    .modal-body, .modal-panel > .modal-body { padding: 18px !important; }
+    .modal-footer { padding: 12px 18px calc(12px + env(safe-area-inset-bottom)) !important; }
+    .modal-footer .btn, .modal-footer button { flex: 1 1 auto; }
+    .delete-backdrop { padding: 10px !important; }
+    .delete-dialog { width: 100% !important; max-width: 100% !important; padding: 19px !important; }
+    .delete-actions { flex-direction: column-reverse !important; }
+    .delete-actions .btn { width: 100% !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .modal, .modal-panel, .delete-dialog { animation: none !important; }
+}
+
 </style>

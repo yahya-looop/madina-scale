@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import { Head, router } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
+import ProductGlobalToastStack from '@/components/products/ProductGlobalToastStack.vue';
+import ProductConfirmDialog from '@/components/products/ProductConfirmDialog.vue';
+import { useProductToasts } from '@/composables/useProductToasts';
 import ProductVariantsPanel from '@/components/products/ProductVariantsPanel.vue';
 
 interface Option {
@@ -74,6 +77,8 @@ interface ApiError extends Error {
     errors?: Record<string, string[]>;
 }
 
+const { toasts, notify, dismissToast } = useProductToasts();
+
 const props = withDefaults(
     defineProps<{
         userName?: string;
@@ -129,6 +134,7 @@ const imagePreviewUrl = ref<string | null>(null);
 const galleryImages = ref<Array<{ file: File; preview: string }>>([]);
 const galleryInput = ref<HTMLInputElement | null>(null);
 const mediaActionId = ref<number | null>(null);
+const mediaDeleteTarget = ref<ProductMedia | null>(null);
 
 const form = ref({
     category_id: '',
@@ -619,19 +625,15 @@ async function setPrimaryMedia(media: ProductMedia): Promise<void> {
     }
 }
 
-async function deleteProductMedia(media: ProductMedia): Promise<void> {
-    if (!product.value || mediaActionId.value !== null) {
-        return;
-    }
+function deleteProductMedia(media: ProductMedia): void {
+    if (mediaActionId.value !== null) return;
+    mediaDeleteTarget.value = media;
+}
 
-    const confirmed = window.confirm(
-        `Remove ${media.original_name || 'this product image'} from the product gallery?`,
-    );
-
-    if (!confirmed) {
-        return;
-    }
-
+async function confirmDeleteProductMedia(): Promise<void> {
+    const media = mediaDeleteTarget.value;
+    if (!media || !product.value || mediaActionId.value !== null) return;
+    mediaDeleteTarget.value = null;
     mediaActionId.value = media.id;
     clearMessages();
 
@@ -884,6 +886,9 @@ function backToProducts(): void {
    LIFECYCLE
    ========================================================================== */
 
+watch(errorMessage, (message) => { if (message) { notify('error', message); errorMessage.value = ''; } }, { flush: 'sync' });
+watch(successMessage, (message) => { if (message) { notify('success', message); successMessage.value = ''; } }, { flush: 'sync' });
+
 onMounted(() => {
     void Promise.all([loadOptions(), loadProduct()]);
 });
@@ -995,33 +1000,9 @@ onBeforeUnmount(() => {
            ALERTS
            ========================================================= -->
 
-            <div v-if="errorMessage" class="alert-banner error" role="alert">
-                <Icon name="alert-circle" :size="16" />
+            
 
-                <span>
-                    {{ errorMessage }}
-                </span>
-
-                <button
-                    type="button"
-                    aria-label="Close"
-                    @click="errorMessage = ''"
-                >
-                    <Icon name="x" :size="14" />
-                </button>
-            </div>
-
-            <div
-                v-if="successMessage"
-                class="alert-banner success"
-                role="status"
-            >
-                <Icon name="circle-check" :size="16" />
-
-                <span>
-                    {{ successMessage }}
-                </span>
-            </div>
+            
 
             <!-- =========================================================
            LOADING
@@ -2247,7 +2228,9 @@ onBeforeUnmount(() => {
                 </div>
             </template>
         </div>
-    </ErpLayout>
+    
+        <ProductGlobalToastStack :items="toasts" @dismiss="dismissToast" />
+</ErpLayout>
 </template>
 
 <style scoped>

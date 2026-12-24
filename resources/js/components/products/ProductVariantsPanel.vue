@@ -2,6 +2,8 @@
 import { onMounted, ref, watch } from 'vue';
 
 import Icon from '@/components/dashboard/Icon.vue';
+import ProductGlobalToastStack from '@/components/products/ProductGlobalToastStack.vue';
+import { useProductToasts } from '@/composables/useProductToasts';
 
 interface ApiPayload<T> {
     data?: T;
@@ -115,6 +117,8 @@ const props = defineProps<{
     productId: number;
     productType?: 'simple' | 'variable';
 }>();
+
+const { toasts, notify, dismissToast } = useProductToasts();
 
 const variants = ref<ProductVariant[]>([]);
 
@@ -554,6 +558,19 @@ function dateTime(value: string | null): string {
           }).format(date);
 }
 
+watch(errorMessage, (value) => {
+    if (value) {
+        notify('error', value);
+        errorMessage.value = '';
+    }
+}, { flush: 'sync' });
+watch(successMessage, (value) => {
+    if (value) {
+        notify('success', value);
+        successMessage.value = '';
+    }
+}, { flush: 'sync' });
+
 onMounted(() => {
     if (props.productType !== 'simple') void loadAttributes();
     void loadVariants();
@@ -614,24 +631,6 @@ watch(
                         : 'Add Variant'
                 }}
             </button>
-        </div>
-
-        <div v-if="successMessage" class="variant-success" role="status">
-            <Icon name="check" :size="15" /> <span>{{ successMessage }}</span>
-
-            <button
-                type="button"
-                aria-label="Dismiss message"
-                @click="successMessage = ''"
-            >
-                ×
-            </button>
-        </div>
-
-        <div v-if="errorMessage" class="variant-error" role="alert">
-            <Icon name="info" :size="15" /><span>{{ errorMessage }}</span>
-
-            <button type="button" @click="loadVariants">Retry</button>
         </div>
 
         <div v-if="isLoading" class="variants-state">
@@ -1312,6 +1311,7 @@ watch(
                 </section>
             </div>
         </Teleport>
+        <ProductGlobalToastStack :items="toasts" @dismiss="dismissToast" />
     </section>
 </template>
 
@@ -1997,6 +1997,7 @@ watch(
 /* Focused, accessible delete confirmation modal. */
 
 .delete-modal-backdrop {
+    z-index: 2000 !important;
     position: fixed;
 
     z-index: 9999;

@@ -1,12 +1,15 @@
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import {computed, onMounted, ref, watch} from 'vue';
 
 import { Head, router } from '@inertiajs/vue3';
 
 import ErpLayout from '@/layouts/ErpLayout.vue';
 
 import Icon from '@/components/dashboard/Icon.vue';
+import ProductGlobalToastStack from '@/components/products/ProductGlobalToastStack.vue';
+import ProductConfirmDialog from '@/components/products/ProductConfirmDialog.vue';
+import { useProductToasts } from '@/composables/useProductToasts';
 
 import ProductVariantsPanel from '@/components/products/ProductVariantsPanel.vue';
 
@@ -119,6 +122,8 @@ interface ApiPayload<T> {
     message?: string;
 }
 
+const { toasts, notify, dismissToast } = useProductToasts();
+
 const props = withDefaults(
     defineProps<{
         userName?: string;
@@ -138,6 +143,7 @@ const product = ref<Product | null>(null);
 const isLoading = ref(true);
 
 const isDeleting = ref(false);
+const deleteConfirmationOpen = ref(false);
 
 const errorMessage = ref('');
 
@@ -403,39 +409,31 @@ function copyValue(value: string | null, field: string): void {
         });
 }
 
-async function deleteProduct(): Promise<void> {
-    if (!product.value || isDeleting.value) {
-        return;
-    }
+function deleteProduct(): void {
+    if (!product.value || isDeleting.value) return;
+    deleteConfirmationOpen.value = true;
+}
 
-    const confirmed = window.confirm(
-        `Delete "${product.value.name}"? This product will be moved to trash.`,
-    );
-
-    if (!confirmed) {
-        return;
-    }
-
+async function confirmDeleteProduct(): Promise<void> {
+    if (!product.value || isDeleting.value) return;
     isDeleting.value = true;
-
     errorMessage.value = '';
-
     try {
         await apiRequest(
             `/api/v1/backend/products/${product.value.id}`,
             'DELETE',
         );
-
+        deleteConfirmationOpen.value = false;
+        notify('success', 'Product moved to trash successfully.');
         router.visit('/backend/products');
     } catch (error) {
         errorMessage.value =
-            error instanceof Error
-                ? error.message
-                : 'Unable to delete the product.';
-
+            error instanceof Error ? error.message : 'Unable to delete the product.';
         isDeleting.value = false;
     }
 }
+
+watch(errorMessage, (message) => { if (message) { notify('error', message); errorMessage.value = ''; } }, { flush: 'sync' });
 
 onMounted(() => {
     void loadProduct();
@@ -541,19 +539,7 @@ onMounted(() => {
 
            ========================================================= -->
 
-            <div v-if="errorMessage" class="error-banner" role="alert">
-                <Icon name="info" :size="16" />
-
-                <span>{{ errorMessage }}</span>
-
-                <button
-                    type="button"
-                    aria-label="Reload product"
-                    @click="loadProduct"
-                >
-                    Try again
-                </button>
-            </div>
+            
 
             <!-- =========================================================
 
@@ -1243,7 +1229,9 @@ onMounted(() => {
                 </div>
             </template>
         </div>
-    </ErpLayout>
+    
+        <ProductGlobalToastStack :items="toasts" @dismiss="dismissToast" />
+</ErpLayout>
 </template>
 
 <style scoped>

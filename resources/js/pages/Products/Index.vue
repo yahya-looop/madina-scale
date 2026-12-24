@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import {computed, onMounted, ref, watch} from 'vue';
 
 import { Head, router } from '@inertiajs/vue3';
 
 import ErpLayout from '@/layouts/ErpLayout.vue';
 
 import Icon from '@/components/dashboard/Icon.vue';
+import ProductGlobalToastStack from '@/components/products/ProductGlobalToastStack.vue';
+import { useProductToasts } from '@/composables/useProductToasts';
 
 interface Product {
     id: number;
@@ -127,6 +129,8 @@ interface ApiPayload<T> {
 
     message?: string;
 }
+
+const { toasts, notify, dismissToast } = useProductToasts();
 
 const props = withDefaults(
     defineProps<{
@@ -418,6 +422,7 @@ async function confirmDeleteProduct(): Promise<void> {
         );
 
         deleteTarget.value = null;
+        notify('success', 'Product deleted successfully.');
     } catch (error) {
         errorMessage.value =
             error instanceof Error
@@ -561,6 +566,8 @@ function typeLabel(type: Product['product_type']): string {
     return type === 'variable' ? 'Variable' : 'Simple';
 }
 
+watch(errorMessage, (message) => { if (message) { notify('error', message); errorMessage.value = ''; } }, { flush: 'sync' });
+
 onMounted(() => {
     refresh();
 });
@@ -669,19 +676,7 @@ onMounted(() => {
 
                  ========================================================= -->
 
-            <div v-if="errorMessage" class="error-banner" role="alert">
-                <Icon name="info" :size="16" />
-
-                <span>{{ errorMessage }}</span>
-
-                <button
-                    type="button"
-                    aria-label="Dismiss error"
-                    @click="errorMessage = ''"
-                >
-                    <Icon name="close" :size="15" />
-                </button>
-            </div>
+            
 
             <!-- =========================================================
 
@@ -1292,7 +1287,8 @@ onMounted(() => {
 
        ========================================================= -->
 
-        <div
+        <Teleport to="body">
+<div
             v-if="deleteTarget"
             class="delete-modal-backdrop"
             role="presentation"
@@ -1443,7 +1439,10 @@ onMounted(() => {
                 </div>
             </section>
         </div>
-    </ErpLayout>
+</Teleport>
+    
+        <ProductGlobalToastStack :items="toasts" @dismiss="dismissToast" />
+</ErpLayout>
 </template>
 
 <style scoped>
@@ -3487,4 +3486,39 @@ onMounted(() => {
         width: 100%;
     }
 }
+
+
+/* Shared Order Management modal layering and surface treatment. */
+.modal-backdrop,
+.delete-modal-backdrop,
+.delete-backdrop {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 1000 !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: clamp(10px, 2.2vw, 28px);
+    background: #07101f9c !important;
+    -webkit-backdrop-filter: blur(9px) saturate(120%);
+    backdrop-filter: blur(9px) saturate(120%);
+}
+.delete-backdrop,
+.delete-modal-backdrop { z-index: 2000 !important; }
+.modal,
+.modal-panel,
+.delete-dialog,
+.delete-modal {
+    max-height: min(90dvh, 920px);
+    overflow: auto;
+    border: 1px solid #e4eaf0;
+    border-radius: 20px;
+    background: #fff;
+    box-shadow: 0 30px 100px rgb(2 8 23 / 32%);
+}
+@media (max-width: 640px) {
+    .modal-backdrop, .delete-backdrop, .delete-modal-backdrop { padding: 10px; align-items: flex-end; }
+    .modal, .modal-panel, .delete-dialog, .delete-modal { width: 100%; max-width: 100%; max-height: 92dvh; border-radius: 20px 20px 14px 14px; }
+}
+
 </style>
