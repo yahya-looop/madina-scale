@@ -12,6 +12,7 @@ use App\Models\SalesOrderPhoneVerification;
 use App\Models\SalesOrderAdjustment;
 use App\Models\FinancialTransaction;
 use App\Models\SalesOrderAdjustmentSettlement;
+use App\Models\SalesOrderStatusHistory;
 use App\Services\LocationInventoryAccessService;
 use App\Services\OrderSmsService;
 use App\Services\SalesOrderService;
@@ -41,16 +42,16 @@ class SalesOrderController extends Controller
         );
         $stats = [
             'total' => (clone $baseScope)->count(),
-            'active' => (clone $baseScope)->whereIn('status', ['pending', 'confirmed', 'processing', 'partially_fulfilled'])->count(),
+            'active' => (clone $baseScope)->whereIn('status', ['pending', 'confirmed', 'processing', 'partially_fulfilled', 'fulfilled', 'shipped', 'in_transit', 'at_courier', 'partially_delivered', 'delivery_failed'])->count(),
             'pending' => (clone $baseScope)->where('status', 'pending')->count(),
-            'fulfilled' => (clone $baseScope)->where('status', 'fulfilled')->count(),
+            'fulfilled' => (clone $baseScope)->whereIn('status', ['fulfilled', 'shipped', 'in_transit', 'at_courier', 'delivered'])->count(),
         ];
         $query = $this->locationAccess->scopeViewable(
             SalesOrder::query()->with(['location:id,name,code', 'creator:id,name', 'items']),
             $request->user(),
         )->orderByDesc('id');
         if ($request->filled('status') && $request->string('status')->toString() !== 'all') {
-            $query->where('status', $request->validate(['status' => ['required', Rule::in(['pending', 'confirmed', 'processing', 'partially_fulfilled', 'fulfilled', 'cancelled'])]])['status']);
+            $query->where('status', $request->validate(['status' => ['required', Rule::in(['pending', 'confirmed', 'processing', 'partially_fulfilled', 'fulfilled', 'shipped', 'in_transit', 'at_courier', 'partially_delivered', 'delivered', 'returned', 'delivery_failed', 'cancelled'])]])['status']);
         }
         if ($request->filled('channel') && $request->string('channel')->toString() !== 'all') {
             $query->where('channel', $request->validate(['channel' => ['required', Rule::in(['backoffice', 'storefront', 'mobile_app'])]])['channel']);
@@ -480,6 +481,113 @@ class SalesOrderController extends Controller
         $updated = $this->orders->fulfill($order, $data, $request->user());
 
         return response()->json(['message' => 'Fulfillment recorded and stock ledger updated.', 'data' => $updated]);
+    }
+
+
+    /**
+     * Record an audited delivery-stage transition. Courier webhooks remain the
+     * source of truth for automatic provider updates; this endpoint is for
+     * explicitly verified manual milestones and exception resolution.
+     */
+    public function transitionDeliveryStatus(Request $request, SalesOrder $order): JsonResponse
+    {
+        $data = $request->validate([
+            'status' => ['required', Rule::in([
+                'shipped', 'in_transit', 'at_courier', 'delivered',
+                'returned', 'delivery_failed',
+            ])],
+            'reason' => ['nullable', 'string', 'max:1000'],
+        ]);
+        $target = $data['status'];
+        if (in_array($target, ['returned', 'delivery_failed'], true)
+            && mb_strlen(trim((string) ($data['reason'] ?? ''))) < 5) {
+            throw ValidationException::withMessages([
+                'reason' => 'Provide at least 5 characters explaining this delivery exception.',
+            ]);
+        }
+
+        $this->locationAccess->assertManage($request->user(), (int) $order->location_id);
+
+        $updated = DB::transaction(function () use ($order, $target, $data, $request): SalesOrder {
+            $locked = SalesOrder::query()->lockForUpdate()->findOrFail($order->id);
+            $shipment = $locked->shipments()->lockForUpdate()->first();
+            if (! $shipment) {
+                throw ValidationException::withMessages([
+                    'shipment' => 'Book or record a courier shipment before changing delivery status.',
+                ]);
+            }
+
+            $transitions = [
+                'fulfilled' => ['shipped'],
+                'partially_fulfilled' => ['shipped'],
+                'shipped' => ['in_transit', 'at_courier', 'delivery_failed', 'returned'],
+                'in_transit' => ['at_courier', 'delivered', 'delivery_failed', 'returned'],
+                'at_courier' => ['delivered', 'delivery_failed', 'returned'],
+                'delivery_failed' => ['in_transit', 'at_courier', 'returned'],
+                'partially_delivered' => ['delivered', 'returned'],
+            ];
+            if (! in_array($target, $transitions[$locked->status] ?? [], true)) {
+                throw ValidationException::withMessages([
+                    'status' => 'This delivery status transition is not valid from the current order status.',
+                ]);
+            }
+
+            $previous = $locked->status;
+            $locked->status = $target;
+            $locked->save();
+
+            // Keep the shipment's normalized state aligned with manually
+            // verified milestones while retaining provider payload history.
+            $shipmentStatus = match ($target) {
+                'shipped', 'in_transit' => 'in_transit',
+                'at_courier' => 'at_courier',
+                'delivered' => 'delivered',
+                'returned' => 'returned',
+                'delivery_failed' => 'delivery_failed',
+                default => $shipment->status,
+            };
+            $shipment->status = $shipmentStatus;
+            if ($target === 'delivered') {
+                $shipment->delivered_at = $shipment->delivered_at ?? now();
+            }
+            $metadata = is_array($shipment->metadata) ? $shipment->metadata : [];
+            $metadata['manual_order_status_update'] = [
+                'status' => $target,
+                'reason' => trim((string) ($data['reason'] ?? '')),
+                'actor_id' => $request->user()->id,
+                'updated_at' => now()->toIso8601String(),
+            ];
+            $shipment->metadata = $metadata;
+            $shipment->save();
+
+            SalesOrderStatusHistory::query()->create([
+                'sales_order_id' => $locked->id,
+                'from_status' => $previous,
+                'to_status' => $target,
+                'reason' => trim((string) ($data['reason'] ?? '')) ?: 'Delivery status verified by an authorized operator.',
+                'metadata' => [
+                    'shipment_id' => $shipment->id,
+                    'provider' => $shipment->provider,
+                    'tracking_code' => $shipment->tracking_code,
+                    'source' => 'manual_delivery_status',
+                ],
+                'changed_by' => $request->user()->id,
+                'created_at' => now(),
+            ]);
+
+            return $locked->fresh([
+                'items', 'location', 'creator:id,name', 'statusHistory.actor:id,name',
+                'fulfillments.items.orderItem', 'shipments', 'riskAssessments',
+                'smsLogs', 'adjustments.actor:id,name',
+                'adjustments.settlements.actor:id,name',
+                'adjustments.settlements.transaction',
+            ]);
+        }, 3);
+
+        return response()->json([
+            'message' => 'Delivery status updated and added to the order audit timeline.',
+            'data' => $updated,
+        ]);
     }
 
     public function cancel(Request $request, SalesOrder $order): JsonResponse

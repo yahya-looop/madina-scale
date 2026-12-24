@@ -6,7 +6,9 @@ use App\Models\CourierProvider;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderRiskAssessment;
 use App\Models\SalesOrderShipment;
+use App\Models\SalesOrderStatusHistory;
 use App\Services\CourierIntegrationService;
+use App\Services\Couriers\SteadfastTrackingService;
 use App\Services\LocationInventoryAccessService;
 use App\Services\OrderPhoneVerificationService;
 use App\Services\OrderRiskService;
@@ -66,6 +68,206 @@ class OrderOperationsController extends Controller
         $this->verification->verify($order, $data['code']);
 
         return response()->json(['message' => 'Customer phone verified.']);
+    }
+
+    /**
+     * Refresh and summarize the courier history for the same customer phone.
+     *
+     * The current integrations expose consignment-level tracking for Steadfast,
+     * not a provider-wide phone lookup API. Other courier rows are therefore
+     * included from verified webhooks / saved provider responses and clearly
+     * marked with their last synchronization source.
+     */
+    public function customerCourierHistory(
+        Request $request,
+        SalesOrder $order,
+        SteadfastTrackingService $steadfastTracking,
+    ): JsonResponse {
+        return $this->buildCustomerCourierHistory($request, $order, $steadfastTracking, false);
+    }
+
+    public function refreshCustomerCourierHistory(
+        Request $request,
+        SalesOrder $order,
+        SteadfastTrackingService $steadfastTracking,
+    ): JsonResponse {
+        return $this->buildCustomerCourierHistory($request, $order, $steadfastTracking, true);
+    }
+
+    private function buildCustomerCourierHistory(
+        Request $request,
+        SalesOrder $order,
+        SteadfastTrackingService $steadfastTracking,
+        bool $refreshProviders,
+    ): JsonResponse {
+        if ($refreshProviders) {
+            $this->locationAccess->assertManage($request->user(), (int) $order->location_id);
+        } else {
+            $this->locationAccess->assertView($request->user(), (int) $order->location_id);
+        }
+
+        $phone = preg_replace('/\D+/', '', (string) $order->customer_phone) ?: '';
+        if (strlen($phone) < 10) {
+            return response()->json([
+                'message' => 'A valid customer phone number is required to review courier history.',
+                'data' => [
+                    'phone' => $order->customer_phone,
+                    'orders_count' => 0,
+                    'received_count' => 0,
+                    'cancelled_count' => 0,
+                    'returned_count' => 0,
+                    'failed_count' => 0,
+                    'active_count' => 0,
+                    'recent_orders' => [],
+                    'provider_breakdown' => [],
+                    'sync' => ['refreshed' => 0, 'failed' => 0, 'unsupported' => 0],
+                    'coverage_note' => 'No usable customer phone number is saved on this order.',
+                    'checked_at' => now()->toIso8601String(),
+                ],
+            ], 422);
+        }
+
+        $historyQuery = SalesOrder::query()
+            ->where(function ($query) use ($order): void {
+                $query->where('customer_phone', $order->customer_phone);
+                if ($order->customer_id) {
+                    $query->orWhere('customer_id', $order->customer_id);
+                }
+            });
+        $this->locationAccess->scopeViewable($historyQuery, $request->user());
+
+        $orders = $historyQuery
+            ->with(['shipments'])
+            ->latest('created_at')
+            ->get();
+
+        $sync = ['refreshed' => 0, 'failed' => 0, 'unsupported' => 0];
+        if ($refreshProviders) {
+            $activeShipments = $orders->flatMap(fn (SalesOrder $historyOrder) => $historyOrder->shipments)
+                ->filter(fn (SalesOrderShipment $shipment) => in_array(
+                    $shipment->status,
+                    ['booking', 'queued', 'booked', 'in_transit', 'at_courier', 'delivery_failed', 'partially_delivered'],
+                    true,
+                ))
+                ->sortByDesc('id')
+                ->take(20);
+
+            foreach ($activeShipments as $shipment) {
+                if ($shipment->provider !== 'steadfast') {
+                    $sync['unsupported']++;
+                    continue;
+                }
+
+                try {
+                    $steadfastTracking->sync($shipment);
+                    $sync['refreshed']++;
+                } catch (\Throwable $exception) {
+                    report($exception);
+                    $sync['failed']++;
+                }
+            }
+
+        }
+
+        // Re-read after provider refresh so the summary reflects newly applied statuses.
+        $historyQuery = SalesOrder::query()
+            ->where(function ($query) use ($order): void {
+                $query->where('customer_phone', $order->customer_phone);
+                if ($order->customer_id) {
+                    $query->orWhere('customer_id', $order->customer_id);
+                }
+            });
+        $this->locationAccess->scopeViewable($historyQuery, $request->user());
+        $orders = $historyQuery->with(['shipments'])->latest('created_at')->get();
+
+        $shipments = $orders->flatMap(fn (SalesOrder $historyOrder) => $historyOrder->shipments);
+        $shipmentStatusByOrder = $shipments->groupBy('sales_order_id');
+        $hasShipmentStatus = static function (SalesOrder $historyOrder, array $statuses) use ($shipmentStatusByOrder): bool {
+            return $shipmentStatusByOrder->get($historyOrder->id, collect())
+                ->contains(fn (SalesOrderShipment $shipment) => in_array($shipment->status, $statuses, true));
+        };
+
+        $receivedCount = $orders->filter(fn (SalesOrder $historyOrder) => $hasShipmentStatus($historyOrder, ['delivered']))->count();
+        $returnedCount = $orders->filter(fn (SalesOrder $historyOrder) => $hasShipmentStatus($historyOrder, ['returned']))->count();
+        $cancelledCount = $orders->filter(fn (SalesOrder $historyOrder) => $historyOrder->status === 'cancelled'
+            || $hasShipmentStatus($historyOrder, ['cancelled']))->count();
+        $failedCount = $orders->filter(fn (SalesOrder $historyOrder) => $hasShipmentStatus($historyOrder, ['delivery_failed']))->count();
+        $activeCount = $orders->filter(fn (SalesOrder $historyOrder) => $hasShipmentStatus($historyOrder, [
+            'booking', 'queued', 'booked', 'in_transit', 'at_courier', 'partially_delivered',
+        ]))->count();
+
+        $providerBreakdown = $shipments->groupBy('provider')->map(function ($providerShipments, $provider) {
+            return [
+                'provider' => (string) $provider,
+                'shipments' => $providerShipments->count(),
+                'delivered' => $providerShipments->where('status', 'delivered')->count(),
+                'returned' => $providerShipments->where('status', 'returned')->count(),
+                'cancelled' => $providerShipments->where('status', 'cancelled')->count(),
+                'active' => $providerShipments->whereIn('status', ['booking', 'queued', 'booked', 'in_transit', 'at_courier', 'partially_delivered'])->count(),
+            ];
+        })->values();
+
+        $shipmentIds = $shipments->pluck('id')->all();
+        $lastCourierEvents = $shipmentIds
+            ? DB::table('sales_order_shipment_events')
+                ->whereIn('sales_order_shipment_id', $shipmentIds)
+                ->select('sales_order_shipment_id')
+                ->selectRaw('MAX(received_at) as last_received_at')
+                ->groupBy('sales_order_shipment_id')
+                ->pluck('last_received_at', 'sales_order_shipment_id')
+            : collect();
+
+        $recentOrders = $orders->take(12)->map(function (SalesOrder $historyOrder) use ($lastCourierEvents) {
+            $latestShipment = $historyOrder->shipments->sortByDesc('id')->first();
+            $metadata = is_array($latestShipment?->metadata) ? $latestShipment->metadata : [];
+            $lastCheckedAt = data_get($metadata, 'tracking_sync.checked_at')
+                ?? ($latestShipment ? $lastCourierEvents->get($latestShipment->id) : null);
+            $syncSource = data_get($metadata, 'tracking_sync.checked_at')
+                ? 'live_api'
+                : ($lastCheckedAt ? 'provider_event' : 'saved_record');
+            return [
+                'id' => $historyOrder->id,
+                'order_number' => $historyOrder->order_number,
+                'order_status' => $historyOrder->status,
+                'created_at' => $historyOrder->created_at?->toIso8601String(),
+                'grand_total' => (string) $historyOrder->grand_total,
+                'courier' => $latestShipment ? [
+                    'provider' => $latestShipment->provider,
+                    'status' => $latestShipment->status,
+                    'tracking_code' => $latestShipment->tracking_code,
+                    'last_checked_at' => $lastCheckedAt,
+                    'sync_source' => $syncSource,
+                    'last_error' => $latestShipment->last_error,
+                ] : null,
+            ];
+        })->values();
+
+        $providerNames = $providerBreakdown->pluck('provider')->all();
+        $unsupportedProviders = array_values(array_diff($providerNames, ['steadfast', 'manual']));
+        $coverageNote = ! $refreshProviders
+            ? 'Showing the latest saved order, courier webhook and tracking records. Use Refresh courier history to query active Steadfast consignments; other providers update through their configured authenticated webhooks.'
+            : ($unsupportedProviders
+                ? 'Steadfast consignments were refreshed from its tracking API. Other providers are shown from saved webhook/provider records; their current integration does not expose a verified customer-phone history lookup in this application.'
+                : 'Steadfast consignments were refreshed from its tracking API where active references were available. Manual records use the saved audited status history.');
+
+        return response()->json([
+            'message' => 'Customer order and courier history refreshed.',
+            'data' => [
+                'phone' => $order->customer_phone,
+                'orders_count' => $orders->count(),
+                'received_count' => $receivedCount,
+                'cancelled_count' => $cancelledCount,
+                'returned_count' => $returnedCount,
+                'failed_count' => $failedCount,
+                'active_count' => $activeCount,
+                'without_courier_count' => $orders->filter(fn (SalesOrder $historyOrder) => $historyOrder->shipments->isEmpty())->count(),
+                'provider_breakdown' => $providerBreakdown,
+                'recent_orders' => $recentOrders,
+                'sync' => $sync,
+                'coverage_note' => $coverageNote,
+                'checked_at' => now()->toIso8601String(),
+            ],
+        ]);
     }
 
     public function shipments(Request $request, SalesOrder $order): JsonResponse
@@ -329,6 +531,11 @@ class OrderOperationsController extends Controller
         $map = [
             'booked' => 'booked', 'pending' => 'booked', 'in_review' => 'booked',
             'in_transit' => 'in_transit', 'picked' => 'in_transit', 'picked_up' => 'in_transit',
+            'at_courier' => 'at_courier', 'in_courier' => 'at_courier',
+            'at_hub' => 'at_courier', 'reached_hub' => 'at_courier',
+            'arrived_at_hub' => 'at_courier', 'received_at_hub' => 'at_courier',
+            'received_at_courier' => 'at_courier', 'at_delivery_hub' => 'at_courier',
+            'received_at_delivery_hub' => 'at_courier', 'reached_destination_hub' => 'at_courier',
             'delivered' => 'delivered', 'completed' => 'delivered',
             'cancelled' => 'cancelled', 'canceled' => 'cancelled',
             'returned' => 'returned', 'return_to_origin' => 'returned',
@@ -369,9 +576,10 @@ class OrderOperationsController extends Controller
             $allowed = [
                 'booking' => ['booked', 'delivery_failed', 'cancelled'],
                 'queued' => ['booked', 'delivery_failed', 'cancelled'],
-                'booked' => ['booked', 'in_transit', 'delivery_failed', 'partially_delivered', 'delivered', 'returned', 'cancelled'],
-                'in_transit' => ['in_transit', 'delivery_failed', 'partially_delivered', 'delivered', 'returned', 'cancelled'],
-                'delivery_failed' => ['delivery_failed', 'in_transit', 'partially_delivered', 'delivered', 'returned', 'cancelled'],
+                'booked' => ['booked', 'in_transit', 'at_courier', 'delivery_failed', 'partially_delivered', 'delivered', 'returned', 'cancelled'],
+                'in_transit' => ['in_transit', 'at_courier', 'delivery_failed', 'partially_delivered', 'delivered', 'returned', 'cancelled'],
+                'at_courier' => ['at_courier', 'in_transit', 'delivery_failed', 'partially_delivered', 'delivered', 'returned', 'cancelled'],
+                'delivery_failed' => ['delivery_failed', 'in_transit', 'at_courier', 'partially_delivered', 'delivered', 'returned', 'cancelled'],
                 'partially_delivered' => ['partially_delivered', 'delivered', 'returned'],
                 'delivered' => ['delivered', 'returned'],
                 'returned' => ['returned'],
@@ -412,6 +620,54 @@ class OrderOperationsController extends Controller
                 'delivered_at' => $status === 'delivered' ? ($data['delivered_at'] ?? $locked->delivered_at ?? now()) : $locked->delivered_at,
                 'provider_response' => $data,
             ]);
+
+            // Synchronize authoritative courier milestones to the order lifecycle.
+            // Booking alone does not mean the parcel has been handed to the courier.
+            $orderTarget = match ($status) {
+                'in_transit' => 'in_transit',
+                'at_courier' => 'at_courier',
+                'partially_delivered' => 'partially_delivered',
+                'delivered' => 'delivered',
+                'delivery_failed' => 'delivery_failed',
+                'returned' => 'returned',
+                default => null,
+            };
+            if ($orderTarget !== null) {
+                $order = SalesOrder::query()->lockForUpdate()->find($locked->sales_order_id);
+                if ($order) {
+                    $allowedOrderTransitions = [
+                        'fulfilled' => ['in_transit', 'at_courier', 'delivered', 'delivery_failed', 'returned'],
+                        'partially_fulfilled' => ['in_transit', 'at_courier', 'partially_delivered', 'delivered', 'delivery_failed', 'returned'],
+                        'shipped' => ['in_transit', 'at_courier', 'partially_delivered', 'delivered', 'delivery_failed', 'returned'],
+                        'in_transit' => ['in_transit', 'at_courier', 'partially_delivered', 'delivered', 'delivery_failed', 'returned'],
+                        'at_courier' => ['in_transit', 'at_courier', 'partially_delivered', 'delivered', 'delivery_failed', 'returned'],
+                        'delivery_failed' => ['in_transit', 'partially_delivered', 'delivered', 'returned'],
+                        'partially_delivered' => ['partially_delivered', 'delivered', 'returned'],
+                        'delivered' => ['returned'],
+                    ];
+                    $fromOrderStatus = (string) $order->status;
+                    if ($fromOrderStatus !== $orderTarget
+                        && in_array($orderTarget, $allowedOrderTransitions[$fromOrderStatus] ?? [], true)) {
+                        $order->status = $orderTarget;
+                        $order->save();
+                        SalesOrderStatusHistory::query()->create([
+                            'sales_order_id' => $order->id,
+                            'from_status' => $fromOrderStatus,
+                            'to_status' => $orderTarget,
+                            'reason' => 'Courier webhook from '.$provider.' reported '.$status.'.',
+                            'metadata' => [
+                                'source' => 'courier_webhook',
+                                'shipment_id' => $locked->id,
+                                'provider' => $provider,
+                                'tracking_code' => $locked->tracking_code,
+                                'provider_status' => $status,
+                            ],
+                            'changed_by' => null,
+                            'created_at' => $now,
+                        ]);
+                    }
+                }
+            }
 
             return [
                 'duplicate' => false, 'ignored' => false, 'shipment' => $locked->fresh(),

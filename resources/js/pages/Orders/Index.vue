@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
@@ -99,6 +99,43 @@ interface Shipment {
     recipient_address: string;
     cod_amount: string | number;
     last_error?: string | null;
+    updated_at?: string | null;
+}
+interface CustomerCourierHistory {
+    phone: string;
+    orders_count: number;
+    received_count: number;
+    cancelled_count: number;
+    returned_count: number;
+    failed_count: number;
+    active_count: number;
+    without_courier_count: number;
+    provider_breakdown: Array<{
+        provider: string;
+        shipments: number;
+        delivered: number;
+        returned: number;
+        cancelled: number;
+        active: number;
+    }>;
+    recent_orders: Array<{
+        id: number;
+        order_number: string;
+        order_status: string;
+        created_at?: string | null;
+        grand_total: string | number;
+        courier?: {
+            provider: string;
+            status: string;
+            tracking_code?: string | null;
+            last_checked_at?: string | null;
+            sync_source?: string;
+            last_error?: string | null;
+        } | null;
+    }>;
+    sync: { refreshed: number; failed: number; unsupported: number };
+    coverage_note: string;
+    checked_at: string;
 }
 interface Order {
     id: number;
@@ -109,6 +146,13 @@ interface Order {
         | 'processing'
         | 'partially_fulfilled'
         | 'fulfilled'
+        | 'shipped'
+        | 'in_transit'
+        | 'at_courier'
+        | 'partially_delivered'
+        | 'delivered'
+        | 'delivery_failed'
+        | 'returned'
         | 'cancelled';
     customer_name: string;
     customer_phone?: string | null;
@@ -118,6 +162,12 @@ interface Order {
     discount_total?: string | number;
     tax_total?: string | number;
     shipping_total?: string | number;
+    delivery_charge?: string | number;
+    delivery_zone?: string | null;
+    delivery_quote_snapshot?: Record<string, unknown> | null;
+    payment_method?: string | null;
+    payment_status?: string | null;
+    payment_details?: Record<string, unknown> | null;
     currency?: string;
     channel?: string | null;
     notes?: string | null;
@@ -168,6 +218,104 @@ const detail = ref<Order | null>(null);
 const detailLoading = ref(false);
 const confirmingOrderId = ref<number | null>(null);
 const cancelTarget = ref<Order | null>(null);
+const confirmTarget = ref<Order | null>(null);
+type InputDialogKind = 'text' | 'textarea' | 'otp';
+interface InputDialogOptions {
+    kind: InputDialogKind;
+    title: string;
+    description: string;
+    label: string;
+    placeholder?: string;
+    confirmLabel?: string;
+    initialValue?: string;
+    minLength?: number;
+    maxLength?: number;
+}
+const inputDialog = ref<(InputDialogOptions & { value: string; validationError: string }) | null>(null);
+let resolveInputDialog: ((value: string | null) => void) | null = null;
+let inputDialogReturnFocus: HTMLElement | null = null;
+watch(inputDialog, async (dialog) => {
+    if (!dialog || typeof document === 'undefined') return;
+    inputDialogReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    await nextTick();
+    document.getElementById('orders-input-value')?.focus();
+});
+function requestInputDialog(options: InputDialogOptions): Promise<string | null> {
+    if (resolveInputDialog) resolveInputDialog(null);
+    return new Promise((resolve) => {
+        resolveInputDialog = resolve;
+        inputDialog.value = { ...options, value: options.initialValue ?? '', validationError: '' };
+    });
+}
+function closeInputDialog() {
+    const resolve = resolveInputDialog;
+    resolveInputDialog = null;
+    inputDialog.value = null;
+    resolve?.(null);
+    void nextTick(() => inputDialogReturnFocus?.focus());
+}
+function submitInputDialog() {
+    const dialog = inputDialog.value;
+    if (!dialog) return;
+    const value = dialog.value.trim();
+    if (dialog.kind === 'otp' && !/^\d{6}$/.test(value)) {
+        dialog.validationError = 'Enter the 6-digit verification code.';
+        return;
+    }
+    if (value.length < (dialog.minLength ?? 1)) {
+        dialog.validationError = `Please enter at least ${dialog.minLength ?? 1} characters.`;
+        return;
+    }
+    if (dialog.maxLength && value.length > dialog.maxLength) {
+        dialog.validationError = `Please keep this within ${dialog.maxLength} characters.`;
+        return;
+    }
+    const resolve = resolveInputDialog;
+    resolveInputDialog = null;
+    inputDialog.value = null;
+    resolve?.(value);
+    void nextTick(() => inputDialogReturnFocus?.focus());
+}
+
+const hasOpenOrderDialog = computed(() =>
+    createOpen.value || !!detail.value || !!cancelTarget.value || !!confirmTarget.value || !!inputDialog.value,
+);
+let previousBodyOverflow = '';
+watch(hasOpenOrderDialog, async (isOpen) => {
+    if (typeof document === 'undefined') return;
+    if (isOpen) {
+        previousBodyOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        await nextTick();
+        const dialogs = document.querySelectorAll<HTMLElement>('.orders-overlay [role="dialog"]');
+        const activeDialog = dialogs.item(dialogs.length - 1);
+        const initialTarget = activeDialog?.querySelector<HTMLElement>(
+            '[autofocus], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        );
+        initialTarget?.focus();
+    } else {
+        document.body.style.overflow = previousBodyOverflow;
+    }
+});
+function trapOrderDialogTab(event: KeyboardEvent) {
+    if (event.key !== 'Tab' || !hasOpenOrderDialog.value || typeof document === 'undefined') return;
+    const dialogs = document.querySelectorAll<HTMLElement>('.orders-overlay [role="dialog"]');
+    const activeDialog = dialogs.item(dialogs.length - 1);
+    if (!activeDialog) return;
+    const focusable = Array.from(activeDialog.querySelectorAll<HTMLElement>(
+        'a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])',
+    )).filter((element) => element.offsetParent !== null);
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || !activeDialog.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+    }
+}
 const cancelReason = ref('');
 const fulfillmentQuantities = ref<Record<number, string>>({});
 const fulfillmentNotes = ref('');
@@ -195,11 +343,30 @@ const smsPreview = computed(() => {
     return smsDraft.value || templates[smsEvent.value] || templates.confirmed;
 });
 const riskLoading = ref(false);
+const customerCourierHistory = ref<CustomerCourierHistory | null>(null);
+const latestRiskAssessment = computed(() => {
+    const assessments = detail.value?.risk_assessments || detail.value?.riskAssessments || [];
+    return [...assessments].sort((a, b) => b.id - a.id)[0] ?? null;
+});
+const orderProductHighlights = computed(() => {
+    const items = detail.value?.items || [];
+    const names = [...new Set(items.map((item) => item.product_name).filter(Boolean))];
+    return {
+        names: names.slice(0, 2),
+        remaining: Math.max(0, names.length - 2),
+        lineCount: items.length,
+    };
+});
+const courierHistoryLoading = ref(false);
+const courierHistoryError = ref('');
 const adjustmentReason = ref('');
 const adjustmentDiscount = ref('');
 const adjustmentDelivery = ref('');
 const adjustmentPrices = ref<Record<number, string>>({});
 const adjustmentSaving = ref(false);
+const deliveryStatusTarget = ref('');
+const deliveryStatusReason = ref('');
+const deliveryStatusSaving = ref(false);
 const settlementDrafts = ref<Record<number, { settlement_type: string; amount: string; financial_transaction_id: string; reference: string }>>({});
 const settlementSavingId = ref<number | null>(null);
 function prepareSettlementDrafts(order: Order | null) {
@@ -256,6 +423,94 @@ const date = (value: string) =>
         dateStyle: 'medium',
         timeStyle: 'short',
     }).format(new Date(value));
+
+const lifecycleStages = [
+    { key: 'pending', label: 'Placed', icon: 'clipboard-check' },
+    { key: 'confirmed', label: 'Confirmed', icon: 'badge-check' },
+    { key: 'processing', label: 'Processing', icon: 'package' },
+    { key: 'fulfilled', label: 'Ready for courier', icon: 'package-check' },
+    { key: 'shipped', label: 'Shipped', icon: 'truck' },
+    { key: 'in_transit', label: 'In transit', icon: 'route' },
+    { key: 'at_courier', label: 'At courier', icon: 'warehouse' },
+    { key: 'delivered', label: 'Delivered', icon: 'check-circle-2' },
+];
+const lifecycleIndex = computed(() => {
+    const current = detail.value?.status;
+    if (!current) return -1;
+    const ranks: Record<string, number> = {
+        pending: 0, confirmed: 1, processing: 2, partially_fulfilled: 2,
+        fulfilled: 3, shipped: 4, in_transit: 5, at_courier: 6,
+        partially_delivered: 6, delivered: 7, delivery_failed: 6,
+        returned: 6, cancelled: -1,
+    };
+    return ranks[current] ?? -1;
+});
+const availableDeliveryStatuses = computed(() => {
+    const transitions: Record<string, Array<{ value: string; label: string }>> = {
+        fulfilled: [{ value: 'shipped', label: 'Mark as shipped' }],
+        partially_fulfilled: [{ value: 'shipped', label: 'Mark as shipped' }],
+        shipped: [
+            { value: 'in_transit', label: 'In transit' },
+            { value: 'at_courier', label: 'At courier facility' },
+            { value: 'delivery_failed', label: 'Delivery failed' },
+            { value: 'returned', label: 'Returned to sender' },
+        ],
+        in_transit: [
+            { value: 'at_courier', label: 'At courier facility' },
+            { value: 'delivered', label: 'Delivered' },
+            { value: 'delivery_failed', label: 'Delivery failed' },
+            { value: 'returned', label: 'Returned to sender' },
+        ],
+        at_courier: [
+            { value: 'delivered', label: 'Delivered' },
+            { value: 'delivery_failed', label: 'Delivery failed' },
+            { value: 'returned', label: 'Returned to sender' },
+        ],
+        delivery_failed: [
+            { value: 'in_transit', label: 'Back in transit' },
+            { value: 'at_courier', label: 'At courier facility' },
+            { value: 'returned', label: 'Returned to sender' },
+        ],
+        partially_delivered: [
+            { value: 'delivered', label: 'Complete delivery' },
+            { value: 'returned', label: 'Returned to sender' },
+        ],
+    };
+    return transitions[detail.value?.status || ''] || [];
+});
+const adjustmentDraftHasChanges = computed(() => {
+    const order = detail.value;
+    if (!order) return false;
+    const itemChanged = (order.items || []).some((item) => {
+        const value = adjustmentPrices.value[item.id];
+        return value !== undefined && value !== '' && Number(value) !== Number(item.unit_price);
+    });
+    return adjustmentDiscount.value !== '' || adjustmentDelivery.value !== '' || itemChanged;
+});
+const adjustmentDraftSummary = computed(() => {
+    const order = detail.value;
+    if (!order) return [];
+    const changedItems = (order.items || []).filter((item) => {
+        const value = adjustmentPrices.value[item.id];
+        return value !== undefined && value !== '' && Number(value) !== Number(item.unit_price);
+    }).length;
+    return [
+        { label: 'Order discount', value: adjustmentDiscount.value === '' ? 'No change' : currency(adjustmentDiscount.value) },
+        { label: 'Delivery charge', value: adjustmentDelivery.value === '' ? 'No change' : currency(adjustmentDelivery.value) },
+        { label: 'Product prices changed', value: String(changedItems) },
+    ];
+});
+const orderFulfillmentSummary = computed(() => {
+    const items = detail.value?.items || [];
+    const ordered = items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+    const fulfilled = items.reduce((sum, item) => sum + Number(item.fulfilled_quantity || 0), 0);
+    return {
+        ordered,
+        fulfilled,
+        remaining: Math.max(0, ordered - fulfilled),
+        percent: ordered > 0 ? Math.min(100, (fulfilled / ordered) * 100) : 0,
+    };
+});
 function csrf(): string {
     return (
         document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')
@@ -293,7 +548,11 @@ async function api(url: string, init: RequestInit = {}) {
     return payload;
 }
 async function applyOrderAdjustment() {
-    if (!detail.value) return;
+    if (!detail.value || adjustmentSaving.value) return;
+    if (adjustmentReason.value.trim().length < 5) {
+        error.value = 'Enter an adjustment reason with at least 5 characters.';
+        return;
+    }
     const payload: Record<string, unknown> = { reason: adjustmentReason.value.trim() };
     if (adjustmentDiscount.value !== '') payload.discount_total = Number(adjustmentDiscount.value);
     if (adjustmentDelivery.value !== '') payload.delivery_charge = Number(adjustmentDelivery.value);
@@ -312,7 +571,7 @@ async function applyOrderAdjustment() {
         const result = await api(`/api/v1/backend/orders/${detail.value.id}/adjustments`, {
             method: 'POST', body: JSON.stringify(payload),
         });
-        detail.value = result.order;
+        detail.value = { ...detail.value, ...result.order };
         prepareSettlementDrafts(detail.value);
         adjustmentReason.value = '';
         adjustmentDiscount.value = '';
@@ -545,6 +804,11 @@ async function openDetail(order: Order) {
     try {
         const payload = await api(`/api/v1/backend/orders/${order.id}`);
         detail.value = payload.data;
+        customerCourierHistory.value = null;
+        courierHistoryError.value = '';
+        void refreshCustomerCourierHistory(false, false);
+        deliveryStatusTarget.value = '';
+        deliveryStatusReason.value = '';
         prepareSettlementDrafts(detail.value);
         courierAddress.value =
             payload.data.shipments?.[0]?.recipient_address || '';
@@ -565,13 +829,13 @@ async function openDetail(order: Order) {
         detailLoading.value = false;
     }
 }
-async function confirmOrder(order: Order) {
+function confirmOrder(order: Order) {
     if (confirmingOrderId.value !== null) return;
-    const prompt =
-        order.channel === 'storefront'
-            ? `Confirm ${order.order_number}? Make sure you have called the customer and verified the items, delivery details and total. Confirmation will reserve stock.`
-            : `Confirm ${order.order_number}? Confirmation will finalize the order and reserve stock.`;
-    if (!window.confirm(prompt)) return;
+    confirmTarget.value = order;
+}
+async function confirmSelectedOrder() {
+    const order = confirmTarget.value;
+    if (!order || confirmingOrderId.value !== null) return;
     confirmingOrderId.value = order.id;
     error.value = '';
     try {
@@ -583,6 +847,7 @@ async function confirmOrder(order: Order) {
             },
         );
         notice.value = payload.message;
+        confirmTarget.value = null;
         await load(page.value);
         if (detail.value?.id === order.id) await openDetail(order);
     } catch (e) {
@@ -631,12 +896,44 @@ async function fulfillOrder() {
         saving.value = false;
     }
 }
+async function refreshCustomerCourierHistory(refreshProviders = false, showNotice = false) {
+    const order = detail.value;
+    if (!order || courierHistoryLoading.value) return;
+    if (!order.customer_phone) {
+        customerCourierHistory.value = null;
+        courierHistoryError.value = 'No customer phone number is available for courier history lookup.';
+        return;
+    }
+    courierHistoryLoading.value = true;
+    courierHistoryError.value = '';
+    try {
+        const payload = await api(
+            refreshProviders
+                ? `/api/v1/backend/orders/${order.id}/customer-courier-history/refresh`
+                : `/api/v1/backend/orders/${order.id}/customer-courier-history`,
+            refreshProviders ? { method: 'POST', body: '{}' } : undefined,
+        );
+        if (detail.value?.id === order.id) {
+            customerCourierHistory.value = payload.data;
+        }
+        if (showNotice) {
+            notice.value = `Courier history refreshed · ${payload.data.sync?.refreshed || 0} live tracking checks.`;
+        }
+    } catch (e) {
+        courierHistoryError.value = e instanceof Error
+            ? e.message
+            : 'Unable to refresh customer courier history.';
+    } finally {
+        courierHistoryLoading.value = false;
+    }
+}
 async function assessRisk() {
     const order = detail.value;
     if (!order || riskLoading.value) return;
     riskLoading.value = true;
     error.value = '';
     try {
+        await refreshCustomerCourierHistory(true, false);
         const payload = await api(
             `/api/v1/backend/orders/${order.id}/risk-assessment`,
             {
@@ -656,13 +953,18 @@ async function assessRisk() {
 async function reviewRisk(assessment: RiskAssessment, decision: string) {
     const order = detail.value;
     if (!order) return;
-    const note = window.prompt(
-        'Review note (required):',
-        decision === 'allow'
-            ? 'Reviewed and approved'
-            : 'Requires additional verification',
-    );
-    if (!note || note.trim().length < 3) return;
+    const note = await requestInputDialog({
+        kind: 'textarea',
+        title: decision === 'allow' ? 'Approve risk review' : 'Flag for verification',
+        description: `Add an audit note for order ${order.order_number}. This note will be saved with the risk review.`,
+        label: 'Review note',
+        placeholder: 'Explain the decision and any checks performed…',
+        confirmLabel: decision === 'allow' ? 'Approve review' : 'Save review',
+        initialValue: decision === 'allow' ? 'Reviewed and approved' : 'Requires additional verification',
+        minLength: 3,
+        maxLength: 1000,
+    });
+    if (!note) return;
     try {
         await api(
             `/api/v1/backend/orders/risk-assessments/${assessment.id}/review`,
@@ -690,20 +992,26 @@ async function requestPhoneOtp() {
             },
         );
         notice.value = payload.message;
-        const code = window.prompt(
-            'Enter the 6-digit code sent to the customer:',
+        const code = await requestInputDialog({
+            kind: 'otp',
+            title: 'Verify customer phone',
+            description: `Enter the 6-digit verification code sent to ${order.customer_phone || 'the customer'}.`,
+            label: 'Verification code',
+            placeholder: '000000',
+            confirmLabel: 'Verify phone',
+            minLength: 6,
+            maxLength: 6,
+        });
+        if (!code) return;
+        await api(
+            `/api/v1/backend/orders/${order.id}/phone-verification/verify`,
+            {
+                method: 'POST',
+                body: JSON.stringify({ code }),
+            },
         );
-        if (code && /^\d{6}$/.test(code)) {
-            await api(
-                `/api/v1/backend/orders/${order.id}/phone-verification/verify`,
-                {
-                    method: 'POST',
-                    body: JSON.stringify({ code }),
-                },
-            );
-            notice.value = 'Customer phone verified.';
-            await assessRisk();
-        }
+        notice.value = 'Customer phone verified.';
+        await assessRisk();
     } catch (e) {
         error.value =
             e instanceof Error ? e.message : 'Unable to verify customer phone.';
@@ -764,8 +1072,17 @@ async function manualBookCourier() {
 async function requestCourierReturn(shipment: Shipment) {
     const order = detail.value;
     if (!order || saving.value) return;
-    const reason = window.prompt('Why is a return requested?');
-    if (!reason || reason.trim().length < 5) return;
+    const reason = await requestInputDialog({
+        kind: 'textarea',
+        title: 'Request shipment return',
+        description: `Provide a clear reason for requesting a return for tracking ${shipment.tracking_code || `#${shipment.id}`}.`,
+        label: 'Return reason',
+        placeholder: 'Describe why this shipment needs to be returned…',
+        confirmLabel: 'Submit return request',
+        minLength: 5,
+        maxLength: 1000,
+    });
+    if (!reason) return;
     saving.value = true; error.value = '';
     try {
         const payload = await api(`/api/v1/backend/orders/${order.id}/shipments/${shipment.id}/return-request`, {
@@ -791,6 +1108,33 @@ async function sendOrderSms() {
             e instanceof Error ? e.message : 'Unable to send order SMS.';
     }
 }
+async function transitionDeliveryStatus() {
+    const order = detail.value;
+    const target = deliveryStatusTarget.value;
+    if (!order || !target || deliveryStatusSaving.value) return;
+    if (['returned', 'delivery_failed'].includes(target) && deliveryStatusReason.value.trim().length < 5) {
+        error.value = 'Add a short reason before recording a delivery exception.';
+        return;
+    }
+    deliveryStatusSaving.value = true;
+    error.value = '';
+    try {
+        const payload = await api(`/api/v1/backend/orders/${order.id}/delivery-status`, {
+            method: 'POST',
+            body: JSON.stringify({ status: target, reason: deliveryStatusReason.value.trim() || null }),
+        });
+        detail.value = payload.data;
+        deliveryStatusTarget.value = '';
+        deliveryStatusReason.value = '';
+        notice.value = payload.message || 'Delivery status updated.';
+        await load(page.value);
+    } catch (e) {
+        error.value = e instanceof Error ? e.message : 'Unable to update delivery status.';
+    } finally {
+        deliveryStatusSaving.value = false;
+    }
+}
+
 async function cancelOrder() {
     const target = cancelTarget.value;
     if (!target || cancelReason.value.trim().length < 3) {
@@ -823,6 +1167,7 @@ watch([status, channel, search], () => {
     void load(1);
 });
 onMounted(async () => {
+    document.addEventListener('keydown', trapOrderDialogTab);
     void load(1);
     const params = new URLSearchParams(window.location.search);
     if (params.get('create') !== '1' || !params.get('customer_id')) return;
@@ -869,6 +1214,12 @@ onMounted(async () => {
     }
     // Remove the hand-off query so refresh/back navigation does not re-open a second draft.
     window.history.replaceState({}, '', window.location.pathname);
+});
+onBeforeUnmount(() => {
+    if (typeof document !== 'undefined') {
+        document.removeEventListener('keydown', trapOrderDialogTab);
+        document.body.style.overflow = previousBodyOverflow;
+    }
 });
 </script>
 
@@ -1002,7 +1353,14 @@ onMounted(async () => {
                             <option value="partially_fulfilled">
                                 Partially fulfilled
                             </option>
-                            <option value="fulfilled">Fulfilled</option>
+                            <option value="fulfilled">Ready for courier</option>
+                            <option value="shipped">Shipped</option>
+                            <option value="in_transit">In transit</option>
+                            <option value="at_courier">At courier</option>
+                            <option value="partially_delivered">Partially delivered</option>
+                            <option value="delivered">Delivered</option>
+                            <option value="delivery_failed">Delivery failed</option>
+                            <option value="returned">Returned</option>
                             <option value="cancelled">Cancelled</option>
                         </select></label
                     >
@@ -1089,7 +1447,7 @@ onMounted(async () => {
                                     <span
                                         class="orders-status"
                                         :class="`status-${order.status}`"
-                                        >{{ order.status }}</span
+                                        >{{ order.status.replaceAll('_', ' ') }}</span
                                     >
                                 </td>
                                 <td>{{ date(order.created_at) }}</td>
@@ -1785,9 +2143,11 @@ onMounted(async () => {
                     v-if="detail || detailLoading"
                     class="orders-overlay orders-detail-overlay"
                     @click.self="detail = null"
+                    @keydown.esc="detail = null"
                 >
                     <section
                         class="orders-dialog orders-detail-dialog"
+                        @click.stop
                         role="dialog"
                         aria-modal="true"
                         aria-labelledby="order-detail-title"
@@ -1841,9 +2201,10 @@ onMounted(async () => {
                             <span class="orders-spinner" /> Loading full order
                             record…
                         </div>
-                        <div
+                        <main
                             v-else-if="detail"
                             class="orders-dialog-body orders-detail-body"
+                            aria-label="Order details workspace"
                         >
                             <section class="orders-detail-summary">
                                 <div class="orders-detail-total">
@@ -1921,172 +2282,118 @@ onMounted(async () => {
                                             : 'Order creator'
                                     }}</small>
                                 </div>
+                                <div class="orders-summary-stat orders-summary-product-highlight">
+                                    <span class="orders-summary-label">
+                                        <Icon name="package" :size="14" /> Products
+                                    </span>
+                                    <strong v-if="orderProductHighlights.names.length" class="orders-summary-product-names">
+                                        {{ orderProductHighlights.names.join(' · ') }}
+                                    </strong>
+                                    <strong v-else>Not available</strong>
+                                    <small>
+                                        {{ orderProductHighlights.lineCount }} order lines
+                                        <template v-if="orderProductHighlights.remaining">
+                                            · +{{ orderProductHighlights.remaining }} more products
+                                        </template>
+                                    </small>
+                                </div>
+                                <div class="orders-summary-stat orders-summary-fraud-highlight">
+                                    <span class="orders-summary-label">
+                                        <Icon name="shield-check" :size="14" /> Fraud risk
+                                    </span>
+                                    <strong v-if="latestRiskAssessment" class="orders-fraud-score" :class="`risk-${String(latestRiskAssessment.level).toLowerCase()}`">
+                                        {{ latestRiskAssessment.score }}<small>/100</small>
+                                    </strong>
+                                    <strong v-else class="orders-fraud-unassessed">Not assessed</strong>
+                                    <small v-if="latestRiskAssessment">
+                                        {{ latestRiskAssessment.level }} · {{ latestRiskAssessment.decision.replaceAll('_', ' ') }}
+                                    </small>
+                                    <small v-else>Run assessment below</small>
+                                </div>
                             </section>
 
-                            <section
-                                class="orders-lifecycle-card"
-                                aria-label="Order lifecycle overview"
-                            >
+                            <section class="orders-lifecycle-card orders-lifecycle-card--advanced" aria-label="Order lifecycle overview">
                                 <div class="orders-lifecycle-top">
                                     <div>
-                                        <span class="orders-lifecycle-kicker"
-                                            >LIFECYCLE OVERVIEW</span
-                                        ><strong>Order progress</strong>
+                                        <span class="orders-lifecycle-kicker">ORDER LIFECYCLE</span>
+                                        <strong>Fulfilment & delivery progress</strong>
+                                        <small>Inventory handover and customer delivery are tracked as separate milestones.</small>
                                     </div>
-                                    <span class="orders-lifecycle-current">{{
-                                        detail.status.replaceAll('_', ' ')
-                                    }}</span>
+                                    <div class="orders-lifecycle-head-actions">
+                                        <span class="orders-lifecycle-current" :class="`status-${detail.status}`">
+                                            {{ detail.status.replaceAll('_', ' ') }}
+                                        </span>
+                                        <button type="button" class="orders-lifecycle-refresh" :disabled="detailLoading" @click.stop="openDetail(detail)">
+                                            <Icon :name="detailLoading ? 'loader-circle' : 'refresh-cw'" :size="13" />
+                                            Refresh
+                                        </button>
+                                    </div>
                                 </div>
-                                <div
-                                    class="orders-lifecycle-steps orders-lifecycle-badges"
-                                    :class="{
-                                        'is-cancelled':
-                                            detail.status === 'cancelled',
-                                    }"
-                                    aria-label="Order stages"
-                                >
-                                    <span
-                                        v-for="(stage, index) in [
-                                            {
-                                                key: 'pending',
-                                                label: 'Placed',
-                                                icon: 'clipboard-check',
-                                            },
-                                            {
-                                                key: 'confirmed',
-                                                label: 'Confirmed',
-                                                icon: 'badge-check',
-                                            },
-                                            {
-                                                key: 'processing',
-                                                label: 'Processing',
-                                                icon: 'package',
-                                            },
-                                            {
-                                                key: 'fulfilled',
-                                                label: 'Fulfilled',
-                                                icon: 'check-circle',
-                                            },
-                                        ]"
+
+                                <div class="orders-lifecycle-track" :class="{ 'is-cancelled': detail.status === 'cancelled' }">
+                                    <div
+                                        v-for="(stage, index) in lifecycleStages"
                                         :key="stage.key"
-                                        class="orders-stage-badge"
+                                        class="orders-lifecycle-stage"
                                         :class="{
-                                            'is-reached':
-                                                detail.status === stage.key ||
-                                                (detail.status ===
-                                                    'partially_fulfilled' &&
-                                                    index <= 2) ||
-                                                (detail.status ===
-                                                    'processing' &&
-                                                    index <= 2) ||
-                                                (detail.status ===
-                                                    'confirmed' &&
-                                                    index <= 1) ||
-                                                (detail.status ===
-                                                    'fulfilled' &&
-                                                    index <= 3),
-                                            'is-current':
-                                                detail.status === stage.key ||
-                                                (detail.status ===
-                                                    'partially_fulfilled' &&
-                                                    stage.key === 'processing'),
+                                            'is-reached': index <= lifecycleIndex,
+                                            'is-current': index === lifecycleIndex,
                                         }"
                                     >
-                                        <Icon
-                                            :name="stage.icon"
-                                            :size="14"
-                                        /><span>{{ stage.label }}</span
-                                        ><Icon
-                                            v-if="
-                                                detail.status === stage.key ||
-                                                (detail.status ===
-                                                    'partially_fulfilled' &&
-                                                    stage.key === 'processing')
-                                            "
-                                            name="check"
-                                            :size="12"
-                                            class="orders-stage-active-check"
-                                        />
-                                    </span>
+                                        <span class="orders-lifecycle-stage-marker">
+                                            <Icon :name="stage.icon" :size="15" />
+                                        </span>
+                                        <span class="orders-lifecycle-stage-label">{{ stage.label }}</span>
+                                        <span v-if="index < lifecycleIndex" class="orders-lifecycle-stage-check">
+                                            <Icon name="check" :size="11" />
+                                        </span>
+                                    </div>
                                 </div>
-                                <div
-                                    v-if="
-                                        detail.status === 'partially_fulfilled'
-                                    "
-                                    class="orders-lifecycle-alert is-info"
-                                >
-                                    <Icon name="truck" :size="15" /> Partially
-                                    prepared: some units have been handed over;
-                                    check the item quantities below.
+
+                                <div v-if="['returned', 'delivery_failed', 'cancelled'].includes(detail.status)" class="orders-lifecycle-terminal" :class="`is-${detail.status}`">
+                                    <Icon :name="detail.status === 'returned' ? 'package-x' : 'alert-triangle'" :size="16" />
+                                    <div>
+                                        <strong>{{ detail.status === 'returned' ? 'Shipment returned' : detail.status === 'delivery_failed' ? 'Delivery exception' : 'Order cancelled' }}</strong>
+                                        <span>{{ detail.status === 'cancelled' ? (detail.cancellation_reason || 'This order was cancelled.') : 'Review the courier event and order timeline for the recorded reason and next action.' }}</span>
+                                    </div>
                                 </div>
-                                <div
-                                    v-if="detail.status === 'fulfilled'"
-                                    class="orders-lifecycle-alert is-success"
-                                >
-                                    <Icon name="package-check" :size="15" /> All
-                                    order quantities are recorded as fulfilled.
-                                    This does not by itself confirm courier
-                                    delivery to the customer.
+                                <div v-else-if="detail.status === 'fulfilled'" class="orders-lifecycle-note">
+                                    <Icon name="package-check" :size="16" />
+                                    <span>All order units have been prepared and handed over from inventory. Customer delivery is not yet confirmed.</span>
                                 </div>
-                                <div class="orders-lifecycle-bottom">
-                                    <span
-                                        ><Icon name="clock" :size="14" />
-                                        Created
-                                        {{ date(detail.created_at) }}</span
-                                    >
-                                    <span
-                                        ><Icon name="refresh-cw" :size="14" />
-                                        Updated
-                                        {{
-                                            detail.updated_at
-                                                ? date(detail.updated_at)
-                                                : 'Not available'
-                                        }}</span
-                                    >
-                                    <span v-if="detail.confirmed_at"
-                                        ><Icon name="check-circle" :size="14" />
-                                        Confirmed
-                                        {{ date(detail.confirmed_at) }}</span
-                                    >
-                                    <span v-if="detail.cancelled_at"
-                                        ><Icon name="x-circle" :size="14" />
-                                        Cancelled
-                                        {{ date(detail.cancelled_at) }}</span
-                                    >
+
+                                <div class="orders-lifecycle-meta">
+                                    <span><Icon name="clock-3" :size="13" /> Placed {{ date(detail.created_at) }}</span>
+                                    <span v-if="detail.confirmed_at"><Icon name="badge-check" :size="13" /> Confirmed {{ date(detail.confirmed_at) }}</span>
+                                    <span><Icon name="refresh-cw" :size="13" /> Updated {{ detail.updated_at ? date(detail.updated_at) : '—' }}</span>
                                 </div>
-                                <div
-                                    v-if="
-                                        detail.channel === 'storefront' &&
-                                        detail.status === 'pending'
-                                    "
-                                    class="orders-lifecycle-alert is-info"
-                                >
-                                    <Icon name="phone-call" :size="15" />
-                                    Online order awaiting executive
-                                    confirmation. Call the customer, verify the
-                                    phone number, items and delivery
-                                    instructions. Stock is not reserved until
-                                    this order is confirmed.
+
+                                <div v-if="availableDeliveryStatuses.length && detail.shipments?.length" class="orders-delivery-transition">
+                                    <div class="orders-delivery-transition-copy">
+                                        <strong>Update delivery milestone</strong>
+                                        <span>Use this for a manually verified courier update. Provider webhooks can also update the timeline automatically.</span>
+                                    </div>
+                                    <div class="orders-delivery-transition-controls">
+                                        <label>
+                                            <span>Next status</span>
+                                            <select v-model="deliveryStatusTarget">
+                                                <option value="">Choose verified status</option>
+                                                <option v-for="option in availableDeliveryStatuses" :key="option.value" :value="option.value">{{ option.label }}</option>
+                                            </select>
+                                        </label>
+                                        <label v-if="['returned', 'delivery_failed'].includes(deliveryStatusTarget)">
+                                            <span>Reason <em>Required</em></span>
+                                            <input v-model="deliveryStatusReason" maxlength="1000" placeholder="Explain the delivery exception…" @keydown.stop />
+                                        </label>
+                                        <button type="button" class="orders-primary" :disabled="deliveryStatusSaving || !deliveryStatusTarget || (['returned', 'delivery_failed'].includes(deliveryStatusTarget) && deliveryStatusReason.trim().length < 5)" @click.stop="transitionDeliveryStatus">
+                                            <Icon :name="deliveryStatusSaving ? 'loader-circle' : 'arrow-right-circle'" :size="15" />
+                                            {{ deliveryStatusSaving ? 'Updating…' : 'Update status' }}
+                                        </button>
+                                    </div>
                                 </div>
-                                <div
-                                    v-if="detail.status === 'cancelled'"
-                                    class="orders-lifecycle-alert"
-                                >
-                                    <Icon name="alert-triangle" :size="15" />
-                                    This order is cancelled. Review the
-                                    cancellation reason and audit timeline
-                                    below.
-                                </div>
-                                <div
-                                    v-else-if="
-                                        detail.status === 'partially_fulfilled'
-                                    "
-                                    class="orders-lifecycle-alert is-info"
-                                >
-                                    <Icon name="package-check" :size="15" />
-                                    Partial fulfillment recorded. Check
-                                    item-level remaining quantities before the
-                                    next handover.
+                                <div v-else-if="['fulfilled', 'partially_fulfilled'].includes(detail.status) && !detail.shipments?.length" class="orders-lifecycle-note is-muted">
+                                    <Icon name="truck" :size="15" />
+                                    <span>Book or record a courier shipment to enable delivery-stage tracking.</span>
                                 </div>
                             </section>
 
@@ -2245,7 +2552,7 @@ onMounted(async () => {
                                     </div>
                                 </section>
                                 <section
-                                    class="orders-detail-card orders-detail-pricing"
+                                    class="orders-detail-card orders-detail-card--financial orders-detail-pricing"
                                 >
                                     <div class="orders-section-heading">
                                         <span class="orders-section-icon"
@@ -2312,21 +2619,16 @@ onMounted(async () => {
                                                 }}
                                             </dd>
                                         </div>
-                                        <div
-                                            v-if="
-                                                Number(
-                                                    detail.shipping_total || 0,
-                                                ) !== 0
-                                            "
-                                        >
-                                            <dt>Shipping</dt>
+                                        <div class="orders-price-delivery">
+                                            <dt>
+                                                Delivery charge
+                                                <small v-if="detail.delivery_zone">· {{ detail.delivery_zone }}</small>
+                                                <small class="orders-price-source">
+                                                    {{ detail.delivery_quote_snapshot ? 'Calculated from saved delivery quote' : 'Saved order delivery pricing' }}
+                                                </small>
+                                            </dt>
                                             <dd>
-                                                {{
-                                                    currency(
-                                                        detail.shipping_total ||
-                                                            0,
-                                                    )
-                                                }}
+                                                {{ currency(detail.delivery_charge ?? detail.shipping_total ?? 0) }}
                                             </dd>
                                         </div>
                                         <div class="orders-price-grand">
@@ -2342,7 +2644,7 @@ onMounted(async () => {
                             </div>
 
                             <section
-                                class="orders-detail-card orders-detail-items"
+                                class="orders-detail-card orders-detail-card--items orders-detail-items"
                             >
                                 <div
                                     class="orders-section-heading orders-items-heading"
@@ -2363,6 +2665,13 @@ onMounted(async () => {
                                         }}
                                         items</span
                                     >
+                                </div>
+                                <div class="orders-items-fulfillment-summary">
+                                    <div class="orders-items-fulfillment-copy">
+                                        <span><strong>{{ orderFulfillmentSummary.fulfilled.toLocaleString('en-BD', { maximumFractionDigits: 4 }) }}</strong> of {{ orderFulfillmentSummary.ordered.toLocaleString('en-BD', { maximumFractionDigits: 4 }) }} units fulfilled</span>
+                                        <small>{{ orderFulfillmentSummary.remaining.toLocaleString('en-BD', { maximumFractionDigits: 4 }) }} units remaining</small>
+                                    </div>
+                                    <div class="orders-items-progress-track"><span :style="{ width: `${orderFulfillmentSummary.percent}%` }" /></div>
                                 </div>
                                 <div class="orders-detail-table-wrap">
                                     <table class="orders-detail-table">
@@ -2477,7 +2786,7 @@ onMounted(async () => {
                             </section>
 
                             <section
-                                class="orders-operations-insights"
+                                class="orders-operations-insights orders-detail-card--metrics"
                                 aria-label="Operational order insights"
                             >
                                 <article>
@@ -2704,7 +3013,7 @@ onMounted(async () => {
                             </section>
 
                             <div class="orders-detail-grid">
-                                <section class="orders-detail-card">
+                                <section class="orders-detail-card orders-detail-card--timeline">
                                     <div class="orders-section-heading">
                                         <span class="orders-section-icon"
                                             ><Icon name="activity" :size="17"
@@ -2792,7 +3101,7 @@ onMounted(async () => {
                                         order.
                                     </div>
                                 </section>
-                                <section class="orders-detail-card">
+                                <section class="orders-detail-card orders-detail-card--handover">
                                     <div class="orders-section-heading">
                                         <span class="orders-section-icon"
                                             ><Icon name="layers" :size="17"
@@ -2880,134 +3189,126 @@ onMounted(async () => {
                                 </section>
                             </div>
 
-                            <section class="orders-detail-card">
+                            <section class="orders-detail-card orders-risk-workspace">
                                 <div class="orders-section-heading">
-                                    <span class="orders-section-icon"
-                                        ><Icon name="shield-check" :size="17"
-                                    /></span>
+                                    <span class="orders-section-icon"><Icon name="shield-check" :size="17" /></span>
                                     <div>
                                         <h3>Fraud & customer verification</h3>
-                                        <p>
-                                            Risk signals are advisory; review
-                                            decisions are preserved
-                                        </p>
+                                        <p>Customer delivery behaviour is checked against accessible orders and available courier tracking records.</p>
                                     </div>
-                                    <button
-                                        class="orders-secondary orders-section-action"
-                                        :disabled="riskLoading"
-                                        @click="assessRisk"
-                                    >
-                                        {{
-                                            riskLoading
-                                                ? 'Assessing…'
-                                                : 'Run assessment'
-                                        }}
-                                    </button>
+                                    <div class="orders-risk-head-actions">
+                                        <button type="button" class="orders-secondary" :disabled="courierHistoryLoading || !detail.customer_phone" @click="refreshCustomerCourierHistory(true, true)">
+                                            <Icon :name="courierHistoryLoading ? 'loader-circle' : 'refresh-cw'" :size="14" />
+                                            {{ courierHistoryLoading ? 'Refreshing…' : 'Refresh courier history' }}
+                                        </button>
+                                        <button type="button" class="orders-primary" :disabled="riskLoading" @click="assessRisk">
+                                            {{ riskLoading ? 'Assessing…' : 'Run risk assessment' }}
+                                        </button>
+                                    </div>
                                 </div>
-                                <div
-                                    v-if="
-                                        (
-                                            detail.risk_assessments ||
-                                            detail.riskAssessments ||
-                                            []
-                                        ).length
-                                    "
-                                    class="orders-record-grid"
-                                >
-                                    <article
-                                        v-for="risk in detail.risk_assessments ||
-                                        detail.riskAssessments ||
-                                        []"
-                                        :key="risk.id"
-                                        class="orders-risk-card"
-                                    >
-                                        <div class="orders-record-top">
-                                            <strong
-                                                >Risk {{ risk.level }} ·
-                                                {{ risk.score }}/100</strong
-                                            ><span class="orders-mini-status">{{
-                                                risk.decision
-                                            }}</span>
+
+                                <div class="orders-customer-history-banner">
+                                    <div class="orders-customer-history-identity">
+                                        <span class="orders-customer-history-avatar"><Icon name="phone" :size="17" /></span>
+                                        <div>
+                                            <strong>{{ detail.customer_name || 'Customer' }}</strong>
+                                            <span>{{ detail.customer_phone || 'No customer phone on this order' }}</span>
                                         </div>
-                                        <ul>
-                                            <li
-                                                v-for="signal in risk.signals ||
-                                                []"
-                                                :key="signal.code"
-                                            >
-                                                {{ signal.message }}
-                                                <small
-                                                    >(+{{
-                                                        signal.points
-                                                    }})</small
-                                                >
-                                            </li>
-                                        </ul>
-                                        <p
-                                            v-if="risk.review_note"
-                                            class="orders-review-note"
-                                        >
-                                            Review note: {{ risk.review_note }}
-                                        </p>
-                                        <div
-                                            v-if="
-                                                [
-                                                    'manual_review',
-                                                    'reject',
-                                                ].includes(risk.decision) ||
-                                                risk.decision === 'verify'
-                                            "
-                                            class="orders-risk-actions"
-                                        >
-                                            <button
-                                                class="orders-secondary"
-                                                @click="
-                                                    reviewRisk(risk, 'allow')
-                                                "
-                                            >
-                                                Approve order</button
-                                            ><button
-                                                class="orders-secondary"
-                                                :disabled="
-                                                    !detail.customer_phone
-                                                "
-                                                @click="requestPhoneOtp"
-                                            >
-                                                Verify phone</button
-                                            ><button
-                                                class="orders-danger"
-                                                @click="
-                                                    reviewRisk(
-                                                        risk,
-                                                        'manual_review',
-                                                    )
-                                                "
-                                            >
-                                                Keep on hold
-                                            </button>
-                                        </div>
-                                    </article>
+                                    </div>
+                                    <div class="orders-customer-history-freshness">
+                                        <span :class="['orders-sync-dot', courierHistoryLoading ? 'is-loading' : customerCourierHistory ? 'is-ready' : '']"></span>
+                                        {{ courierHistoryLoading ? 'Checking provider records' : customerCourierHistory ? `Checked ${date(customerCourierHistory.checked_at)}` : 'Courier history not checked' }}
+                                    </div>
+                                </div>
+
+                                <div v-if="customerCourierHistory" class="orders-customer-history-stats">
+                                    <article><small>Total orders</small><strong>{{ customerCourierHistory.orders_count }}</strong><span>Accessible order records</span></article>
+                                    <article class="is-success"><small>Received</small><strong>{{ customerCourierHistory.received_count }}</strong><span>Courier marked delivered</span></article>
+                                    <article class="is-warning"><small>Cancelled</small><strong>{{ customerCourierHistory.cancelled_count }}</strong><span>Order or courier cancelled</span></article>
+                                    <article class="is-danger"><small>Returned</small><strong>{{ customerCourierHistory.returned_count }}</strong><span>Returned to origin</span></article>
+                                    <article class="is-danger"><small>Delivery failed</small><strong>{{ customerCourierHistory.failed_count }}</strong><span>Failed delivery records</span></article>
+                                    <article class="is-info"><small>Active deliveries</small><strong>{{ customerCourierHistory.active_count }}</strong><span>Booked / in transit</span></article>
+                                </div>
+                                <div v-else-if="courierHistoryLoading" class="orders-history-loading">
+                                    <Icon name="loader-circle" :size="18" />
+                                    <span>Checking customer order history and refreshing supported courier tracking records…</span>
                                 </div>
                                 <div v-else class="orders-detail-empty">
-                                    Risk assessment has not been run.
+                                    {{ courierHistoryError || 'Customer courier history will appear here after the first refresh.' }}
+                                </div>
+
+                                <div v-if="customerCourierHistory" class="orders-courier-history-detail">
+                                    <div class="orders-courier-history-subhead">
+                                        <strong>Courier provider coverage</strong>
+                                        <span>{{ customerCourierHistory.sync.refreshed }} live checks · {{ customerCourierHistory.sync.failed }} failed · {{ customerCourierHistory.sync.unsupported }} not refreshable</span>
+                                    </div>
+                                    <div v-if="customerCourierHistory.provider_breakdown.length" class="orders-provider-breakdown">
+                                        <article v-for="provider in customerCourierHistory.provider_breakdown" :key="provider.provider">
+                                            <div><strong>{{ provider.provider.replaceAll('_', ' ') }}</strong><span>{{ provider.shipments }} shipment(s)</span></div>
+                                            <div class="orders-provider-breakdown-counts">
+                                                <span>{{ provider.delivered }} delivered</span>
+                                                <span>{{ provider.returned }} returned</span>
+                                                <span>{{ provider.cancelled }} cancelled</span>
+                                                <span>{{ provider.active }} active</span>
+                                            </div>
+                                        </article>
+                                    </div>
+                                    <p class="orders-courier-coverage-note"><Icon name="info" :size="14" />{{ customerCourierHistory.coverage_note }}</p>
+                                    <div class="orders-customer-history-subhead">
+                                        <strong>Recent customer orders</strong>
+                                        <span>Latest {{ customerCourierHistory.recent_orders.length }} records</span>
+                                    </div>
+                                    <div v-if="customerCourierHistory.recent_orders.length" class="orders-customer-history-table-wrap">
+                                        <table class="orders-customer-history-table">
+                                            <thead><tr><th>Order</th><th>Date</th><th>Order status</th><th>Courier / tracking</th><th>Total</th></tr></thead>
+                                            <tbody>
+                                                <tr v-for="historyOrder in customerCourierHistory.recent_orders" :key="historyOrder.id">
+                                                    <td><strong>{{ historyOrder.order_number }}</strong></td>
+                                                    <td>{{ historyOrder.created_at ? date(historyOrder.created_at) : '—' }}</td>
+                                                    <td><span class="orders-history-status">{{ historyOrder.order_status.replaceAll('_', ' ') }}</span></td>
+                                                    <td>
+                                                        <strong v-if="historyOrder.courier">{{ historyOrder.courier.provider }} · {{ historyOrder.courier.status.replaceAll('_', ' ') }}</strong>
+                                                        <span v-if="historyOrder.courier?.tracking_code" class="orders-history-tracking">{{ historyOrder.courier.tracking_code }}</span>
+                                                        <span v-if="!historyOrder.courier">No courier record</span>
+                                                        <small v-if="historyOrder.courier?.last_checked_at">{{ historyOrder.courier.sync_source === 'live_api' ? 'API checked' : historyOrder.courier.sync_source === 'provider_event' ? 'Provider event' : 'Saved record' }} · {{ date(historyOrder.courier.last_checked_at) }}</small>
+                                                    </td>
+                                                    <td>{{ currency(historyOrder.grand_total) }}</td>
+                                                </tr>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    <div v-else class="orders-detail-empty">No previous orders were found for this customer in the accessible locations.</div>
+                                </div>
+
+                                <div class="orders-risk-assessment-history">
+                                    <div class="orders-courier-history-subhead">
+                                        <strong>Risk assessment & review history</strong>
+                                        <span>Advisory signals; decisions remain operator-controlled</span>
+                                    </div>
+                                    <div v-if="(detail.risk_assessments || detail.riskAssessments || []).length" class="orders-record-grid">
+                                        <article v-for="risk in detail.risk_assessments || detail.riskAssessments || []" :key="risk.id" class="orders-risk-card">
+                                            <div class="orders-record-top">
+                                                <strong>Risk {{ risk.level }} · {{ risk.score }}/100</strong>
+                                                <span class="orders-mini-status">{{ risk.decision.replaceAll('_', ' ') }}</span>
+                                            </div>
+                                            <ul>
+                                                <li v-for="signal in risk.signals || []" :key="signal.code">{{ signal.message }} <small>(+{{ signal.points }})</small></li>
+                                            </ul>
+                                            <p v-if="risk.review_note" class="orders-review-note">Review note: {{ risk.review_note }}</p>
+                                            <div v-if="['manual_review', 'reject', 'verify'].includes(risk.decision)" class="orders-risk-actions">
+                                                <button type="button" class="orders-secondary" @click="reviewRisk(risk, 'allow')">Approve order</button>
+                                                <button type="button" class="orders-secondary" :disabled="!detail.customer_phone" @click="requestPhoneOtp">Verify phone</button>
+                                                <button type="button" class="orders-danger" @click="reviewRisk(risk, 'manual_review')">Keep on hold</button>
+                                            </div>
+                                        </article>
+                                    </div>
+                                    <div v-else class="orders-detail-empty">Risk assessment has not been run for this order.</div>
                                 </div>
                                 <div class="orders-detail-inline-actions">
-                                    <button
-                                        class="orders-secondary"
-                                        :disabled="!detail.customer_phone"
-                                        @click="sendOrderSms"
-                                    >
-                                        <Icon
-                                            name="message-circle"
-                                            :size="15"
-                                        />
-                                        Send customer SMS</button
-                                    ><span
-                                        v-if="!detail.customer_phone"
-                                        class="orders-inline-hint"
-                                        >Add a customer phone number to enable
-                                        SMS.</span
-                                    >
+                                    <button type="button" class="orders-secondary" :disabled="!detail.customer_phone || saving" @click="sendOrderSms">
+                                        <Icon name="message-circle" :size="15" /> Send customer SMS
+                                    </button>
+                                    <span v-if="!detail.customer_phone" class="orders-inline-hint">Add a customer phone number to enable SMS and phone-history matching.</span>
                                 </div>
                             </section>
 
@@ -3173,7 +3474,7 @@ onMounted(async () => {
                                                     shipment</strong
                                                 ><span
                                                     class="orders-mini-status"
-                                                    >{{ shipment.status }}</span
+                                                    >{{ shipment.status.replaceAll('_', ' ') }}</span
                                                 >
                                             </div>
                                             <dl class="orders-info-grid">
@@ -3205,9 +3506,13 @@ onMounted(async () => {
                                                         }}
                                                     </dd>
                                                 </div>
+                                                <div v-if="shipment.updated_at">
+                                                    <dt>Last tracking update</dt>
+                                                    <dd>{{ date(shipment.updated_at) }}</dd>
+                                                </div>
                                             </dl>
                                             <button
-                                                v-if="shipment.provider === 'steadfast' && ['booked','in_transit','delivery_failed','delivered'].includes(shipment.status)"
+                                                v-if="shipment.provider === 'steadfast' && ['booked','in_transit','at_courier','delivery_failed','delivered'].includes(shipment.status)"
                                                 class="orders-secondary mt-2"
                                                 :disabled="saving"
                                                 @click="requestCourierReturn(shipment)"
@@ -3229,58 +3534,145 @@ onMounted(async () => {
                                 </div>
                             </section>
 
-                            <section class="orders-detail-card">
+                            <section class="orders-detail-card orders-detail-card--adjustments" @click.stop @keydown.stop>
                                 <div class="orders-section-heading">
                                     <span class="orders-section-icon"><Icon name="calculator" :size="17" /></span>
                                     <div>
                                         <h3>Financial adjustments</h3>
-                                        <p>Change this order's agreed prices only. Catalogue prices remain unchanged; every adjustment is audited.</p>
+                                        <p>Make an audited change to this order only. Catalogue prices and other orders remain unchanged.</p>
                                     </div>
+                                    <span class="orders-items-count">{{ (detail.adjustments || []).length }} recorded adjustments</span>
                                 </div>
-                                <div class="orders-detail-grid">
-                                    <label v-for="item in (detail.items || [])" :key="item.id">
-                                        <span>{{ item.product_name }} — {{ item.variant_name || item.sku || '' }} (current {{ currency(item.unit_price) }})</span>
-                                        <input v-model="adjustmentPrices[item.id]" type="number" min="0" step="0.01" :placeholder="String(item.unit_price)" />
-                                    </label>
-                                    <label>Order discount (leave blank to keep)
-                                        <input v-model="adjustmentDiscount" type="number" min="0" step="0.01" placeholder="No change" />
-                                    </label>
-                                    <label>Delivery charge (leave blank to keep)
-                                        <input v-model="adjustmentDelivery" type="number" min="0" step="0.01" placeholder="No change" />
-                                    </label>
-                                    <label class="orders-span-2">Reason (required)
-                                        <textarea v-model="adjustmentReason" rows="2" maxlength="1000" placeholder="Explain why this commercial adjustment is needed…" />
-                                    </label>
-                                </div>
-                                <div class="orders-detail-actions">
-                                    <button class="orders-primary" :disabled="adjustmentSaving || adjustmentReason.trim().length < 5" @click="applyOrderAdjustment">
-                                        {{ adjustmentSaving ? 'Applying…' : 'Apply audited adjustment' }}
-                                    </button>
-                                </div>
-                                <div class="orders-history-list">
-                                    <article v-for="entry in (detail.adjustments || [])" :key="entry.id">
-                                        <div><strong>{{ entry.adjustment_number }}</strong><small>{{ entry.reason }} · {{ entry.actor?.name || 'System' }} · {{ date(entry.created_at) }}</small></div>
-                                        <div><strong>{{ currency(entry.previous_total) }} → {{ currency(entry.new_total) }}</strong><small>Delta {{ currency(entry.financial_delta) }} · {{ (entry.settlements || []).reduce((sum, x) => sum + Number(x.amount), 0) >= Math.abs(Number(entry.financial_delta)) ? 'settled' : entry.settlement_status.replaceAll('_', ' ') }}</small>
-                                            <small v-for="settlement in (entry.settlements || [])" :key="settlement.id">{{ settlement.settlement_type.replaceAll('_', ' ') }}: {{ currency(settlement.amount) }} · {{ settlement.reference || 'Recorded' }}</small>
-                                            <div v-if="entry.settlement_status !== 'not_required' && (entry.settlements || []).reduce((sum, x) => sum + Number(x.amount), 0) < Math.abs(Number(entry.financial_delta))" class="orders-adjustment-settle">
-                                                <select v-model="settlementDrafts[entry.id].settlement_type">
-                                                    <option v-if="Number(entry.financial_delta) > 0" value="collection">Collection</option>
-                                                    <option v-if="Number(entry.financial_delta) < 0" value="refund">Refund</option>
-                                                    <option v-if="Number(entry.financial_delta) < 0" value="customer_credit">Customer credit</option>
-                                                </select>
-                                                <input v-model="settlementDrafts[entry.id].amount" type="number" min="0.01" step="0.01" placeholder="Amount" />
-                                                <input v-if="(settlementDrafts[entry.id]?.settlement_type || (Number(entry.financial_delta) > 0 ? 'collection' : 'customer_credit')) !== 'customer_credit'" v-model="settlementDrafts[entry.id].financial_transaction_id" type="number" min="1" placeholder="Financial transaction ID" />
-                                                <input v-model="settlementDrafts[entry.id].reference" placeholder="Reference (optional)" />
-                                                <button class="orders-primary" :disabled="settlementSavingId === entry.id" @click="settleOrderAdjustment(entry)">{{ settlementSavingId === entry.id ? 'Saving…' : 'Record settlement' }}</button>
+
+                                <div class="orders-adjustment-editor">
+                                    <div class="orders-adjustment-editor-heading">
+                                        <div>
+                                            <strong>Adjustment editor</strong>
+                                            <span>Draft your changes, review the summary, then submit once to save.</span>
+                                        </div>
+                                        <span class="orders-draft-indicator"><i /> Draft · not saved</span>
+                                    </div>
+
+                                    <div class="orders-adjustment-editor-grid">
+                                        <div class="orders-adjustment-products">
+                                            <div class="orders-adjustment-subheading">
+                                                <Icon name="package" :size="14" />
+                                                <strong>Product price overrides</strong>
+                                            </div>
+                                            <label v-for="item in (detail.items || [])" :key="item.id" class="orders-adjustment-field">
+                                                <span>
+                                                    <strong>{{ item.product_name }}</strong>
+                                                    <small>{{ item.variant_name || item.sku || 'Standard item' }} · Current {{ currency(item.unit_price) }}</small>
+                                                </span>
+                                                <div class="orders-adjustment-input-wrap">
+                                                    <span>BDT</span>
+                                                    <input
+                                                        v-model="adjustmentPrices[item.id]"
+                                                        type="number"
+                                                        inputmode="decimal"
+                                                        min="0"
+                                                        step="0.01"
+                                                        :placeholder="String(item.unit_price)"
+                                                        autocomplete="off"
+                                                        @click.stop
+                                                        @keydown.enter.prevent.stop
+                                                        @keydown.stop
+                                                        @keyup.stop
+                                                    />
+                                                </div>
+                                            </label>
+                                            <p v-if="!(detail.items || []).length" class="orders-detail-empty">No order lines are available to adjust.</p>
+                                        </div>
+
+                                        <div class="orders-adjustment-commercial">
+                                            <div class="orders-adjustment-subheading">
+                                                <Icon name="receipt" :size="14" />
+                                                <strong>Order-level changes</strong>
+                                            </div>
+                                            <label class="orders-adjustment-field">
+                                                <span><strong>Order discount</strong><small>Current {{ currency(detail.discount_total || 0) }}</small></span>
+                                                <div class="orders-adjustment-input-wrap">
+                                                    <span>BDT</span>
+                                                    <input v-model="adjustmentDiscount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="No change" autocomplete="off" @click.stop @keydown.enter.prevent.stop @keydown.stop @keyup.stop />
+                                                </div>
+                                            </label>
+                                            <label class="orders-adjustment-field">
+                                                <span><strong>Delivery charge</strong><small>Current {{ currency(detail.delivery_charge ?? detail.shipping_total ?? 0) }}</small></span>
+                                                <div class="orders-adjustment-input-wrap">
+                                                    <span>BDT</span>
+                                                    <input v-model="adjustmentDelivery" type="number" inputmode="decimal" min="0" step="0.01" placeholder="No change" autocomplete="off" @click.stop @keydown.enter.prevent.stop @keydown.stop @keyup.stop />
+                                                </div>
+                                            </label>
+                                            <label class="orders-adjustment-reason">
+                                                <span><strong>Reason for adjustment</strong><small>Required for audit trail · 5–1,000 characters</small></span>
+                                                <textarea v-model="adjustmentReason" rows="3" maxlength="1000" minlength="5" placeholder="Explain the business reason for changing this order…" @click.stop @keydown.stop />
+                                                <small class="orders-character-count">{{ adjustmentReason.length }}/1000</small>
+                                            </label>
+                                        </div>
+                                    </div>
+
+                                    <div class="orders-adjustment-review">
+                                        <div class="orders-adjustment-review-heading">
+                                            <div>
+                                                <strong>Change review</strong>
+                                                <span>Nothing is saved until you submit the adjustment.</span>
+                                            </div>
+                                            <span :class="adjustmentDraftHasChanges ? 'is-pending' : 'is-clean'">{{ adjustmentDraftHasChanges ? 'Changes drafted' : 'No changes yet' }}</span>
+                                        </div>
+                                        <div class="orders-adjustment-review-grid">
+                                            <div v-for="item in adjustmentDraftSummary" :key="item.label">
+                                                <small>{{ item.label }}</small>
+                                                <strong>{{ item.value }}</strong>
                                             </div>
                                         </div>
-                                    </article>
-                                    <p v-if="!(detail.adjustments || []).length" class="orders-detail-empty">No financial adjustments have been recorded.</p>
+                                        <div class="orders-adjustment-review-note">
+                                            <Icon name="shield-check" :size="15" />
+                                            <span>The server recalculates the final order total, validates the adjustment and records an immutable audit entry when submitted.</span>
+                                        </div>
+                                        <div class="orders-detail-actions orders-adjustment-actions">
+                                            <button type="button" class="orders-secondary" :disabled="adjustmentSaving || !adjustmentDraftHasChanges" @click.stop="adjustmentPrices = {}; adjustmentDiscount = ''; adjustmentDelivery = ''; adjustmentReason = ''">Reset draft</button>
+                                            <button type="button" class="orders-primary" :disabled="adjustmentSaving || !adjustmentDraftHasChanges || adjustmentReason.trim().length < 5" @click.stop="applyOrderAdjustment">
+                                                <Icon :name="adjustmentSaving ? 'loader-circle' : 'save'" :size="15" />
+                                                {{ adjustmentSaving ? 'Submitting adjustment…' : 'Submit audited adjustment' }}
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="orders-adjustment-history">
+                                    <div class="orders-adjustment-history-heading">
+                                        <div><strong>Adjustment history</strong><span>Previous changes, settlement progress and responsible operator.</span></div>
+                                    </div>
+                                    <div class="orders-history-list">
+                                        <article v-for="entry in (detail.adjustments || [])" :key="entry.id">
+                                            <div>
+                                                <strong>{{ entry.adjustment_number }}</strong>
+                                                <small>{{ entry.reason }} · {{ entry.actor?.name || 'System' }} · {{ date(entry.created_at) }}</small>
+                                            </div>
+                                            <div>
+                                                <strong>{{ currency(entry.previous_total) }} → {{ currency(entry.new_total) }}</strong>
+                                                <small>Delta {{ currency(entry.financial_delta) }} · {{ (entry.settlements || []).reduce((sum, x) => sum + Number(x.amount), 0) >= Math.abs(Number(entry.financial_delta)) ? 'settled' : entry.settlement_status.replaceAll('_', ' ') }}</small>
+                                                <small v-for="settlement in (entry.settlements || [])" :key="settlement.id">{{ settlement.settlement_type.replaceAll('_', ' ') }}: {{ currency(settlement.amount) }} · {{ settlement.reference || 'Recorded' }}</small>
+                                                <div v-if="entry.settlement_status !== 'not_required' && (entry.settlements || []).reduce((sum, x) => sum + Number(x.amount), 0) < Math.abs(Number(entry.financial_delta))" class="orders-adjustment-settle">
+                                                    <select v-model="settlementDrafts[entry.id].settlement_type">
+                                                        <option v-if="Number(entry.financial_delta) > 0" value="collection">Collection</option>
+                                                        <option v-if="Number(entry.financial_delta) < 0" value="refund">Refund</option>
+                                                        <option v-if="Number(entry.financial_delta) < 0" value="customer_credit">Customer credit</option>
+                                                    </select>
+                                                    <input v-model="settlementDrafts[entry.id].amount" type="number" min="0.01" step="0.01" placeholder="Amount" @keydown.enter.prevent.stop @keydown.stop />
+                                                    <input v-if="(settlementDrafts[entry.id]?.settlement_type || (Number(entry.financial_delta) > 0 ? 'collection' : 'customer_credit')) !== 'customer_credit'" v-model="settlementDrafts[entry.id].financial_transaction_id" type="number" min="1" placeholder="Financial transaction ID" @keydown.enter.prevent.stop @keydown.stop />
+                                                    <input v-model="settlementDrafts[entry.id].reference" placeholder="Reference (optional)" @keydown.enter.prevent.stop @keydown.stop />
+                                                    <button type="button" class="orders-primary" :disabled="settlementSavingId === entry.id" @click.stop="settleOrderAdjustment(entry)">{{ settlementSavingId === entry.id ? 'Saving…' : 'Record settlement' }}</button>
+                                                </div>
+                                            </div>
+                                        </article>
+                                        <p v-if="!(detail.adjustments || []).length" class="orders-detail-empty">No financial adjustments have been recorded.</p>
+                                    </div>
                                 </div>
                             </section>
 
                             <section
-                                class="orders-detail-card orders-sms-workspace"
+                                class="orders-detail-card orders-detail-card--sms orders-sms-workspace"
                             >
                                 <div class="orders-section-heading">
                                     <span class="orders-section-icon"
@@ -3513,7 +3905,7 @@ onMounted(async () => {
                                     >
                                 </div>
                             </section>
-                        </div>
+                        </main>
                         <footer
                             class="orders-dialog-footer orders-detail-footer"
                         >
@@ -3566,6 +3958,7 @@ onMounted(async () => {
                 v-if="cancelTarget"
                 class="orders-overlay"
                 @click.self="cancelTarget = null"
+                @keydown.esc="cancelTarget = null"
             >
                 <section
                     class="orders-dialog orders-cancel-dialog"
@@ -3628,8 +4021,170 @@ onMounted(async () => {
                     </footer>
                 </section>
             </div>
+            <div
+                v-if="confirmTarget"
+                class="orders-overlay orders-confirm-overlay"
+                @click.self="confirmTarget = null"
+                @keydown.esc="confirmTarget = null"
+            >
+                <section
+                    class="orders-dialog orders-confirm-dialog"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="confirm-order-title"
+                    aria-describedby="confirm-order-description"
+                >
+                    <header class="orders-dialog-head orders-confirm-head">
+                        <div class="orders-confirm-heading">
+                            <span class="orders-confirm-icon">
+                                <Icon name="shield-check" :size="22" />
+                            </span>
+                            <div>
+                                <span class="orders-eyebrow">ORDER CONTROL</span>
+                                <h2 id="confirm-order-title">
+                                    Confirm {{ confirmTarget.order_number }}?
+                                </h2>
+                                <p id="confirm-order-description">
+                                    {{
+                                        confirmTarget.channel === 'storefront'
+                                            ? 'Verify the customer, items, delivery details and order total before confirming.'
+                                            : 'This will finalize the order confirmation and reserve the required stock.'
+                                    }}
+                                </p>
+                            </div>
+                        </div>
+                        <button
+                            class="orders-close"
+                            type="button"
+                            @click="confirmTarget = null"
+                            aria-label="Close confirmation"
+                        >
+                            ×
+                        </button>
+                    </header>
+                    <div class="orders-dialog-body orders-confirm-body">
+                        <div class="orders-confirm-summary">
+                            <span class="orders-confirm-summary-label">Order total</span>
+                            <strong>{{ currency(confirmTarget.grand_total) }}</strong>
+                            <span class="orders-confirm-order">
+                                {{ confirmTarget.customer_name }}
+                                <span aria-hidden="true">·</span>
+                                {{ confirmTarget.customer_phone || 'No phone number' }}
+                            </span>
+                        </div>
+                        <div class="orders-confirm-note">
+                            <Icon name="info" :size="17" />
+                            <span>
+                                Stock reservation and order history will be updated after successful confirmation.
+                            </span>
+                        </div>
+                    </div>
+                    <footer class="orders-dialog-footer">
+                        <span>This action will be recorded in order history.</span>
+                        <div>
+                            <button
+                                class="orders-secondary"
+                                type="button"
+                                :disabled="confirmingOrderId !== null"
+                                @click="confirmTarget = null"
+                            >
+                                Review later
+                            </button>
+                            <button
+                                class="orders-primary orders-confirm-submit"
+                                type="button"
+                                :disabled="confirmingOrderId !== null"
+                                @click="confirmSelectedOrder"
+                            >
+                                <Icon
+                                    v-if="confirmingOrderId === confirmTarget.id"
+                                    name="loader-circle"
+                                    :size="15"
+                                />
+                                {{
+                                    confirmingOrderId === confirmTarget.id
+                                        ? 'Confirming…'
+                                        : 'Confirm order'
+                                }}
+                            </button>
+                        </div>
+                    </footer>
+                </section>
+            </div>
         </section>
     </ErpLayout>
+
+            <Teleport to="body">
+                <div
+                    v-if="inputDialog"
+                    class="orders-overlay orders-input-overlay"
+                    @click.self="closeInputDialog"
+                    @keydown.esc="closeInputDialog"
+                >
+                    <section
+                        class="orders-dialog orders-input-dialog"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="orders-input-title"
+                        aria-describedby="orders-input-description"
+                    >
+                        <header class="orders-dialog-head orders-input-head">
+                            <div class="orders-input-heading">
+                                <span class="orders-input-icon">
+                                    <Icon :name="inputDialog.kind === 'otp' ? 'shield-check' : 'file-edit'" :size="21" />
+                                </span>
+                                <div>
+                                    <span class="orders-eyebrow">SECURE WORKFLOW</span>
+                                    <h2 id="orders-input-title">{{ inputDialog.title }}</h2>
+                                    <p id="orders-input-description">{{ inputDialog.description }}</p>
+                                </div>
+                            </div>
+                            <button class="orders-close" type="button" aria-label="Close dialog" @click="closeInputDialog">×</button>
+                        </header>
+                        <form class="orders-dialog-body orders-input-body" @submit.prevent="submitInputDialog">
+                            <label class="orders-input-label" for="orders-input-value">{{ inputDialog.label }}</label>
+                            <input
+                                v-if="inputDialog.kind !== 'textarea'"
+                                id="orders-input-value"
+                                v-model="inputDialog.value"
+                                type="text"
+                                :inputmode="inputDialog.kind === 'otp' ? 'numeric' : 'text'"
+                                :autocomplete="inputDialog.kind === 'otp' ? 'one-time-code' : 'off'"
+                                :maxlength="inputDialog.maxLength"
+                                :placeholder="inputDialog.placeholder"
+                                :class="{ 'is-invalid': !!inputDialog.validationError, 'orders-otp-input': inputDialog.kind === 'otp' }"
+                                autofocus
+                            />
+                            <textarea
+                                v-else
+                                id="orders-input-value"
+                                v-model="inputDialog.value"
+                                rows="5"
+                                :maxlength="inputDialog.maxLength"
+                                :placeholder="inputDialog.placeholder"
+                                :class="{ 'is-invalid': !!inputDialog.validationError }"
+                                autofocus
+                            />
+                            <p v-if="inputDialog.validationError" class="orders-input-error" role="alert">
+                                <Icon name="alert-circle" :size="14" /> {{ inputDialog.validationError }}
+                            </p>
+                            <div class="orders-input-meta">
+                                <span>{{ inputDialog.kind === 'otp' ? 'A one-time code is required.' : 'This entry will be recorded in the order activity.' }}</span>
+                                <span v-if="inputDialog.maxLength">{{ inputDialog.value.length }} / {{ inputDialog.maxLength }}</span>
+                            </div>
+                        </form>
+                        <footer class="orders-dialog-footer orders-input-footer">
+                            <span>Secure action · Changes are recorded in order history where applicable.</span>
+                            <div>
+                                <button class="orders-secondary" type="button" @click="closeInputDialog">Cancel</button>
+                                <button class="orders-primary" type="button" @click="submitInputDialog">
+                                    <Icon name="check" :size="16" /> {{ inputDialog.confirmLabel || 'Continue' }}
+                                </button>
+                            </div>
+                        </footer>
+                    </section>
+                </div>
+            </Teleport>
 </template>
 
 <style scoped>
@@ -8179,4 +8734,2255 @@ body:has(.orders-detail-overlay) {
 .orders-adjustment-settle { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
 .orders-adjustment-settle input, .orders-adjustment-settle select { min-width:120px; max-width:180px; border:1px solid var(--ms-border); border-radius:8px; padding:7px 9px; font-size:12px; }
 @media (max-width:700px) { .orders-history-list article { flex-direction:column; } }
+
+/* Order modal, confirmation and alert visual refinement. */
+.orders-overlay {
+    z-index: 1400;
+    padding: clamp(12px, 2.4vw, 28px);
+    background: rgb(8 15 30 / 58%);
+    backdrop-filter: blur(12px) saturate(125%);
+    -webkit-backdrop-filter: blur(12px) saturate(125%);
+    animation: orders-overlay-in 160ms ease-out both;
+}
+.orders-dialog {
+    border: 1px solid color-mix(in srgb, var(--border, #dfe5ef) 78%, white);
+    border-radius: 22px;
+    box-shadow:
+        0 34px 100px rgb(2 8 23 / 28%),
+        0 8px 24px rgb(2 8 23 / 10%);
+    animation: orders-dialog-in 190ms cubic-bezier(.2,.75,.25,1) both;
+}
+.orders-dialog-head,
+.orders-detail-head {
+    position: relative;
+    padding: 22px clamp(18px, 2.5vw, 28px);
+}
+.orders-dialog-head h2,
+.orders-detail-head h2 {
+    line-height: 1.2;
+}
+.orders-dialog-body {
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: #c5cfdd transparent;
+}
+.orders-dialog-footer,
+.orders-detail-footer,
+.orders-create-footer {
+    flex-shrink: 0;
+    padding: 14px clamp(16px, 2.5vw, 26px);
+    background: color-mix(in srgb, var(--card, #fff) 96%, #eef3f8);
+}
+.orders-close {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    line-height: 1;
+    transition: background .16s ease, border-color .16s ease, color .16s ease, transform .16s ease;
+}
+.orders-close:hover {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #0f172a;
+    transform: rotate(4deg);
+}
+.orders-dialog input,
+.orders-dialog select,
+.orders-dialog textarea,
+.orders-dialog button,
+.orders-notice button,
+.orders-error button {
+    transition: border-color .16s ease, box-shadow .16s ease, background .16s ease, transform .16s ease;
+}
+.orders-dialog input:focus-visible,
+.orders-dialog select:focus-visible,
+.orders-dialog textarea:focus-visible,
+.orders-dialog button:focus-visible,
+.orders-overlay button:focus-visible,
+.orders-notice button:focus-visible,
+.orders-error button:focus-visible {
+    outline: 3px solid rgb(16 163 127 / 22%);
+    outline-offset: 2px;
+}
+.orders-dialog input:focus,
+.orders-dialog select:focus,
+.orders-dialog textarea:focus {
+    border-color: #10a37f;
+    box-shadow: 0 0 0 3px rgb(16 163 127 / 10%);
+}
+.orders-dialog .orders-primary,
+.orders-dialog .orders-secondary,
+.orders-dialog .orders-danger {
+    min-height: 42px;
+    border-radius: 11px;
+    font-weight: 700;
+}
+.orders-dialog .orders-primary {
+    background: linear-gradient(135deg, #078b68, #10a37f);
+    box-shadow: 0 7px 18px rgb(8 145 110 / 18%);
+}
+.orders-dialog .orders-primary:hover:not(:disabled) {
+    background: linear-gradient(135deg, #067a5d, #0b9473);
+    filter: none;
+}
+.orders-dialog .orders-secondary:hover:not(:disabled) {
+    border-color: #b9c7d8;
+    background: #f8fafc;
+}
+.orders-dialog .orders-danger {
+    background: linear-gradient(135deg, #b42318, #d92d20);
+    box-shadow: 0 7px 18px rgb(180 35 24 / 15%);
+}
+.orders-notice,
+.orders-error {
+    position: relative;
+    padding: 13px 15px;
+    border-radius: 14px;
+    box-shadow: 0 5px 16px rgb(15 23 42 / 4%);
+}
+.orders-notice {
+    background: linear-gradient(110deg, #ecfdf5, #f6fef9);
+    color: #067647;
+    border-color: #a6f4c5;
+}
+.orders-error {
+    background: linear-gradient(110deg, #fff1f0, #fff8f7);
+    color: #b42318;
+    border-color: #fecdca;
+}
+.orders-notice > svg,
+.orders-error > svg {
+    flex: 0 0 auto;
+}
+.orders-confirm-dialog {
+    width: min(520px, 100%);
+}
+.orders-confirm-head {
+    align-items: flex-start;
+    background:
+        radial-gradient(circle at 95% 0%, rgb(16 163 127 / 11%), transparent 38%),
+        var(--card, #fff);
+}
+.orders-confirm-heading {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    min-width: 0;
+}
+.orders-confirm-heading > div {
+    min-width: 0;
+}
+.orders-confirm-icon {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    flex: 0 0 46px;
+    border: 1px solid #b7eadb;
+    border-radius: 14px;
+    background: #eafaf4;
+    color: #078b68;
+}
+.orders-confirm-head .orders-eyebrow {
+    color: #078b68;
+}
+.orders-confirm-head h2 {
+    font-size: clamp(19px, 2vw, 23px);
+}
+.orders-confirm-body {
+    display: grid;
+    gap: 16px;
+}
+.orders-confirm-summary {
+    display: grid;
+    gap: 5px;
+    padding: 17px 18px;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 15px;
+    background: var(--muted, #f8fafc);
+}
+.orders-confirm-summary-label {
+    color: var(--muted-foreground, #788397);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+}
+.orders-confirm-summary strong {
+    color: var(--foreground, #172033);
+    font-size: 25px;
+    letter-spacing: -.04em;
+    font-variant-numeric: tabular-nums;
+}
+.orders-confirm-order {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    color: var(--muted-foreground, #788397);
+    font-size: 12px;
+}
+.orders-confirm-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 13px;
+    border: 1px solid #bfdbfe;
+    border-radius: 12px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    font-size: 12px;
+    line-height: 1.55;
+}
+.orders-confirm-note svg {
+    flex: 0 0 auto;
+    margin-top: 1px;
+}
+.orders-confirm-submit {
+    min-width: 142px;
+}
+.orders-confirm-submit svg {
+    animation: orders-spin .9s linear infinite;
+}
+.orders-cancel-dialog {
+    width: min(540px, 100%);
+}
+.orders-cancel-dialog .orders-dialog-head {
+    background:
+        radial-gradient(circle at 95% 0%, rgb(217 45 32 / 9%), transparent 38%),
+        var(--card, #fff);
+}
+.orders-cancel-dialog .orders-eyebrow {
+    color: #c43226;
+}
+.orders-cancel-dialog .orders-dialog-body label {
+    display: grid;
+    gap: 9px;
+    color: var(--foreground, #172033);
+    font-size: 13px;
+    font-weight: 700;
+}
+.orders-cancel-dialog .orders-dialog-body textarea {
+    min-height: 112px;
+    line-height: 1.55;
+}
+.orders-create-dialog {
+    border-radius: 24px;
+}
+.orders-detail-dialog {
+    border-radius: 24px;
+}
+@keyframes orders-overlay-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+@keyframes orders-dialog-in {
+    from { opacity: 0; transform: translateY(10px) scale(.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes orders-spin {
+    to { transform: rotate(360deg); }
+}
+:global(html[data-theme='dark']) .orders-confirm-dialog,
+:global(html[data-theme='dark']) .orders-cancel-dialog {
+    background: var(--ms-surface, #111827);
+    border-color: var(--ms-border, #334155);
+}
+:global(html[data-theme='dark']) .orders-confirm-head,
+:global(html[data-theme='dark']) .orders-cancel-dialog .orders-dialog-head {
+    background:
+        radial-gradient(circle at 95% 0%, rgb(16 163 127 / 12%), transparent 38%),
+        var(--ms-surface, #111827);
+    border-color: var(--ms-border, #334155);
+}
+:global(html[data-theme='dark']) .orders-confirm-summary {
+    background: var(--ms-surface-muted, #1f2937);
+    border-color: var(--ms-border, #334155);
+}
+:global(html[data-theme='dark']) .orders-confirm-summary strong,
+:global(html[data-theme='dark']) .orders-cancel-dialog .orders-dialog-body label {
+    color: var(--ms-text-heading, #f8fafc);
+}
+:global(html[data-theme='dark']) .orders-confirm-icon {
+    background: rgb(16 163 127 / 14%);
+    border-color: rgb(16 163 127 / 30%);
+    color: #5ee0b5;
+}
+:global(html[data-theme='dark']) .orders-confirm-note {
+    background: rgb(30 64 175 / 18%);
+    border-color: rgb(96 165 250 / 28%);
+    color: #bfdbfe;
+}
+:global(html[data-theme='dark']) .orders-notice {
+    background: rgb(6 95 70 / 18%);
+    border-color: rgb(52 211 153 / 28%);
+    color: #6ee7b7;
+}
+:global(html[data-theme='dark']) .orders-error {
+    background: rgb(127 29 29 / 18%);
+    border-color: rgb(248 113 113 / 28%);
+    color: #fca5a5;
+}
+:global(html[data-theme='dark']) .orders-close:hover,
+:global(html[data-theme='dark']) .orders-secondary:hover:not(:disabled) {
+    background: var(--ms-surface-muted, #1f2937);
+    border-color: var(--ms-border-strong, #475569);
+    color: var(--ms-text-heading, #f8fafc);
+}
+@media (max-width: 640px) {
+    .orders-overlay {
+        align-items: flex-end;
+        padding: 0;
+    }
+    .orders-dialog,
+    .orders-create-dialog,
+    .orders-detail-dialog,
+    .orders-confirm-dialog,
+    .orders-cancel-dialog {
+        width: 100%;
+        max-width: 100%;
+        max-height: min(94dvh, 900px);
+        border-radius: 22px 22px 0 0;
+    }
+    .orders-dialog-head,
+    .orders-detail-head {
+        padding: 18px 18px 16px;
+    }
+    .orders-dialog-body {
+        padding: 18px;
+    }
+    .orders-dialog-footer,
+    .orders-detail-footer,
+    .orders-create-footer {
+        padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+        align-items: stretch;
+        flex-direction: column;
+    }
+    .orders-dialog-footer > div {
+        width: 100%;
+    }
+    .orders-dialog-footer > div > button {
+        flex: 1;
+    }
+    .orders-confirm-heading {
+        gap: 10px;
+    }
+    .orders-confirm-icon {
+        width: 40px;
+        height: 40px;
+        flex-basis: 40px;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .orders-overlay,
+    .orders-dialog,
+    .orders-confirm-submit svg {
+        animation: none !important;
+    }
+    .orders-dialog *,
+    .orders-overlay * {
+        scroll-behavior: auto !important;
+        transition-duration: .01ms !important;
+    }
+}
+
+/* Unified Order Workspace modal system — consistent across details, create,
+   confirmation, cancellation and secure input dialogs. */
+.orders-overlay {
+    z-index: 1200;
+    padding: clamp(12px, 2.4vw, 34px);
+    background: rgb(9 18 32 / 62%);
+    backdrop-filter: blur(10px) saturate(125%);
+    -webkit-backdrop-filter: blur(10px) saturate(125%);
+}
+.orders-dialog {
+    --orders-modal-radius: 22px;
+    width: min(760px, 100%);
+    max-height: min(92dvh, 980px);
+    border: 1px solid rgb(226 232 240 / 88%);
+    border-radius: var(--orders-modal-radius);
+    background: #fff;
+    color: #182230;
+    box-shadow: 0 36px 100px rgb(2 8 23 / 28%), 0 8px 24px rgb(2 8 23 / 10%), 0 0 0 1px rgb(255 255 255 / 34%);
+    overflow: hidden;
+}
+.orders-create-dialog { width: min(920px, 100%); }
+.orders-detail-dialog {
+    width: min(1480px, 100%);
+    max-width: 1480px;
+    max-height: min(94dvh, 1160px);
+    border-radius: 24px;
+}
+.orders-dialog-head,
+.orders-detail-head {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    flex: 0 0 auto;
+    padding: 22px 26px;
+    border-bottom: 1px solid #e8edf3;
+    background: radial-gradient(circle at 96% 0%, rgb(16 163 127 / 9%), transparent 34%), linear-gradient(135deg, #fff 0%, #fbfdfd 100%);
+}
+.orders-dialog-head h2,
+.orders-detail-head h2 {
+    color: #172333;
+    font-size: clamp(19px, 2vw, 25px);
+    font-weight: 780;
+    line-height: 1.2;
+    letter-spacing: -.04em;
+}
+.orders-dialog-head p,
+.orders-detail-head p {
+    max-width: 720px;
+    margin-top: 6px;
+    color: #667487;
+    font-size: 12px;
+    line-height: 1.55;
+}
+.orders-eyebrow { color: #078765; font-size: 9px; font-weight: 800; letter-spacing: .14em; }
+.orders-close {
+    display: inline-grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    flex: 0 0 40px;
+    border: 1px solid #dce4eb;
+    border-radius: 12px;
+    background: #fff;
+    color: #344054;
+    font-size: 22px;
+    line-height: 1;
+    transition: .18s ease;
+}
+.orders-close:hover { border-color: #0b9872; background: #effaf6; color: #087b5d; transform: translateY(-1px); }
+.orders-dialog-body,
+.orders-detail-body {
+    min-height: 0;
+    padding: 24px 26px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+}
+.orders-dialog-footer,
+.orders-detail-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    flex: 0 0 auto;
+    padding: 15px 26px;
+    border-top: 1px solid #e8edf3;
+    background: rgb(255 255 255 / 96%);
+    backdrop-filter: blur(12px);
+}
+.orders-dialog-footer > span,
+.orders-detail-footer > span { color: #7a8797; font-size: 10px; line-height: 1.5; }
+.orders-dialog-footer > div,
+.orders-detail-footer > div { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.orders-primary,
+.orders-secondary,
+.orders-danger {
+    min-height: 42px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 0 16px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 750;
+    transition: transform .18s ease, box-shadow .18s ease, background .18s ease, border-color .18s ease;
+}
+.orders-primary { border: 1px solid #07966e; background: linear-gradient(135deg, #0aa77c, #07845f); color: #fff; box-shadow: 0 7px 18px rgb(7 150 110 / 18%); }
+.orders-primary:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 10px 22px rgb(7 150 110 / 25%); }
+.orders-secondary { border: 1px solid #dce4eb; background: #fff; color: #344054; }
+.orders-secondary:hover:not(:disabled) { border-color: #aebdca; background: #f7f9fb; }
+.orders-danger { border: 1px solid #dc3d35; background: linear-gradient(135deg, #e54840, #c92e2a); color: #fff; box-shadow: 0 7px 18px rgb(201 46 42 / 15%); }
+.orders-primary:disabled,
+.orders-secondary:disabled,
+.orders-danger:disabled { opacity: .52; cursor: not-allowed; transform: none; box-shadow: none; }
+.orders-dialog input,
+.orders-dialog textarea,
+.orders-dialog select,
+.orders-detail-dialog input,
+.orders-detail-dialog textarea,
+.orders-detail-dialog select {
+    border: 1px solid #dce4eb;
+    border-radius: 11px;
+    background: #fff;
+    color: #1d2939;
+    transition: border-color .16s ease, box-shadow .16s ease, background .16s ease;
+}
+.orders-dialog input:focus,
+.orders-dialog textarea:focus,
+.orders-dialog select:focus,
+.orders-detail-dialog input:focus,
+.orders-detail-dialog textarea:focus,
+.orders-detail-dialog select:focus { outline: none; border-color: #0aa77c; box-shadow: 0 0 0 3px rgb(10 167 124 / 12%); }
+.orders-dialog input::placeholder,
+.orders-dialog textarea::placeholder,
+.orders-detail-dialog input::placeholder,
+.orders-detail-dialog textarea::placeholder { color: #98a4b3; }
+.orders-notice,
+.orders-error {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+    margin: 0 0 14px;
+    padding: 13px 15px;
+    border: 1px solid;
+    border-radius: 14px;
+    box-shadow: 0 4px 14px rgb(15 23 42 / 4%);
+    font-size: 12px;
+    line-height: 1.55;
+    animation: ordersAlertIn .22s ease-out both;
+}
+.orders-notice { border-color: #b7ead6; background: linear-gradient(135deg, #f0fdf7, #f8fffb); color: #087452; }
+.orders-error { border-color: #fecaca; background: linear-gradient(135deg, #fff5f5, #fffafa); color: #b42318; }
+.orders-notice > span,
+.orders-error > span { flex: 1; min-width: 0; }
+.orders-notice > button,
+.orders-error > button { width: 28px; height: 28px; flex: 0 0 28px; border: 1px solid currentColor; border-radius: 9px; background: transparent; color: inherit; opacity: .72; }
+.orders-notice > button:hover,
+.orders-error > button:hover { opacity: 1; background: rgb(255 255 255 / 70%); }
+.orders-detail-summary,
+.orders-detail-section,
+.orders-create-section,
+.orders-operations-insights,
+.orders-fulfillment { border-color: #e7edf2; border-radius: 16px; }
+.orders-detail-summary { background: linear-gradient(135deg, #f8fbfa, #fff); }
+.orders-detail-section,
+.orders-create-section { background: #fff; box-shadow: 0 3px 12px rgb(16 24 40 / 3%); }
+.orders-lifecycle-alert { border-radius: 12px; padding: 12px 14px; font-size: 11px; line-height: 1.55; }
+.orders-input-dialog { width: min(560px, 100%); }
+.orders-input-heading { display: flex; align-items: flex-start; gap: 14px; min-width: 0; }
+.orders-input-icon {
+    width: 46px; height: 46px; flex: 0 0 46px; display: grid; place-items: center;
+    border: 1px solid #ccefe2; border-radius: 15px; background: #effaf6; color: #078765;
+}
+.orders-input-body { display: grid; gap: 10px; }
+.orders-input-label { color: #344054; font-size: 11px; font-weight: 750; }
+.orders-input-body input,
+.orders-input-body textarea { width: 100%; min-height: 46px; padding: 12px 14px; font-size: 13px; }
+.orders-input-body textarea { min-height: 130px; resize: vertical; }
+.orders-input-body .is-invalid { border-color: #dc3d35; box-shadow: 0 0 0 3px rgb(220 61 53 / 9%); }
+.orders-otp-input { text-align: center; font-size: 24px !important; font-weight: 800; letter-spacing: .42em; font-variant-numeric: tabular-nums; }
+.orders-input-error { display: flex; align-items: center; gap: 6px; margin: 0; color: #b42318; font-size: 11px; }
+.orders-input-meta { display: flex; justify-content: space-between; gap: 10px; color: #8390a0; font-size: 10px; }
+.orders-input-footer { gap: 12px; }
+.orders-input-footer > div { margin-left: auto; }
+@keyframes ordersAlertIn { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
+:global(html[data-theme='dark']) .orders-dialog,
+:global(html[data-theme='dark']) .orders-detail-dialog { border-color: #344255; background: #111c2b; color: #e5edf6; box-shadow: 0 36px 100px rgb(0 0 0 / 48%); }
+:global(html[data-theme='dark']) .orders-dialog-head,
+:global(html[data-theme='dark']) .orders-detail-head {
+    border-color: #344255;
+    background: radial-gradient(circle at 96% 0%, rgb(16 163 127 / 15%), transparent 34%), linear-gradient(135deg, #152235, #111c2b);
+}
+:global(html[data-theme='dark']) .orders-dialog-head h2,
+:global(html[data-theme='dark']) .orders-detail-head h2,
+:global(html[data-theme='dark']) .orders-input-label { color: #f1f5f9; }
+:global(html[data-theme='dark']) .orders-dialog-head p,
+:global(html[data-theme='dark']) .orders-detail-head p,
+:global(html[data-theme='dark']) .orders-dialog-footer > span,
+:global(html[data-theme='dark']) .orders-detail-footer > span,
+:global(html[data-theme='dark']) .orders-input-meta { color: #9aa9bb; }
+:global(html[data-theme='dark']) .orders-dialog-footer,
+:global(html[data-theme='dark']) .orders-detail-footer { border-color: #344255; background: rgb(17 28 43 / 96%); }
+:global(html[data-theme='dark']) .orders-close,
+:global(html[data-theme='dark']) .orders-secondary,
+:global(html[data-theme='dark']) .orders-dialog input,
+:global(html[data-theme='dark']) .orders-dialog textarea,
+:global(html[data-theme='dark']) .orders-dialog select,
+:global(html[data-theme='dark']) .orders-detail-dialog input,
+:global(html[data-theme='dark']) .orders-detail-dialog textarea,
+:global(html[data-theme='dark']) .orders-detail-dialog select { border-color: #3a4a60; background: #172538; color: #e5edf6; }
+:global(html[data-theme='dark']) .orders-detail-section,
+:global(html[data-theme='dark']) .orders-create-section,
+:global(html[data-theme='dark']) .orders-detail-summary { border-color: #344255; background: #152235; }
+:global(html[data-theme='dark']) .orders-notice { border-color: #17694f; background: #102e27; color: #8ce5c2; }
+:global(html[data-theme='dark']) .orders-error { border-color: #783b42; background: #351f28; color: #ffb4b4; }
+@media (max-width: 760px) {
+    .orders-overlay { padding: 10px; }
+    .orders-detail-dialog { width: calc(100vw - 20px); max-width: calc(100vw - 20px); max-height: 95dvh; border-radius: 20px; }
+    .orders-dialog-head, .orders-detail-head { padding: 17px 18px; }
+    .orders-dialog-body, .orders-detail-body { padding: 18px; }
+    .orders-dialog-footer, .orders-detail-footer { padding: 13px 18px; }
+}
+@media (max-width: 600px) {
+    .orders-overlay,
+    .orders-overlay.orders-detail-overlay,
+    .orders-overlay.orders-create-overlay { align-items: flex-end; padding: 0; }
+    .orders-dialog,
+    .orders-create-dialog,
+    .orders-detail-dialog,
+    .orders-confirm-dialog,
+    .orders-cancel-dialog,
+    .orders-input-dialog { width: 100%; max-width: 100%; max-height: min(95dvh, 960px); border-radius: 22px 22px 0 0; }
+    .orders-dialog-footer, .orders-detail-footer { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+    .orders-input-footer { flex-direction: column; align-items: stretch; }
+    .orders-input-footer > div { width: 100%; margin-left: 0; }
+    .orders-input-footer > div > button { flex: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .orders-notice, .orders-error { animation: none; }
+    .orders-dialog *, .orders-overlay * { transition-duration: .01ms !important; }
+}
+
+/* Order detail workspace — shared premium section language */
+.orders-overlay.orders-detail-overlay .orders-detail-card {
+    border: 1px solid #e6edf0;
+    border-radius: 18px;
+    background: #fff;
+    box-shadow: 0 5px 18px rgb(16 24 40 / 3%);
+    padding: 20px;
+}
+.orders-overlay.orders-detail-overlay .orders-section-heading {
+    align-items: flex-start;
+    gap: 13px;
+    margin-bottom: 18px;
+}
+.orders-overlay.orders-detail-overlay .orders-section-heading h3 {
+    color: #172b36;
+    font-size: 14px;
+    font-weight: 750;
+    letter-spacing: -.02em;
+}
+.orders-overlay.orders-detail-overlay .orders-section-heading p {
+    margin-top: 4px;
+    color: #7a8991;
+    font-size: 11px;
+    line-height: 1.55;
+}
+.orders-overlay.orders-detail-overlay .orders-section-icon {
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+    display: grid;
+    place-items: center;
+    border: 1px solid #e5f1eb;
+    border-radius: 12px;
+    background: #f1faf5;
+    color: #07966a;
+}
+.orders-detail-card--financial,
+.orders-detail-card--items,
+.orders-detail-card--adjustments,
+.orders-detail-card--sms,
+.orders-detail-card--timeline,
+.orders-detail-card--handover,
+.orders-detail-card--metrics {
+    position: relative;
+    overflow: hidden;
+}
+.orders-detail-card--financial::before,
+.orders-detail-card--items::before,
+.orders-detail-card--adjustments::before,
+.orders-detail-card--sms::before,
+.orders-detail-card--timeline::before,
+.orders-detail-card--handover::before {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 3px;
+    border-radius: 18px 0 0 18px;
+    background: linear-gradient(180deg, #08a477, #b8e8d2);
+    content: '';
+    opacity: .85;
+}
+.orders-price-delivery {
+    padding: 10px 11px;
+    border: 1px solid #e5f1eb;
+    border-radius: 12px;
+    background: #f7fcf9;
+}
+.orders-price-delivery dt {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px 6px;
+    align-items: center;
+}
+.orders-price-delivery dt small {
+    color: #7b8b86;
+    font-size: 10px;
+    font-weight: 500;
+}
+.orders-price-delivery dt .orders-price-source {
+    flex-basis: 100%;
+    color: #15966d;
+    font-size: 9px;
+}
+.orders-items-fulfillment-summary {
+    display: grid;
+    gap: 9px;
+    margin: 0 0 15px;
+    padding: 13px 15px;
+    border: 1px solid #e8f0ec;
+    border-radius: 13px;
+    background: linear-gradient(110deg, #f7fcf9, #fbfdfc);
+}
+.orders-items-fulfillment-copy {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    color: #52636b;
+    font-size: 11px;
+}
+.orders-items-fulfillment-copy strong { color: #078b64; font-size: 13px; }
+.orders-items-fulfillment-copy small { color: #87949a; font-size: 10px; }
+.orders-items-progress-track {
+    height: 6px;
+    overflow: hidden;
+    border-radius: 99px;
+    background: #e7efeb;
+}
+.orders-items-progress-track span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #07966a, #46c79a);
+    transition: width .25s ease;
+}
+.orders-operations-insights.orders-detail-card--metrics {
+    gap: 12px;
+    margin: 0;
+}
+.orders-operations-insights.orders-detail-card--metrics > article {
+    min-height: 94px;
+    padding: 15px;
+    border: 1px solid #e8edf0;
+    border-radius: 15px;
+    background: #fff;
+    box-shadow: 0 3px 12px rgb(16 24 40 / 3%);
+}
+.orders-operations-insights.orders-detail-card--metrics > article > div > small {
+    color: #74838b;
+    font-size: 10px;
+    font-weight: 650;
+}
+.orders-operations-insights.orders-detail-card--metrics > article > div > strong {
+    color: #172b36;
+    font-size: 22px;
+    letter-spacing: -.04em;
+}
+.orders-lifecycle-card--advanced {
+    display: grid;
+    gap: 18px;
+    padding: 21px;
+    border: 1px solid #dfece6;
+    border-radius: 19px;
+    background:
+        radial-gradient(circle at 95% 0%, rgb(11 164 116 / 7%), transparent 30%),
+        linear-gradient(135deg, #fbfefd, #fff 65%);
+    box-shadow: 0 6px 20px rgb(16 24 40 / 3%);
+}
+.orders-lifecycle-card--advanced .orders-lifecycle-top {
+    align-items: flex-start;
+    gap: 16px;
+}
+.orders-lifecycle-card--advanced .orders-lifecycle-top > div {
+    display: grid;
+    gap: 4px;
+}
+.orders-lifecycle-card--advanced .orders-lifecycle-top > div > strong {
+    color: #172b36;
+    font-size: 16px;
+    font-weight: 780;
+}
+.orders-lifecycle-card--advanced .orders-lifecycle-top > div > small {
+    color: #7c8b92;
+    font-size: 10px;
+}
+.orders-lifecycle-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.orders-lifecycle-refresh {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 10px;
+    border: 1px solid #e2ebe6;
+    border-radius: 10px;
+    background: #fff;
+    color: #168765;
+    font-size: 10px;
+    font-weight: 700;
+}
+.orders-lifecycle-refresh:disabled { opacity: .55; cursor: wait; }
+.orders-lifecycle-track {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 7px;
+}
+.orders-lifecycle-stage {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: 8px;
+    min-width: 0;
+    color: #9aa6ab;
+    text-align: center;
+}
+.orders-lifecycle-stage:not(:last-child)::after {
+    position: absolute;
+    z-index: 0;
+    top: 17px;
+    left: calc(50% + 19px);
+    width: calc(100% - 30px);
+    height: 2px;
+    background: #e8eeeb;
+    content: '';
+}
+.orders-lifecycle-stage.is-reached:not(:last-child)::after {
+    background: linear-gradient(90deg, #18a879, #b9e8d5);
+}
+.orders-lifecycle-stage-marker {
+    z-index: 1;
+    display: grid;
+    width: 35px;
+    height: 35px;
+    place-items: center;
+    border: 1px solid #e4ebe7;
+    border-radius: 12px;
+    background: #fff;
+    color: #93a09e;
+    box-shadow: 0 2px 6px rgb(16 24 40 / 3%);
+}
+.orders-lifecycle-stage.is-reached { color: #168765; }
+.orders-lifecycle-stage.is-reached .orders-lifecycle-stage-marker {
+    border-color: #bce8d5;
+    background: #effaf4;
+    color: #078e66;
+}
+.orders-lifecycle-stage.is-current .orders-lifecycle-stage-marker {
+    border-color: #07966a;
+    background: #07966a;
+    color: #fff;
+    box-shadow: 0 0 0 4px rgb(7 150 106 / 10%);
+}
+.orders-lifecycle-stage-label {
+    max-width: 100%;
+    color: inherit;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1.35;
+}
+.orders-lifecycle-stage-check { display: none; }
+.orders-lifecycle-terminal,
+.orders-lifecycle-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid #dceee5;
+    border-radius: 12px;
+    background: #f5fbf7;
+    color: #168765;
+    font-size: 11px;
+    line-height: 1.5;
+}
+.orders-lifecycle-terminal > div { display: grid; gap: 3px; }
+.orders-lifecycle-terminal strong { color: #17684f; font-size: 11px; }
+.orders-lifecycle-terminal span { color: #71847b; }
+.orders-lifecycle-terminal.is-returned,
+.orders-lifecycle-terminal.is-delivery_failed,
+.orders-lifecycle-terminal.is-cancelled {
+    border-color: #f4dfd5;
+    background: #fff9f6;
+    color: #bd5b36;
+}
+.orders-lifecycle-terminal.is-returned strong,
+.orders-lifecycle-terminal.is-delivery_failed strong,
+.orders-lifecycle-terminal.is-cancelled strong { color: #a94c2c; }
+.orders-lifecycle-note.is-muted {
+    border-color: #e8edf0;
+    background: #f8fafb;
+    color: #6f8088;
+}
+.orders-lifecycle-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 9px 18px;
+    padding-top: 2px;
+    color: #7c8a90;
+    font-size: 10px;
+}
+.orders-lifecycle-meta span { display: inline-flex; align-items: center; gap: 6px; }
+.orders-delivery-transition {
+    display: grid;
+    grid-template-columns: minmax(190px, .7fr) minmax(0, 1.6fr);
+    gap: 18px;
+    padding: 15px;
+    border: 1px solid #e5eee9;
+    border-radius: 14px;
+    background: #fbfdfc;
+}
+.orders-delivery-transition-copy,
+.orders-adjustment-editor-heading > div,
+.orders-adjustment-review-heading > div,
+.orders-adjustment-history-heading > div {
+    display: grid;
+    align-content: start;
+    gap: 4px;
+}
+.orders-delivery-transition-copy strong,
+.orders-adjustment-editor-heading strong,
+.orders-adjustment-review-heading strong,
+.orders-adjustment-history-heading strong {
+    color: #21343d;
+    font-size: 12px;
+    font-weight: 750;
+}
+.orders-delivery-transition-copy span,
+.orders-adjustment-editor-heading span,
+.orders-adjustment-review-heading span,
+.orders-adjustment-history-heading span {
+    color: #839097;
+    font-size: 10px;
+    line-height: 1.5;
+}
+.orders-delivery-transition-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    align-items: end;
+}
+.orders-delivery-transition-controls label,
+.orders-adjustment-field,
+.orders-adjustment-reason {
+    display: grid;
+    gap: 7px;
+    min-width: 0;
+    color: #51616a;
+    font-size: 10px;
+    font-weight: 650;
+}
+.orders-delivery-transition-controls label > span,
+.orders-adjustment-field > span,
+.orders-adjustment-reason > span {
+    display: grid;
+    gap: 3px;
+}
+.orders-delivery-transition-controls label em {
+    color: #c05b35;
+    font-size: 9px;
+    font-style: normal;
+}
+.orders-delivery-transition-controls select,
+.orders-delivery-transition-controls input,
+.orders-adjustment-input-wrap input,
+.orders-adjustment-reason textarea {
+    width: 100%;
+    min-width: 0;
+    border: 1px solid #dfe8e4;
+    border-radius: 10px;
+    background: #fff;
+    color: #20343d;
+    font-size: 11px;
+    outline: none;
+    transition: border-color .16s ease, box-shadow .16s ease;
+}
+.orders-delivery-transition-controls select,
+.orders-delivery-transition-controls input { min-height: 38px; padding: 0 10px; }
+.orders-delivery-transition-controls select:focus,
+.orders-delivery-transition-controls input:focus,
+.orders-adjustment-input-wrap input:focus,
+.orders-adjustment-reason textarea:focus {
+    border-color: #26a77d;
+    box-shadow: 0 0 0 3px rgb(38 167 125 / 10%);
+}
+.orders-delivery-transition-controls button { grid-column: 1 / -1; justify-self: end; }
+.orders-detail-card--adjustments { display: grid; gap: 16px; }
+.orders-adjustment-editor {
+    display: grid;
+    gap: 16px;
+    padding: 17px;
+    border: 1px solid #e5ece8;
+    border-radius: 16px;
+    background: linear-gradient(135deg, #fbfdfc, #fff);
+}
+.orders-adjustment-editor-heading,
+.orders-adjustment-review-heading,
+.orders-adjustment-history-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+}
+.orders-draft-indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 9px;
+    border: 1px solid #f1e5c9;
+    border-radius: 99px;
+    background: #fffbef;
+    color: #9b742a;
+    font-size: 9px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+.orders-draft-indicator i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #d39a2e;
+}
+.orders-adjustment-editor-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr);
+    gap: 14px;
+}
+.orders-adjustment-products,
+.orders-adjustment-commercial {
+    display: grid;
+    align-content: start;
+    gap: 10px;
+    min-width: 0;
+    padding: 13px;
+    border: 1px solid #e9efec;
+    border-radius: 13px;
+    background: #fff;
+}
+.orders-adjustment-subheading {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding-bottom: 9px;
+    border-bottom: 1px solid #edf1ef;
+    color: #168765;
+}
+.orders-adjustment-subheading strong { color: #34474f; font-size: 10px; font-weight: 750; }
+.orders-adjustment-field {
+    grid-template-columns: minmax(0, 1fr) minmax(115px, .55fr);
+    align-items: center;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid #f0f3f1;
+}
+.orders-adjustment-field:last-child { border-bottom: 0; }
+.orders-adjustment-field > span strong,
+.orders-adjustment-reason > span strong { color: #3b4c54; font-size: 10px; font-weight: 700; }
+.orders-adjustment-field > span small,
+.orders-adjustment-reason > span small { color: #8a969b; font-size: 9px; font-weight: 450; }
+.orders-adjustment-input-wrap {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    overflow: hidden;
+    border: 1px solid #dfe8e4;
+    border-radius: 10px;
+    background: #fff;
+}
+.orders-adjustment-input-wrap > span {
+    padding-left: 9px;
+    color: #8a9893;
+    font-size: 9px;
+    font-weight: 700;
+}
+.orders-adjustment-input-wrap input {
+    min-height: 36px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 0;
+    text-align: right;
+}
+.orders-adjustment-input-wrap:focus-within {
+    border-color: #26a77d;
+    box-shadow: 0 0 0 3px rgb(38 167 125 / 10%);
+}
+.orders-adjustment-input-wrap input:focus { border: 0; box-shadow: none; }
+.orders-adjustment-reason { position: relative; padding-top: 8px; }
+.orders-adjustment-reason textarea { min-height: 76px; padding: 10px 11px; resize: vertical; }
+.orders-character-count { justify-self: end; color: #9aa5a9; font-size: 9px; font-weight: 500; }
+.orders-adjustment-review {
+    display: grid;
+    gap: 12px;
+    padding: 14px;
+    border: 1px solid #dcece4;
+    border-radius: 13px;
+    background: #f8fcfa;
+}
+.orders-adjustment-review-heading > span {
+    padding: 5px 8px;
+    border-radius: 99px;
+    font-size: 9px;
+    font-weight: 750;
+}
+.orders-adjustment-review-heading > span.is-pending { background: #fff5dc; color: #987124; }
+.orders-adjustment-review-heading > span.is-clean { background: #edf3f0; color: #73817b; }
+.orders-adjustment-review-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 9px;
+}
+.orders-adjustment-review-grid > div {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+    padding: 10px;
+    border: 1px solid #e5eee9;
+    border-radius: 10px;
+    background: #fff;
+}
+.orders-adjustment-review-grid small { color: #85928d; font-size: 9px; }
+.orders-adjustment-review-grid strong { overflow-wrap: anywhere; color: #34474f; font-size: 11px; }
+.orders-adjustment-review-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    color: #6d8278;
+    font-size: 9px;
+    line-height: 1.5;
+}
+.orders-adjustment-review-note :deep(svg) { flex: 0 0 auto; color: #15966d; }
+.orders-adjustment-actions { justify-content: flex-end; gap: 9px; }
+.orders-adjustment-actions button { min-height: 38px; }
+.orders-adjustment-history {
+    display: grid;
+    gap: 12px;
+    padding-top: 3px;
+}
+.orders-adjustment-history-heading { padding: 0 2px; }
+.orders-adjustment-history .orders-history-list article {
+    padding: 13px 14px;
+    border: 1px solid #e8eeeb;
+    border-radius: 12px;
+    background: #fff;
+}
+.orders-detail-card--timeline .orders-timeline-item,
+.orders-detail-card--handover .orders-record-list article {
+    padding: 13px 14px;
+    border: 1px solid #e8eeeb;
+    border-radius: 13px;
+    background: #fbfdfc;
+}
+.orders-detail-card--timeline .orders-timeline-item + .orders-timeline-item,
+.orders-detail-card--handover .orders-record-list article + article { margin-top: 9px; }
+.orders-detail-card--timeline .orders-timeline-item strong,
+.orders-detail-card--handover .orders-record-list article strong { color: #2d4149; font-size: 11px; }
+.orders-detail-card--timeline .orders-timeline-item small,
+.orders-detail-card--handover .orders-record-list article small { color: #87949a; font-size: 9px; }
+.orders-detail-card--sms .orders-sms-composer {
+    padding: 16px;
+    border: 1px solid #e6eee9;
+    border-radius: 15px;
+    background: #fbfdfc;
+}
+.orders-detail-card--sms .orders-sms-composer-top { padding-bottom: 13px; border-bottom: 1px solid #e9efec; }
+.orders-detail-card--sms .orders-sms-compose-fields { gap: 13px; padding-top: 14px; }
+.orders-detail-card--sms .orders-sms-preview-note {
+    margin-top: 12px;
+    border: 1px solid #dcebf5;
+    border-radius: 10px;
+}
+.orders-detail-card--sms .orders-sms-compose-actions { padding-top: 13px; }
+.orders-detail-card--sms .orders-sms-log-card { padding: 12px 14px; border: 1px solid #e9efec; border-radius: 12px; background: #fff; }
+.orders-detail-card--sms .orders-sms-log-card + .orders-sms-log-card { margin-top: 8px; }
+@media (max-width: 900px) {
+    .orders-lifecycle-track { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 15px; }
+    .orders-lifecycle-stage:nth-child(4)::after { display: none; }
+    .orders-delivery-transition { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+    .orders-overlay.orders-detail-overlay .orders-detail-card { padding: 14px; }
+    .orders-lifecycle-card--advanced { padding: 15px; }
+    .orders-lifecycle-card--advanced .orders-lifecycle-top { flex-direction: column; }
+    .orders-lifecycle-track { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .orders-lifecycle-stage:not(:last-child)::after { display: none; }
+    .orders-lifecycle-head-actions { width: 100%; justify-content: space-between; }
+    .orders-delivery-transition-controls,
+    .orders-adjustment-editor-grid { grid-template-columns: 1fr; }
+    .orders-adjustment-field { grid-template-columns: minmax(0, 1fr) minmax(105px, .55fr); }
+    .orders-adjustment-review-grid { grid-template-columns: 1fr; }
+    .orders-adjustment-editor-heading,
+    .orders-adjustment-review-heading,
+    .orders-adjustment-history-heading { flex-direction: column; }
+    .orders-adjustment-actions { flex-direction: column-reverse; }
+    .orders-adjustment-actions button { width: 100%; }
+    .orders-items-fulfillment-copy { align-items: flex-start; flex-direction: column; gap: 4px; }
+}
+
+
+.orders-status.status-shipped,
+.orders-status.status-in_transit,
+.orders-status.status-at_courier { border-color: #c9e2f5; background: #f0f8ff; color: #27638e; }
+.orders-status.status-delivered { border-color: #bce8d5; background: #effaf4; color: #087b58; }
+.orders-status.status-returned,
+.orders-status.status-delivery_failed { border-color: #f4d8c9; background: #fff5ef; color: #b4532d; }
+.orders-status.status-partially_delivered { border-color: #d8d0f7; background: #f6f3ff; color: #6652a4; }
+:global(html[data-theme='dark']) .orders-overlay.orders-detail-overlay .orders-detail-card,
+:global(html[data-theme='dark']) .orders-adjustment-products,
+:global(html[data-theme='dark']) .orders-adjustment-commercial,
+:global(html[data-theme='dark']) .orders-adjustment-review-grid > div,
+:global(html[data-theme='dark']) .orders-adjustment-history .orders-history-list article,
+:global(html[data-theme='dark']) .orders-detail-card--timeline .orders-timeline-item,
+:global(html[data-theme='dark']) .orders-detail-card--handover .orders-record-list article,
+:global(html[data-theme='dark']) .orders-detail-card--sms .orders-sms-composer {
+    border-color: #2a3c43;
+    background: #142329;
+    color: #e5edf0;
+}
+:global(html[data-theme='dark']) .orders-lifecycle-card--advanced,
+:global(html[data-theme='dark']) .orders-adjustment-editor,
+:global(html[data-theme='dark']) .orders-adjustment-review,
+:global(html[data-theme='dark']) .orders-delivery-transition {
+    border-color: #29443b;
+    background: linear-gradient(135deg, #142820, #142329 75%);
+}
+:global(html[data-theme='dark']) .orders-lifecycle-card--advanced .orders-lifecycle-top > div > strong,
+:global(html[data-theme='dark']) .orders-adjustment-editor-heading strong,
+:global(html[data-theme='dark']) .orders-adjustment-review-heading strong,
+:global(html[data-theme='dark']) .orders-adjustment-history-heading strong,
+:global(html[data-theme='dark']) .orders-adjustment-field > span strong,
+:global(html[data-theme='dark']) .orders-adjustment-reason > span strong,
+:global(html[data-theme='dark']) .orders-adjustment-review-grid strong,
+:global(html[data-theme='dark']) .orders-detail-card--timeline .orders-timeline-item strong,
+:global(html[data-theme='dark']) .orders-detail-card--handover .orders-record-list article strong {
+    color: #e5edf0;
+}
+:global(html[data-theme='dark']) .orders-delivery-transition-controls select,
+:global(html[data-theme='dark']) .orders-delivery-transition-controls input,
+:global(html[data-theme='dark']) .orders-adjustment-input-wrap,
+:global(html[data-theme='dark']) .orders-adjustment-input-wrap input,
+:global(html[data-theme='dark']) .orders-adjustment-reason textarea {
+    border-color: #3a5057;
+    background: #102027;
+    color: #e5edf0;
+}
+:global(html[data-theme='dark']) .orders-items-fulfillment-summary,
+:global(html[data-theme='dark']) .orders-adjustment-review-grid > div {
+    border-color: #2a3c43;
+    background: #172b30;
+}
+
+
+.orders-detail-card--items .orders-detail-table tbody tr {
+    transition: background .15s ease;
+}
+.orders-detail-card--items .orders-detail-table tbody tr:hover { background: #f8fcfa; }
+.orders-detail-card--items .orders-detail-table td { padding-top: 13px; padding-bottom: 13px; }
+.orders-detail-card--sms .orders-sms-log-card {
+    display: flex;
+    gap: 11px;
+    padding: 13px;
+    border: 1px solid #e8eeeb;
+    border-radius: 12px;
+    background: #fff;
+}
+.orders-detail-card--sms .orders-sms-log-card + .orders-sms-log-card { margin-top: 8px; }
+.orders-detail-card--sms .orders-sms-log-title { color: #2e424a; font-size: 11px; font-weight: 700; }
+.orders-detail-card--sms .orders-sms-log-meta { color: #87949a; font-size: 9px; }
+:global(html[data-theme='dark']) .orders-detail-card--sms .orders-sms-log-card {
+    border-color: #2a3c43;
+    background: #142329;
+}
+:global(html[data-theme='dark']) .orders-detail-card--sms .orders-sms-log-title { color: #e5edf0; }
+
+
+/* Completed order-detail sections: keep every workspace body visible and independently scroll-safe. */
+.orders-overlay.orders-detail-overlay .orders-detail-card--items,
+.orders-overlay.orders-detail-overlay .orders-detail-card--adjustments,
+.orders-overlay.orders-detail-overlay .orders-detail-card--sms,
+.orders-overlay.orders-detail-overlay .orders-detail-card--timeline,
+.orders-overlay.orders-detail-overlay .orders-detail-card--handover,
+.orders-overlay.orders-detail-overlay .orders-detail-card--metrics,
+.orders-overlay.orders-detail-overlay .orders-risk-workspace {
+    display: grid !important;
+    grid-auto-rows: min-content;
+    grid-auto-flow: row;
+    gap: 16px;
+    height: auto !important;
+    min-height: 0;
+    max-height: none !important;
+    overflow: visible !important;
+    align-self: stretch;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-card--items > :not(.orders-section-heading),
+.orders-overlay.orders-detail-overlay .orders-detail-card--adjustments > :not(.orders-section-heading),
+.orders-overlay.orders-detail-overlay .orders-detail-card--sms > :not(.orders-section-heading),
+.orders-overlay.orders-detail-overlay .orders-detail-card--timeline > :not(.orders-section-heading),
+.orders-overlay.orders-detail-overlay .orders-detail-card--handover > :not(.orders-section-heading) {
+    visibility: visible;
+    opacity: 1;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-card--items .orders-detail-table-wrap,
+.orders-overlay.orders-detail-overlay .orders-detail-card--adjustments .orders-adjustment-editor,
+.orders-overlay.orders-detail-overlay .orders-detail-card--adjustments .orders-adjustment-history,
+.orders-overlay.orders-detail-overlay .orders-detail-card--sms .orders-sms-composer,
+.orders-overlay.orders-detail-overlay .orders-detail-card--sms .orders-sms-history-head {
+    width: 100%;
+}
+.orders-risk-workspace { display: grid; gap: 16px; }
+.orders-risk-head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
+.orders-customer-history-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    padding: 13px 15px; border: 1px solid #e4eee9; border-radius: 14px;
+    background: linear-gradient(110deg, #f7fcf9, #fbfdff);
+}
+.orders-customer-history-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.orders-customer-history-avatar {
+    display: grid; place-items: center; width: 38px; height: 38px; flex: 0 0 38px;
+    border: 1px solid #d7eee3; border-radius: 12px; color: #07875f; background: #eaf8f0;
+}
+.orders-customer-history-identity > div { display: grid; gap: 3px; min-width: 0; }
+.orders-customer-history-identity strong { color: #23353d; font-size: 12px; font-weight: 750; }
+.orders-customer-history-identity span { color: #74848b; font-size: 10px; overflow-wrap: anywhere; }
+.orders-customer-history-freshness { display: flex; align-items: center; gap: 7px; color: #71818a; font-size: 10px; }
+.orders-sync-dot { width: 7px; height: 7px; border-radius: 50%; background: #b6c1c7; }
+.orders-sync-dot.is-ready { background: #0caa78; box-shadow: 0 0 0 3px rgb(12 170 120 / 10%); }
+.orders-sync-dot.is-loading { background: #e0a12a; animation: orders-sync-pulse 1s ease-in-out infinite; }
+@keyframes orders-sync-pulse { 50% { opacity: .35; } }
+.orders-customer-history-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 9px; }
+.orders-customer-history-stats article {
+    display: grid; gap: 5px; min-width: 0; padding: 12px;
+    border: 1px solid #e8edf0; border-radius: 12px; background: #fff;
+}
+.orders-customer-history-stats small { color: #7b8990; font-size: 9px; font-weight: 650; }
+.orders-customer-history-stats strong { color: #1f3039; font-size: 22px; line-height: 1.1; font-weight: 780; }
+.orders-customer-history-stats span { color: #8a969c; font-size: 9px; line-height: 1.4; }
+.orders-customer-history-stats article.is-success { border-color: #d9eee3; background: #f7fcf9; }
+.orders-customer-history-stats article.is-success strong { color: #07875f; }
+.orders-customer-history-stats article.is-warning { border-color: #f3e8cc; background: #fffdf7; }
+.orders-customer-history-stats article.is-warning strong { color: #a66b10; }
+.orders-customer-history-stats article.is-danger { border-color: #f2e0dc; background: #fffaf9; }
+.orders-customer-history-stats article.is-danger strong { color: #b84c3e; }
+.orders-customer-history-stats article.is-info { border-color: #dceaf6; background: #f8fbff; }
+.orders-customer-history-stats article.is-info strong { color: #276b9b; }
+.orders-courier-history-detail { display: grid; gap: 12px; }
+.orders-courier-history-subhead,
+.orders-customer-history-subhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.orders-courier-history-subhead strong,
+.orders-customer-history-subhead strong { color: #2b3c44; font-size: 11px; font-weight: 750; }
+.orders-courier-history-subhead span,
+.orders-customer-history-subhead span { color: #89959a; font-size: 9px; text-align: right; }
+.orders-provider-breakdown { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.orders-provider-breakdown article { display: grid; gap: 8px; padding: 11px 12px; border: 1px solid #e8edf0; border-radius: 11px; background: #fff; }
+.orders-provider-breakdown article > div:first-child { display: flex; justify-content: space-between; gap: 8px; }
+.orders-provider-breakdown article strong { color: #2b3d45; font-size: 10px; text-transform: capitalize; }
+.orders-provider-breakdown article span { color: #89959a; font-size: 9px; }
+.orders-provider-breakdown-counts { display: flex; flex-wrap: wrap; gap: 6px; }
+.orders-provider-breakdown-counts span { padding: 4px 6px; border-radius: 6px; background: #f4f7f6; color: #62737a !important; }
+.orders-courier-coverage-note { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 10px 12px; border: 1px solid #dceaf6; border-radius: 10px; background: #f5faff; color: #4e718d; font-size: 10px; line-height: 1.5; }
+.orders-courier-coverage-note :deep(svg) { flex: 0 0 auto; margin-top: 1px; }
+.orders-customer-history-table-wrap { overflow-x: auto; border: 1px solid #e8edf0; border-radius: 12px; }
+.orders-customer-history-table { width: 100%; min-width: 650px; border-collapse: collapse; font-size: 10px; }
+.orders-customer-history-table th { padding: 10px 11px; background: #f8faf9; color: #7b8990; font-size: 9px; font-weight: 750; text-align: left; white-space: nowrap; }
+.orders-customer-history-table td { padding: 11px; border-top: 1px solid #edf1ef; color: #586970; vertical-align: top; }
+.orders-customer-history-table td strong { display: block; color: #2c3e46; font-size: 10px; }
+.orders-customer-history-table td small,
+.orders-customer-history-table td > span { display: block; margin-top: 3px; color: #8b979c; font-size: 9px; }
+.orders-history-status { width: fit-content; padding: 3px 6px; border-radius: 6px; background: #f1f5f4; color: #5e7076 !important; text-transform: capitalize; }
+.orders-history-tracking { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.orders-history-loading { display: flex; align-items: center; gap: 9px; padding: 18px; color: #70828a; font-size: 11px; }
+.orders-risk-assessment-history { display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid #edf1ef; }
+.orders-risk-assessment-history .orders-record-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 1050px) {
+    .orders-customer-history-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+    .orders-risk-head-actions { width: 100%; margin-left: 0; justify-content: stretch; }
+    .orders-risk-head-actions button { flex: 1 1 100%; }
+    .orders-customer-history-banner { align-items: flex-start; flex-direction: column; }
+    .orders-customer-history-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .orders-provider-breakdown,
+    .orders-risk-assessment-history .orders-record-grid { grid-template-columns: 1fr; }
+    .orders-courier-history-subhead,
+    .orders-customer-history-subhead { align-items: flex-start; flex-direction: column; }
+    .orders-courier-history-subhead span,
+    .orders-customer-history-subhead span { text-align: left; }
+}
+
+
+
+/* --------------------------------------------------------------------------
+   Order Details Modal — unified responsive workspace refresh
+   Keeps the existing order, courier, fraud, SMS and financial workflows.
+   -------------------------------------------------------------------------- */
+.orders-overlay.orders-detail-overlay {
+    align-items: center;
+    justify-content: center;
+    padding: clamp(10px, 2vw, 28px);
+    background: rgb(12 22 35 / 58%);
+    backdrop-filter: blur(9px);
+}
+.orders-overlay.orders-detail-overlay > .orders-dialog.orders-detail-dialog {
+    width: min(1480px, calc(100vw - 56px)) !important;
+    max-width: 1480px !important;
+    height: min(94dvh, 1120px);
+    max-height: 94dvh !important;
+    min-height: 0;
+    display: flex !important;
+    flex-direction: column;
+    overflow: hidden !important;
+    border: 1px solid #e2e9e6;
+    border-radius: 22px;
+    background: #f6f8f7 !important;
+    box-shadow: 0 32px 100px rgb(10 25 20 / 28%);
+}
+.orders-overlay.orders-detail-overlay .orders-detail-head {
+    position: relative;
+    z-index: 3;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 20px 26px;
+    border-bottom: 1px solid #e7ece9;
+    background: #fff !important;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-heading {
+    min-width: 0;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-heading .orders-eyebrow {
+    color: #0b8a63;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: .13em;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-heading h2 {
+    margin: 5px 0 0;
+    color: #172b25;
+    font-size: clamp(19px, 2vw, 25px);
+    font-weight: 780;
+    line-height: 1.2;
+    letter-spacing: -.035em;
+    overflow-wrap: anywhere;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-heading p {
+    margin: 6px 0 0;
+    color: #75837d;
+    font-size: 11px;
+    line-height: 1.5;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-head-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 10px;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-status {
+    padding: 7px 11px;
+    border: 1px solid #dcece4;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 750;
+}
+.orders-overlay.orders-detail-overlay .orders-close {
+    display: grid;
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+    place-items: center;
+    border: 1px solid #e3eae6;
+    border-radius: 11px;
+    background: #f8faf9;
+    color: #53645c;
+    font-size: 22px;
+    transition: .18s ease;
+}
+.orders-overlay.orders-detail-overlay .orders-close:hover {
+    border-color: #b9ddce;
+    background: #eef8f3;
+    color: #087b58;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    align-content: start;
+    gap: 17px;
+    padding: 20px 24px 28px !important;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: #f6f8f7 !important;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-summary {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 10px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-total,
+.orders-overlay.orders-detail-overlay .orders-summary-stat {
+    min-width: 0;
+    min-height: 108px;
+    align-content: start;
+    gap: 7px;
+    padding: 14px;
+    border: 1px solid #e4ebe7;
+    border-radius: 14px;
+    background: #fff !important;
+    box-shadow: 0 3px 12px rgb(22 42 32 / 3%);
+}
+.orders-overlay.orders-detail-overlay .orders-detail-total {
+    border-color: #cfe9dc;
+    background: linear-gradient(145deg, #f0faf5, #fff 82%) !important;
+}
+.orders-overlay.orders-detail-overlay .orders-summary-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #75847c;
+    font-size: 9px;
+    font-weight: 750;
+    letter-spacing: .035em;
+    text-transform: uppercase;
+}
+.orders-overlay.orders-detail-overlay .orders-summary-label :deep(svg) {
+    color: #138760;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-total > strong {
+    color: #087b58;
+    font-size: clamp(18px, 1.65vw, 23px);
+    line-height: 1.2;
+    font-weight: 800;
+    letter-spacing: -.035em;
+    overflow-wrap: anywhere;
+}
+.orders-overlay.orders-detail-overlay .orders-summary-stat > strong {
+    color: #263a32;
+    font-size: 14px;
+    line-height: 1.35;
+    font-weight: 750;
+    overflow-wrap: anywhere;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-total > small,
+.orders-overlay.orders-detail-overlay .orders-summary-stat > small {
+    color: #87938d;
+    font-size: 9px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+.orders-overlay.orders-detail-overlay .orders-summary-product-highlight {
+    border-color: #dce8f3;
+    background: linear-gradient(145deg, #f5f9ff, #fff 82%) !important;
+}
+.orders-overlay.orders-detail-overlay .orders-summary-product-highlight .orders-summary-label :deep(svg) {
+    color: #3975b8;
+}
+.orders-overlay.orders-detail-overlay .orders-summary-stat > strong.orders-summary-product-names {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: 12px;
+}
+.orders-overlay.orders-detail-overlay .orders-summary-fraud-highlight {
+    border-color: #f0dfc5;
+    background: linear-gradient(145deg, #fffaf1, #fff 82%) !important;
+}
+.orders-overlay.orders-detail-overlay .orders-summary-fraud-highlight .orders-summary-label :deep(svg) {
+    color: #b7791f;
+}
+.orders-overlay.orders-detail-overlay .orders-fraud-score {
+    display: flex;
+    align-items: baseline;
+    gap: 3px;
+    color: #16835f !important;
+    font-size: 25px !important;
+    font-weight: 850 !important;
+    letter-spacing: -.04em;
+}
+.orders-overlay.orders-detail-overlay .orders-fraud-score small {
+    color: #8a958f;
+    font-size: 10px;
+    font-weight: 650;
+}
+.orders-overlay.orders-detail-overlay .orders-fraud-score.risk-high,
+.orders-overlay.orders-detail-overlay .orders-fraud-score.risk-critical,
+.orders-overlay.orders-detail-overlay .orders-fraud-score.risk-danger {
+    color: #c24136 !important;
+}
+.orders-overlay.orders-detail-overlay .orders-fraud-score.risk-medium,
+.orders-overlay.orders-detail-overlay .orders-fraud-score.risk-moderate {
+    color: #b7791f !important;
+}
+.orders-overlay.orders-detail-overlay .orders-fraud-unassessed {
+    color: #9a6a25 !important;
+    font-size: 13px !important;
+}
+.orders-overlay.orders-detail-overlay .orders-lifecycle-card--advanced,
+.orders-overlay.orders-detail-overlay .orders-detail-card {
+    min-width: 0;
+    height: auto !important;
+    min-height: 0;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 18px;
+    border: 1px solid #e3eae6;
+    border-radius: 16px;
+    background: #fff !important;
+    box-shadow: 0 3px 14px rgb(22 42 32 / 3%);
+}
+.orders-overlay.orders-detail-overlay .orders-lifecycle-card--advanced {
+    border-color: #d8e9df;
+    background: linear-gradient(135deg, #f5fbf7, #fff 70%) !important;
+}
+.orders-overlay.orders-detail-overlay .orders-lifecycle-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+}
+.orders-overlay.orders-detail-overlay .orders-lifecycle-top > div:first-child {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+}
+.orders-overlay.orders-detail-overlay .orders-lifecycle-kicker {
+    color: #138760;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: .12em;
+}
+.orders-overlay.orders-detail-overlay .orders-lifecycle-top > div > strong {
+    color: #263b32;
+    font-size: 14px;
+    font-weight: 780;
+}
+.orders-overlay.orders-detail-overlay .orders-lifecycle-top small {
+    color: #84918a;
+    font-size: 10px;
+    line-height: 1.5;
+}
+.orders-overlay.orders-detail-overlay .orders-lifecycle-track {
+    margin-top: 19px;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+.orders-overlay.orders-detail-overlay .orders-section-heading {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+    margin-bottom: 2px;
+}
+.orders-overlay.orders-detail-overlay .orders-section-heading > div {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+.orders-overlay.orders-detail-overlay .orders-section-heading h3 {
+    margin: 0;
+    color: #263a32;
+    font-size: 13px;
+    font-weight: 780;
+    line-height: 1.35;
+}
+.orders-overlay.orders-detail-overlay .orders-section-heading p {
+    margin: 4px 0 0;
+    color: #85918b;
+    font-size: 10px;
+    line-height: 1.5;
+}
+.orders-overlay.orders-detail-overlay .orders-section-icon {
+    display: grid;
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+    place-items: center;
+    border: 1px solid #dceee4;
+    border-radius: 11px;
+    background: #eff8f3;
+    color: #12845e;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-table-wrap,
+.orders-overlay.orders-detail-overlay .orders-customer-history-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    border: 1px solid #e7ede9;
+    border-radius: 12px;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-table {
+    min-width: 760px;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-table th {
+    padding: 12px 13px;
+    background: #f5f8f6;
+    color: #77857e;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: .055em;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-table td {
+    padding: 12px 13px;
+    border-top: 1px solid #edf1ee;
+    color: #64736b;
+    font-size: 10px;
+    vertical-align: middle;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-table td strong {
+    color: #2c4036;
+    font-size: 10px;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-table td small {
+    color: #929d96;
+    font-size: 9px;
+}
+.orders-overlay.orders-detail-overlay .orders-operations-insights {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+}
+.orders-overlay.orders-detail-overlay .orders-operations-insights article {
+    min-width: 0;
+    padding: 13px;
+    border: 1px solid #e5ece8;
+    border-radius: 13px;
+    background: #fff;
+}
+.orders-overlay.orders-detail-overlay .orders-risk-workspace {
+    display: grid !important;
+    gap: 15px;
+}
+.orders-overlay.orders-detail-overlay .orders-risk-head-actions {
+    flex: 0 0 auto;
+}
+.orders-overlay.orders-detail-overlay .orders-customer-history-stats {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.orders-overlay.orders-detail-overlay .orders-adjustment-editor {
+    padding: 16px;
+    border-color: #e0eae4;
+    border-radius: 14px;
+    background: #f8fbf9;
+}
+.orders-overlay.orders-detail-overlay .orders-adjustment-editor-grid {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr);
+    align-items: start;
+}
+.orders-overlay.orders-detail-overlay .orders-adjustment-products,
+.orders-overlay.orders-detail-overlay .orders-adjustment-commercial {
+    min-width: 0;
+}
+.orders-overlay.orders-detail-overlay .orders-adjustment-field {
+    min-width: 0;
+}
+.orders-overlay.orders-detail-overlay .orders-adjustment-input-wrap {
+    min-width: 0;
+}
+.orders-overlay.orders-detail-overlay .orders-adjustment-input-wrap input,
+.orders-overlay.orders-detail-overlay .orders-adjustment-reason textarea,
+.orders-overlay.orders-detail-overlay .orders-sms-compose-fields select,
+.orders-overlay.orders-detail-overlay .orders-sms-compose-fields textarea,
+.orders-overlay.orders-detail-overlay .orders-delivery-transition-controls input,
+.orders-overlay.orders-detail-overlay .orders-delivery-transition-controls select {
+    max-width: 100%;
+    min-width: 0;
+    font: inherit;
+}
+.orders-overlay.orders-detail-overlay .orders-adjustment-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+.orders-overlay.orders-detail-overlay .orders-adjustment-actions button {
+    min-width: 0;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-card--sms .orders-sms-composer {
+    min-width: 0;
+    padding: 16px;
+    border-color: #e4ebe7;
+    background: #f9fbfa;
+}
+.orders-overlay.orders-detail-overlay .orders-sms-compose-fields {
+    display: grid;
+    grid-template-columns: minmax(180px, .7fr) minmax(0, 1.3fr);
+    gap: 12px;
+}
+.orders-overlay.orders-detail-overlay .orders-sms-compose-fields label {
+    min-width: 0;
+}
+.orders-overlay.orders-detail-overlay .orders-sms-compose-fields select,
+.orders-overlay.orders-detail-overlay .orders-sms-compose-fields textarea {
+    width: 100%;
+    border: 1px solid #dfe8e3;
+    border-radius: 10px;
+    padding: 10px 11px;
+    background: #fff;
+    color: #304139;
+    font-size: 11px;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-empty {
+    padding: 18px;
+    border: 1px dashed #dce6e0;
+    border-radius: 12px;
+    background: #fafcfb;
+    color: #87938d;
+    font-size: 10px;
+    text-align: center;
+}
+.orders-overlay.orders-detail-overlay .orders-detail-loading {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-height: 220px;
+    color: #718078;
+    font-size: 12px;
+}
+.orders-overlay.orders-detail-overlay button:focus-visible,
+.orders-overlay.orders-detail-overlay input:focus-visible,
+.orders-overlay.orders-detail-overlay select:focus-visible,
+.orders-overlay.orders-detail-overlay textarea:focus-visible {
+    outline: 3px solid rgb(16 150 103 / 20%);
+    outline-offset: 2px;
+}
+@media (max-width: 1180px) {
+    .orders-overlay.orders-detail-overlay .orders-detail-summary {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .orders-overlay.orders-detail-overlay .orders-customer-history-stats {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+@media (max-width: 900px) {
+    .orders-overlay.orders-detail-overlay > .orders-dialog.orders-detail-dialog {
+        width: calc(100vw - 28px) !important;
+        max-width: calc(100vw - 28px) !important;
+        height: 94dvh;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-grid {
+        grid-template-columns: 1fr;
+    }
+    .orders-overlay.orders-detail-overlay .orders-operations-insights {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .orders-overlay.orders-detail-overlay .orders-adjustment-editor-grid {
+        grid-template-columns: 1fr;
+    }
+}
+@media (max-width: 640px) {
+    .orders-overlay.orders-detail-overlay {
+        align-items: flex-end;
+        padding: 0;
+    }
+    .orders-overlay.orders-detail-overlay > .orders-dialog.orders-detail-dialog {
+        width: 100% !important;
+        max-width: 100% !important;
+        height: 96dvh;
+        max-height: 96dvh !important;
+        border-radius: 19px 19px 0 0;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-head {
+        padding: 14px 15px;
+        gap: 9px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-heading p {
+        max-width: 245px;
+        font-size: 10px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-status {
+        max-width: 112px;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
+    .orders-overlay.orders-detail-overlay .orders-close {
+        width: 34px;
+        height: 34px;
+        flex-basis: 34px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-body {
+        gap: 12px;
+        padding: 12px 12px 22px !important;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-summary {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-total,
+    .orders-overlay.orders-detail-overlay .orders-summary-stat {
+        min-height: 94px;
+        padding: 11px;
+        border-radius: 12px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-total > strong {
+        font-size: 18px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-summary-stat > strong {
+        font-size: 12px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-card,
+    .orders-overlay.orders-detail-overlay .orders-lifecycle-card--advanced {
+        padding: 13px;
+        border-radius: 13px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-section-heading {
+        align-items: flex-start;
+        gap: 9px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-section-icon {
+        width: 32px;
+        height: 32px;
+        flex-basis: 32px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-section-heading h3 {
+        font-size: 12px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-section-heading p {
+        font-size: 9px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-items-count {
+        margin-left: auto;
+        white-space: nowrap;
+    }
+    .orders-overlay.orders-detail-overlay .orders-lifecycle-track {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px 8px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-lifecycle-stage::after {
+        display: none !important;
+    }
+    .orders-overlay.orders-detail-overlay .orders-lifecycle-top {
+        flex-direction: column;
+    }
+    .orders-overlay.orders-detail-overlay .orders-lifecycle-head-actions {
+        width: 100%;
+    }
+    .orders-overlay.orders-detail-overlay .orders-operations-insights,
+    .orders-overlay.orders-detail-overlay .orders-customer-history-stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .orders-overlay.orders-detail-overlay .orders-risk-head-actions {
+        display: grid;
+        grid-template-columns: 1fr;
+        width: 100%;
+    }
+    .orders-overlay.orders-detail-overlay .orders-risk-head-actions button {
+        width: 100%;
+    }
+    .orders-overlay.orders-detail-overlay .orders-customer-history-banner {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+    .orders-overlay.orders-detail-overlay .orders-adjustment-editor {
+        padding: 11px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-adjustment-field {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 7px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-adjustment-input-wrap {
+        width: 100%;
+    }
+    .orders-overlay.orders-detail-overlay .orders-adjustment-review-grid {
+        grid-template-columns: 1fr;
+    }
+    .orders-overlay.orders-detail-overlay .orders-adjustment-actions {
+        display: grid;
+        grid-template-columns: 1fr;
+    }
+    .orders-overlay.orders-detail-overlay .orders-adjustment-actions button {
+        width: 100%;
+    }
+    .orders-overlay.orders-detail-overlay .orders-sms-compose-fields {
+        grid-template-columns: 1fr;
+    }
+    .orders-overlay.orders-detail-overlay .orders-sms-compose-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-delivery-transition-controls {
+        grid-template-columns: 1fr;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .orders-overlay.orders-detail-overlay *,
+    .orders-overlay.orders-detail-overlay *::before,
+    .orders-overlay.orders-detail-overlay *::after {
+        scroll-behavior: auto !important;
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important;
+    }
+}
+
+
+/* --------------------------------------------------------------------------
+   Order Details Workspace — structural layout and semantic/responsive repair
+   This block intentionally comes last to neutralize legacy modal overrides.
+   -------------------------------------------------------------------------- */
+.orders-overlay.orders-detail-overlay {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: clamp(10px, 2vw, 28px);
+}
+
+.orders-overlay.orders-detail-overlay > .orders-dialog.orders-detail-dialog {
+    display: flex !important;
+    flex-direction: column !important;
+    width: min(1480px, calc(100vw - 48px)) !important;
+    max-width: 1480px !important;
+    height: min(94dvh, 1160px) !important;
+    max-height: 94dvh !important;
+    min-height: 0 !important;
+    margin: auto;
+    overflow: hidden !important;
+}
+
+.orders-overlay.orders-detail-overlay .orders-detail-head {
+    position: relative !important;
+    inset: auto !important;
+    z-index: 2;
+    flex: 0 0 auto !important;
+    min-width: 0;
+}
+
+.orders-overlay.orders-detail-overlay .orders-detail-body {
+    position: relative;
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-flow: row;
+    grid-auto-rows: max-content;
+    align-content: start;
+    align-items: stretch;
+    justify-items: stretch;
+    flex: 1 1 auto !important;
+    width: 100%;
+    min-width: 0;
+    min-height: 0 !important;
+    max-height: none !important;
+    gap: 18px !important;
+    padding: clamp(14px, 1.8vw, 26px) !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+}
+
+.orders-overlay.orders-detail-overlay .orders-detail-body > * {
+    position: relative !important;
+    inset: auto !important;
+    float: none !important;
+    clear: both;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    max-width: 100%;
+    max-height: none !important;
+    margin: 0 !important;
+    transform: none;
+    align-self: stretch;
+    grid-column: 1 / -1;
+}
+
+.orders-overlay.orders-detail-overlay .orders-detail-summary {
+    display: grid !important;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 12px;
+}
+
+.orders-overlay.orders-detail-overlay .orders-detail-total,
+.orders-overlay.orders-detail-overlay .orders-summary-stat {
+    position: relative !important;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    min-width: 0;
+    min-height: 116px;
+    height: auto !important;
+    margin: 0 !important;
+    overflow: visible !important;
+}
+
+.orders-overlay.orders-detail-overlay .orders-detail-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 16px;
+    min-width: 0;
+    min-height: 0;
+    margin: 0 !important;
+}
+
+.orders-overlay.orders-detail-overlay .orders-detail-card,
+.orders-overlay.orders-detail-overlay .orders-lifecycle-card,
+.orders-overlay.orders-detail-overlay .orders-operations-insights {
+    position: relative !important;
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
+    min-width: 0;
+    min-height: 0 !important;
+    width: 100%;
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+}
+
+.orders-overlay.orders-detail-overlay .orders-section-heading,
+.orders-overlay.orders-detail-overlay .orders-lifecycle-top,
+.orders-overlay.orders-detail-overlay .orders-adjustment-editor-heading,
+.orders-overlay.orders-detail-overlay .orders-sms-composer-top {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    min-width: 0;
+    width: 100%;
+}
+
+.orders-overlay.orders-detail-overlay .orders-section-heading > div,
+.orders-overlay.orders-detail-overlay .orders-lifecycle-top > div:first-child {
+    flex: 1 1 220px;
+    min-width: 0;
+}
+
+.orders-overlay.orders-detail-overlay .orders-section-heading h3,
+.orders-overlay.orders-detail-overlay .orders-section-heading p,
+.orders-overlay.orders-detail-overlay .orders-lifecycle-top strong,
+.orders-overlay.orders-detail-overlay .orders-lifecycle-top small {
+    overflow-wrap: anywhere;
+}
+
+.orders-overlay.orders-detail-overlay .orders-items-count {
+    flex: 0 1 auto;
+    max-width: 100%;
+    margin-left: auto;
+    white-space: normal;
+    text-align: right;
+}
+
+.orders-overlay.orders-detail-overlay .orders-detail-body article,
+.orders-overlay.orders-detail-overlay .orders-detail-body form,
+.orders-overlay.orders-detail-overlay .orders-detail-body fieldset,
+.orders-overlay.orders-detail-overlay .orders-detail-body table,
+.orders-overlay.orders-detail-overlay .orders-detail-body input,
+.orders-overlay.orders-detail-overlay .orders-detail-body select,
+.orders-overlay.orders-detail-overlay .orders-detail-body textarea {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.orders-overlay.orders-detail-overlay .orders-detail-body article {
+    overflow-wrap: anywhere;
+}
+
+.orders-overlay.orders-detail-overlay .orders-detail-footer {
+    position: relative !important;
+    inset: auto !important;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: 0 0 auto !important;
+    flex-wrap: wrap;
+    gap: 12px 18px;
+    min-width: 0;
+}
+
+.orders-overlay.orders-detail-overlay .orders-detail-footer > span {
+    flex: 1 1 220px;
+    min-width: 0;
+    line-height: 1.5;
+}
+
+.orders-overlay.orders-detail-overlay .orders-detail-footer > div {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 9px;
+    min-width: 0;
+}
+
+@media (max-width: 1100px) {
+    .orders-overlay.orders-detail-overlay .orders-detail-summary {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 700px) {
+    .orders-overlay.orders-detail-overlay {
+        align-items: flex-end;
+        padding: 0;
+    }
+    .orders-overlay.orders-detail-overlay > .orders-dialog.orders-detail-dialog {
+        width: 100% !important;
+        max-width: 100% !important;
+        height: 96dvh !important;
+        max-height: 96dvh !important;
+        border-radius: 18px 18px 0 0 !important;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-head {
+        padding: 16px !important;
+        gap: 12px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-body {
+        gap: 12px !important;
+        padding: 12px 12px 18px !important;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-summary {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 9px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-total,
+    .orders-overlay.orders-detail-overlay .orders-summary-stat {
+        min-height: 100px;
+        padding: 12px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-card,
+    .orders-overlay.orders-detail-overlay .orders-lifecycle-card {
+        padding: 14px !important;
+    }
+    .orders-overlay.orders-detail-overlay .orders-items-count {
+        margin-left: 0;
+        text-align: left;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-footer {
+        align-items: stretch;
+        flex-direction: column;
+        padding: 12px 14px calc(12px + env(safe-area-inset-bottom)) !important;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-footer > div {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-footer > div button {
+        width: 100%;
+        min-width: 0;
+        white-space: normal;
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-footer > div button:last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (max-width: 380px) {
+    .orders-overlay.orders-detail-overlay .orders-detail-summary {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-footer > div {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .orders-overlay.orders-detail-overlay .orders-detail-footer > div button {
+        grid-column: 1 / -1;
+    }
+}
+
 </style>

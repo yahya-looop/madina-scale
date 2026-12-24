@@ -188,8 +188,14 @@ Route::middleware(['web', 'auth'])->group(function () {
         ->middleware('permission:system.orders.cancel');
     Route::post('/orders/{order}/fulfill', [SalesOrderController::class, 'fulfill'])
         ->middleware('permission:system.orders.fulfill');
+    Route::post('/orders/{order}/delivery-status', [SalesOrderController::class, 'transitionDeliveryStatus'])
+        ->middleware('permission:system.orders.shipment.manage');
 
     Route::post('/orders/{order}/risk-assessment', [OrderOperationsController::class, 'assessRisk'])
+        ->middleware('permission:system.orders.risk.manage');
+    Route::get('/orders/{order}/customer-courier-history', [OrderOperationsController::class, 'customerCourierHistory'])
+        ->middleware('permission:system.orders.view');
+    Route::post('/orders/{order}/customer-courier-history/refresh', [OrderOperationsController::class, 'refreshCustomerCourierHistory'])
         ->middleware('permission:system.orders.risk.manage');
     Route::post('/orders/risk-assessments/{assessment}/review', [OrderOperationsController::class, 'reviewRisk'])
         ->middleware('permission:system.orders.risk.manage');
