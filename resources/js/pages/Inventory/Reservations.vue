@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { watch, computed, onMounted, ref } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
+import InventoryToastStack from '@/components/inventory/InventoryToastStack.vue';
+import { notifyInventory } from '@/composables/inventoryToast';
 
 interface Props {
     userName?: string;
@@ -427,21 +429,27 @@ onMounted(() => {
     void loadPurposes();
     void loadAllPurposes();
 });
+
+// Route all operation feedback through the shared top-right inventory notification layer.
+if (typeof error !== 'undefined') watch(error, (message) => { if (message) { notifyInventory('error', message, 'Reservation action failed'); error.value = ''; } }, { flush: 'sync' });
+if (typeof notice !== 'undefined') watch(notice, (message) => { if (message) { notifyInventory('success', message, 'Reservation updated'); notice.value = ''; } }, { flush: 'sync' });
+if (typeof purposeError !== 'undefined') watch(purposeError, (message) => { if (message) { notifyInventory('error', message, 'Reservation purpose update failed'); purposeError.value = ''; } }, { flush: 'sync' });
 </script>
 
 <template>
     <Head title="Inventory Reservations" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
         <main class="reservations-page order-master-page">
-            <header class="reservation-page-header">
+            <header class="reservation-page-header inventory-order-heading">
                 <div>
-                    <div class="reservation-breadcrumb">
-                        <a href="/backend/inventory">Inventory</a
-                        ><Icon name="chevron-right" :size="13" /><strong
-                            >Reservations</strong
-                        >
+                    <div class="reservation-breadcrumb inventory-order-breadcrumb">
+                        <a href="/backend/dashboard">Workspace</a>
+                        <Icon name="chevron-right" :size="13" />
+                        <a href="/backend/inventory">Inventory</a>
+                        <Icon name="chevron-right" :size="13" />
+                        <strong>Reservations</strong>
                     </div>
-                    <div class="reservation-title-row">
+                    <div class="reservation-title-row inventory-order-title">
                         <span class="reservation-page-icon"
                             ><Icon name="calendar-check" :size="23"
                         /></span>
@@ -1092,6 +1100,7 @@ onMounted(() => {
             </Teleport>
         </main>
     </ErpLayout>
+    <InventoryToastStack />
 </template>
 
 <style scoped>
@@ -2114,4 +2123,181 @@ onMounted(() => {
         margin-left: 0;
     }
 }
+
+/* Inventory modal stack follows Orders/Product Management layering. */
+reservation-confirm-backdrop { position: fixed !important; inset: 0 !important; z-index: 1000 !important; isolation: isolate !important; }
+ .reservation-confirm-backdrop { z-index: 2000 !important; }
+@media(max-width:640px){
+reservation-confirm-backdrop { padding: 10px !important; }
+}
+
+/* Premium dialog shell and responsive behavior aligned with Order Management. */
+.reservation-confirm-dialog {
+    max-height: min(92dvh, 1100px) !important;
+    overflow: hidden !important;
+    border: 1px solid #e4eaf0 !important;
+    border-radius: 18px !important;
+    background: #fff !important;
+    box-shadow: 0 30px 100px rgb(2 8 23 / 30%) !important;
+  }
+reservation-confirm-backdrop {
+    background: #080f1e94 !important;
+    -webkit-backdrop-filter: blur(12px) saturate(.78) !important;
+    backdrop-filter: blur(12px) saturate(.78) !important;
+  }
+@media(max-width:640px){
+.reservation-confirm-dialog { width: calc(100vw - 20px) !important; max-height: calc(100dvh - 20px) !important; border-radius: 15px !important; }
+}
+
+/* Reservation confirmation is an intentional second-level confirmation layer. */
+.reservation-confirm-backdrop { z-index: 2000 !important; isolation: isolate !important; background: rgb(8 15 30 / 62%) !important; backdrop-filter: blur(10px) saturate(.82) !important; }
+.reservation-confirm-dialog { max-height: min(88dvh, 900px) !important; overflow: auto !important; overscroll-behavior: contain; }
+
+
+/* Orders Management-inspired page heading */
+.inventory-order-heading {
+    align-items: flex-end !important;
+    gap: 20px !important;
+    margin-bottom: 28px !important;
+}
+.inventory-order-heading .inventory-order-breadcrumb,
+.inventory-order-heading .breadcrumb,
+.inventory-order-heading .reservation-breadcrumb {
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px !important;
+    color: var(--muted-foreground, #788397);
+    font-size: 12px;
+    line-height: 1.3;
+}
+.inventory-order-heading .inventory-order-breadcrumb a,
+.inventory-order-heading .breadcrumb a,
+.inventory-order-heading .reservation-breadcrumb a {
+    color: inherit;
+    text-decoration: none;
+}
+.inventory-order-heading .inventory-order-title,
+.inventory-order-heading .title-row,
+.inventory-order-heading .reservation-title-row {
+    align-items: center !important;
+    gap: 14px !important;
+}
+.inventory-order-heading .page-title-icon,
+.inventory-order-heading .reservation-page-icon {
+    width: 50px !important;
+    height: 50px !important;
+    min-width: 50px;
+    margin-top: 0 !important;
+    border-radius: 16px !important;
+}
+.inventory-order-heading .title-copy h1,
+.inventory-order-heading .reservation-title-row h1 {
+    font-size: clamp(24px, 2.2vw, 32px) !important;
+    line-height: 1.15 !important;
+    font-weight: 750 !important;
+    letter-spacing: -0.04em !important;
+}
+.inventory-order-heading .title-copy p,
+.inventory-order-heading .reservation-title-row p {
+    max-width: 680px;
+    margin: 5px 0 0 !important;
+    color: var(--muted-foreground, #788397);
+    font-size: 13px !important;
+    line-height: 1.5;
+}
+.inventory-order-heading .header-actions,
+.inventory-order-heading .reservation-page-actions {
+    align-items: center !important;
+    padding-top: 0 !important;
+    padding-bottom: 1px;
+}
+@media (max-width: 760px) {
+    .inventory-order-heading {
+        align-items: flex-start !important;
+        flex-direction: column;
+        gap: 16px !important;
+        margin-bottom: 22px !important;
+    }
+    .inventory-order-heading .header-actions,
+    .inventory-order-heading .reservation-page-actions {
+        width: 100%;
+        flex-wrap: wrap;
+    }
+}
+
+
+
+/* Inventory page hero: mirror the Orders Management heading hierarchy. */
+.inventory-page .page-header.inventory-order-heading {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 24px !important;
+    width: 100%;
+    margin: 0 auto 22px !important;
+}
+.inventory-page .page-header.inventory-order-heading > .page-heading {
+    display: flex !important;
+    flex: 1 1 auto;
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 0 !important;
+    min-width: 0;
+}
+.inventory-page .page-header.inventory-order-heading .breadcrumb.inventory-order-breadcrumb {
+    display: flex !important;
+    order: 0 !important;
+    align-items: center !important;
+    flex-wrap: wrap;
+    gap: 8px !important;
+    margin: 0 0 14px !important;
+    font-size: 12px !important;
+    line-height: 1.4 !important;
+}
+.inventory-page .page-header.inventory-order-heading .title-row.inventory-order-title {
+    display: flex !important;
+    order: 1 !important;
+    align-items: center !important;
+    gap: 14px !important;
+    min-width: 0;
+}
+.inventory-page .page-header.inventory-order-heading .page-title-icon {
+    width: 50px !important;
+    height: 50px !important;
+    min-width: 50px !important;
+    margin: 0 !important;
+    border-radius: 14px !important;
+}
+.inventory-page .page-header.inventory-order-heading .title-copy h1 {
+    margin: 0 !important;
+    font-size: 30px !important;
+    line-height: 1.2 !important;
+    font-weight: 750 !important;
+    letter-spacing: -0.035em !important;
+}
+.inventory-page .page-header.inventory-order-heading .title-copy p {
+    margin: 6px 0 0 !important;
+    font-size: 14px !important;
+    line-height: 1.5 !important;
+}
+.inventory-page .page-header.inventory-order-heading > :not(.page-heading) {
+    flex: 0 0 auto;
+}
+@media (max-width: 760px) {
+    .inventory-page .page-header.inventory-order-heading {
+        align-items: flex-start !important;
+        flex-direction: column !important;
+        gap: 14px !important;
+    }
+    .inventory-page .page-header.inventory-order-heading .title-row.inventory-order-title {
+        align-items: flex-start !important;
+    }
+    .inventory-page .page-header.inventory-order-heading .title-copy h1 {
+        font-size: 25px !important;
+    }
+    .inventory-page .page-header.inventory-order-heading > :not(.page-heading) {
+        align-self: flex-end;
+    }
+}
+
 </style>

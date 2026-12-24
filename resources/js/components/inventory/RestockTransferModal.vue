@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import Icon from '@/components/dashboard/Icon.vue';
+import { notifyInventory } from '@/composables/inventoryToast';
 
 interface StockRow {
     id: number;
@@ -328,6 +329,10 @@ async function submit(): Promise<void> {
         submitting.value = false;
     }
 }
+
+// Route all operation feedback through the shared top-right inventory notification layer.
+if (typeof error !== 'undefined') watch(error, (message) => { if (message) { notifyInventory('error', message, 'Restock or transfer failed'); error.value = ''; } }, { flush: 'sync' });
+if (typeof locationsError !== 'undefined') watch(locationsError, (message) => { if (message) { notifyInventory('error', message, 'Inventory locations could not be loaded'); locationsError.value = ''; } }, { flush: 'sync' });
 </script>
 
 <template>
@@ -1021,4 +1026,32 @@ async function submit(): Promise<void> {
         transition: none;
     }
 }
+
+/* Inventory modal stack follows Orders/Product Management layering. */
+restock-dialog-backdrop { position: fixed !important; inset: 0 !important; z-index: 1000 !important; isolation: isolate !important; }
+@media(max-width:640px){
+restock-dialog-backdrop { padding: 10px !important; }
+}
+
+/* Premium dialog shell and responsive behavior aligned with Order Management. */
+.restock-dialog {
+    max-height: min(92dvh, 1100px) !important;
+    overflow: hidden !important;
+    border: 1px solid #e4eaf0 !important;
+    border-radius: 18px !important;
+    background: #fff !important;
+    box-shadow: 0 30px 100px rgb(2 8 23 / 30%) !important;
+  }
+restock-dialog-backdrop {
+    background: #080f1e94 !important;
+    -webkit-backdrop-filter: blur(12px) saturate(.78) !important;
+    backdrop-filter: blur(12px) saturate(.78) !important;
+  }
+@media(max-width:640px){
+.restock-dialog { width: calc(100vw - 20px) !important; max-height: calc(100dvh - 20px) !important; border-radius: 15px !important; }
+}
+
+/* Restock/transfer is a primary dialog; nested page confirmations remain above it. */
+.restock-dialog-backdrop { z-index: 1000 !important; isolation: isolate !important; background: rgb(8 15 30 / 58%) !important; backdrop-filter: blur(10px) saturate(.82) !important; }
+.restock-dialog { max-height: min(92dvh, 1100px) !important; overflow: auto !important; overscroll-behavior: contain; }
 </style>
