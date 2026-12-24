@@ -30,8 +30,8 @@ class CourierIntegrationService
             throw ValidationException::withMessages(['provider' => 'This courier is not enabled for the selected fulfillment location.']);
         }
         $this->assertLocationServiceable($config, $order);
-        if (empty($order->customer_phone)) {
-            throw ValidationException::withMessages(['customer_phone' => 'A customer phone is required before booking a courier.']);
+        if (empty($data['recipient_phone'] ?? $order->customer_phone)) {
+            throw ValidationException::withMessages(['recipient_phone' => 'A recipient phone is required before booking a courier.']);
         }
         $booking = DB::transaction(function () use ($order, $provider, $data, $actorId, $config): array {
             $lockedOrder = SalesOrder::query()->lockForUpdate()->findOrFail($order->id);
@@ -53,16 +53,17 @@ class CourierIntegrationService
                 'sales_order_id' => $lockedOrder->id, 'provider' => $provider, 'idempotency_key' => $data['idempotency_key'] ?? null, 'status' => 'booking',
                 'recipient_name' => $data['recipient_name'] ?? $lockedOrder->customer_name,
                 'recipient_phone' => $data['recipient_phone'] ?? $lockedOrder->customer_phone,
+                'alternative_phone' => $data['alternative_phone'] ?? $lockedOrder->recipient_alternative_phone,
                 'recipient_address' => $data['recipient_address'],
                 'cod_amount' => $data['cod_amount'] ?? $lockedOrder->grand_total,
-                'metadata' => [
+                'metadata' => array_merge($data['metadata'] ?? [], [
                     'requested_by' => $actorId,
                     'pickup_snapshot' => array_filter([
                         'address' => $config['pickup_address'] ?? null,
                         'phone' => $config['pickup_phone'] ?? null,
                         'location_id' => $lockedOrder->location_id,
                     ], static fn ($value) => $value !== null && $value !== ''),
-                ], 'created_by' => $actorId,
+                ]), 'created_by' => $actorId,
             ]);
             return ['shipment' => $created, 'created' => true];
         });
@@ -140,8 +141,8 @@ class CourierIntegrationService
                 throw new \RuntimeException('This courier is not enabled for this fulfillment location.');
             }
             $this->assertLocationServiceable($config, $shipment->order);
-            if (empty($shipment->order->customer_phone)) {
-                throw new \RuntimeException('A customer phone is required before booking a courier.');
+            if (empty($shipment->recipient_phone ?: $shipment->order->customer_phone)) {
+                throw new \RuntimeException('A recipient phone is required before booking a courier.');
             }
 
             $order = $shipment->order;
@@ -291,6 +292,36 @@ class CourierIntegrationService
      * @param  array<string, mixed>  $config
      * @return array<string, mixed>
      */
+    private function shipmentInstruction(SalesOrder $order, SalesOrderShipment $shipment): string
+    {
+        $snapshot = is_array($shipment->metadata) ? ($shipment->metadata['order_snapshot'] ?? []) : [];
+        $items = is_array($snapshot['items'] ?? null) ? $snapshot['items'] : [];
+        $lines = [];
+        foreach ($items as $item) {
+            if (! is_array($item)) continue;
+            $name = trim((string) ($item['name'] ?? 'Product'));
+            $variant = trim((string) ($item['variant'] ?? ''));
+            $quantity = (string) ($item['quantity'] ?? '1');
+            $unit = (float) ($item['unit_price'] ?? 0);
+            $lineTotal = (float) ($item['line_total'] ?? 0);
+            $lines[] = $name.($variant !== '' ? ' / '.$variant : '').' × '.$quantity
+                .' @ BDT '.number_format($unit, 2, '.', '')
+                .' = BDT '.number_format($lineTotal, 2, '.', '');
+        }
+        $alternative = trim((string) ($shipment->alternative_phone ?? ''));
+        $summary = 'Order '.$order->order_number;
+        if ($alternative !== '') $summary .= ' | Alt: '.$alternative;
+        if ($lines !== []) $summary .= ' | Items: '.implode('; ', $lines);
+        $productSubtotal = (float) ($snapshot['product_subtotal'] ?? $order->subtotal ?? 0);
+        $delivery = (float) ($snapshot['delivery_charge'] ?? $order->delivery_charge ?? 0);
+        $orderTotal = (float) ($snapshot['grand_total'] ?? $order->grand_total ?? 0);
+        $summary .= ' | Products: BDT '.number_format($productSubtotal, 2, '.', '');
+        $summary .= ' | Delivery: BDT '.number_format($delivery, 2, '.', '');
+        $summary .= ' | Total: BDT '.number_format($orderTotal, 2, '.', '');
+        $summary .= ' | COD: BDT '.number_format((float) $shipment->cod_amount, 2, '.', '');
+        return mb_substr($summary, 0, 900);
+    }
+
     private function bookSteadfast(array $config, SalesOrder $order, SalesOrderShipment $shipment): array
     {
         if (blank($config['api_key'] ?? null) || blank($config['secret_key'] ?? null) || blank($config['base_url'] ?? null)) {
@@ -301,7 +332,7 @@ class CourierIntegrationService
         $response = Http::connectTimeout(5)->timeout((int) ($config['timeout'] ?? 15))->withoutRedirecting()->acceptJson()->withHeaders(['Api-Key' => $config['api_key'], 'Secret-Key' => $config['secret_key']])->post(rtrim($config['base_url'], '/').'/create_order', [
             'invoice' => $order->order_number, 'recipient_name' => $shipment->recipient_name,
             'recipient_phone' => $this->bdPhone($shipment->recipient_phone), 'recipient_address' => mb_substr($shipment->recipient_address, 0, 250),
-            'cod_amount' => (float) $shipment->cod_amount, 'note' => 'Madina Scale order '.$order->order_number,
+            'cod_amount' => (float) $shipment->cod_amount, 'note' => $this->shipmentInstruction($order, $shipment),
         ]);
         if (! $response->successful()) {
             if ($response->status() >= 500 || in_array($response->status(), [408, 409, 425], true)) {
@@ -331,7 +362,7 @@ class CourierIntegrationService
             'delivery_area' => isset($shipment->metadata['delivery_area']) ? (int) $shipment->metadata['delivery_area'] : null,
             'customer_address' => $shipment->recipient_address, 'merchant_invoice_id' => $order->order_number,
             'cash_collection_amount' => (int) round((float) $shipment->cod_amount), 'parcel_weight' => max(1, (int) ($order->parcel_weight_grams ?: 500)),
-            'instruction' => 'Madina Scale order '.$order->order_number, 'pickup_store_id' => (int) $config['pickup_store_id'],
+            'instruction' => $this->shipmentInstruction($order, $shipment), 'pickup_store_id' => (int) $config['pickup_store_id'],
         ]);
         if (! $response->successful()) {
             throw new \RuntimeException('REDX returned HTTP '.$response->status());
@@ -353,8 +384,8 @@ class CourierIntegrationService
             'store_id' => (int) $config['store_id'], 'merchant_order_id' => $order->order_number,
             'recipient_name' => $shipment->recipient_name, 'recipient_phone' => $this->bdPhone($shipment->recipient_phone),
             'recipient_address' => $shipment->recipient_address, 'delivery_type' => 48, 'item_type' => 2,
-            'special_instruction' => 'Madina Scale order '.$order->order_number, 'item_quantity' => max(1, (int) $order->items()->sum('quantity')),
-            'item_weight' => '0.5', 'item_description' => 'Order '.$order->order_number,
+            'special_instruction' => $this->shipmentInstruction($order, $shipment), 'item_quantity' => max(1, (int) $order->items()->sum('quantity')),
+            'item_weight' => (string) max(0.5, ((float) ($order->parcel_weight_grams ?: 500)) / 1000), 'item_description' => $this->shipmentInstruction($order, $shipment),
             'amount_to_collect' => (int) round((float) $shipment->cod_amount),
         ]);
         if (! $response->successful()) {
@@ -379,8 +410,8 @@ class CourierIntegrationService
         }
         $response = $request->post(rtrim($config['base_url'], '/').'/'.ltrim($config['create_path'] ?? '/shipments', '/'), [
             'merchant_order_id' => $order->order_number, 'recipient_name' => $shipment->recipient_name,
-            'recipient_phone' => $this->bdPhone($shipment->recipient_phone), 'recipient_address' => $shipment->recipient_address,
-            'cod_amount' => (float) $shipment->cod_amount,
+            'recipient_phone' => $this->bdPhone($shipment->recipient_phone), 'alternative_phone' => $shipment->alternative_phone, 'recipient_address' => $shipment->recipient_address,
+            'cod_amount' => (float) $shipment->cod_amount, 'item_description' => $this->shipmentInstruction($order, $shipment), 'items' => data_get($shipment->metadata, 'order_snapshot.items', []),
         ]);
         if (! $response->successful()) {
             throw new \RuntimeException('Configured courier returned HTTP '.$response->status());

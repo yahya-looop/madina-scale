@@ -32,7 +32,7 @@ class SalesOrder extends Model
 {
     protected $fillable = [
         'order_number', 'status', 'channel', 'location_id', 'customer_id', 'b2b_account_id', 'b2b_quote_id', 'lead_id', 'source_type', 'source_id', 'promotion_id', 'promotion_code',
-        'customer_name', 'customer_email', 'customer_phone',
+        'customer_name', 'customer_email', 'customer_phone', 'delivery_address', 'recipient_alternative_phone',
         'currency', 'subtotal', 'discount_total', 'tax_total', 'grand_total', 'pricing_snapshot', 'credit_snapshot', 'payment_due_at',
         'notes', 'created_by', 'confirmed_at', 'cancelled_at', 'cancellation_reason',
         'payment_method', 'payment_status', 'payment_details',

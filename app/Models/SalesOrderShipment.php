@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class SalesOrderShipment extends Model
 {
-    protected $fillable = ['sales_order_id', 'provider', 'idempotency_key', 'provider_shipment_id', 'tracking_code', 'status', 'recipient_name', 'recipient_phone', 'recipient_address', 'cod_amount', 'provider_response', 'metadata', 'last_error', 'booked_at', 'delivered_at', 'created_by'];
+    protected $fillable = ['sales_order_id', 'provider', 'idempotency_key', 'provider_shipment_id', 'tracking_code', 'status', 'recipient_name', 'recipient_phone', 'alternative_phone', 'recipient_address', 'cod_amount', 'provider_response', 'metadata', 'last_error', 'booked_at', 'delivered_at', 'created_by'];
 
     protected function casts(): array
     {

@@ -94,7 +94,7 @@ class OrderRiskAndMessagingTest extends TestCase
 
     public function test_failed_shipment_replay_is_not_reported_as_success_and_does_not_send_booking_sms(): void
     {
-        $order = $this->makeOrder('01711111111', 'confirmed');
+        $order = $this->makeOrder('01711111111', 'fulfilled');
         $user = $this->shipmentManager($order);
         $shipment = SalesOrderShipment::query()->create([
             'sales_order_id' => $order->id,
@@ -124,7 +124,7 @@ class OrderRiskAndMessagingTest extends TestCase
 
     public function test_successful_shipment_replay_does_not_send_duplicate_booking_sms(): void
     {
-        $order = $this->makeOrder('01711111111', 'confirmed');
+        $order = $this->makeOrder('01711111111', 'fulfilled');
         $user = $this->shipmentManager($order);
         $shipment = SalesOrderShipment::query()->create([
             'sales_order_id' => $order->id,
@@ -182,7 +182,7 @@ class OrderRiskAndMessagingTest extends TestCase
             ],
         );
 
-        $order = $this->makeOrder('01711111111', 'confirmed');
+        $order = $this->makeOrder('01711111111', 'fulfilled');
         $user = $this->shipmentManager($order);
         $shipment = SalesOrderShipment::query()->create([
             'sales_order_id' => $order->id, 'provider' => 'steadfast',
@@ -209,7 +209,7 @@ class OrderRiskAndMessagingTest extends TestCase
     public function test_retry_validation_failure_restores_failed_status_and_audits_attempt(): void
     {
         config(['order_integrations.couriers.steadfast' => ['enabled' => false]]);
-        $order = $this->makeOrder('01711111111', 'confirmed');
+        $order = $this->makeOrder('01711111111', 'fulfilled');
         $user = $this->shipmentManager($order);
         $shipment = SalesOrderShipment::query()->create([
             'sales_order_id' => $order->id, 'provider' => 'steadfast',
@@ -231,7 +231,7 @@ class OrderRiskAndMessagingTest extends TestCase
 
     public function test_retry_rejects_non_failed_shipments_without_calling_courier(): void
     {
-        $order = $this->makeOrder('01711111111', 'confirmed');
+        $order = $this->makeOrder('01711111111', 'fulfilled');
         $user = $this->shipmentManager($order);
         $shipment = SalesOrderShipment::query()->create([
             'sales_order_id' => $order->id, 'provider' => 'steadfast',
@@ -288,6 +288,41 @@ class OrderRiskAndMessagingTest extends TestCase
         $this->assertDatabaseHas('sales_order_shipment_events', ['provider' => 'steadfast', 'event_id' => 'evt-100', 'outcome' => 'applied']);
         $this->assertDatabaseCount('sales_order_shipment_events', 2);
         $this->assertDatabaseHas('sales_order_shipment_events', ['provider' => 'steadfast', 'event_id' => 'evt-old', 'outcome' => 'ignored_transition']);
+    }
+
+    public function test_courier_pickup_marks_order_shipped_before_transit(): void
+    {
+        config(['order_integrations.webhook_secret' => 'test-webhook-secret']);
+        $order = $this->makeOrder('01711111111', 'fulfilled');
+        $shipment = SalesOrderShipment::query()->create([
+            'sales_order_id' => $order->id,
+            'provider' => 'steadfast',
+            'idempotency_key' => 'pickup-'.$order->id,
+            'provider_shipment_id' => 'CONS-PICKUP-'.$order->id,
+            'tracking_code' => 'TRACK-PICKUP-'.$order->id,
+            'status' => 'booked',
+            'recipient_name' => $order->customer_name,
+            'recipient_phone' => $order->customer_phone,
+            'recipient_address' => 'Dhaka, Bangladesh',
+            'cod_amount' => 100,
+        ]);
+
+        $this->withToken('test-webhook-secret')->postJson('/api/webhooks/couriers/steadfast', [
+            'tracking_code' => $shipment->tracking_code,
+            'status' => 'picked_up',
+            'event_id' => 'pickup-event-'.$order->id,
+        ])->assertOk()->assertJsonPath('data.status', 'shipped');
+
+        $this->assertDatabaseHas('sales_orders', ['id' => $order->id, 'status' => 'shipped']);
+        $this->assertDatabaseHas('sales_order_shipments', ['id' => $shipment->id, 'status' => 'shipped']);
+
+        $this->withToken('test-webhook-secret')->postJson('/api/webhooks/couriers/steadfast', [
+            'tracking_code' => $shipment->tracking_code,
+            'status' => 'in_transit',
+            'event_id' => 'transit-event-'.$order->id,
+        ])->assertOk()->assertJsonPath('data.status', 'in_transit');
+
+        $this->assertDatabaseHas('sales_orders', ['id' => $order->id, 'status' => 'in_transit']);
     }
 
     public function test_courier_webhook_rejects_missing_secret_and_unknown_provider(): void

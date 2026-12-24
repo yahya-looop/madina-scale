@@ -207,6 +207,43 @@ const loading = ref(false);
 const saving = ref(false);
 const error = ref('');
 const notice = ref('');
+
+type OrderToastKind = 'success' | 'error' | 'warning' | 'info';
+interface OrderToast {
+    id: number;
+    kind: OrderToastKind;
+    title: string;
+    message: string;
+}
+const orderToasts = ref<OrderToast[]>([]);
+let lifecycleRefreshTimer: ReturnType<typeof setInterval> | null = null;
+let toastSequence = 0;
+const toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
+function dismissOrderToast(id: number) {
+    orderToasts.value = orderToasts.value.filter((toast) => toast.id !== id);
+    const timer = toastTimers.get(id);
+    if (timer) clearTimeout(timer);
+    toastTimers.delete(id);
+}
+function pushOrderToast(kind: OrderToastKind, message: string) {
+    const cleanMessage = String(message || '').trim();
+    if (!cleanMessage) return;
+    const id = ++toastSequence;
+    const title = kind === 'success' ? 'Successful' : kind === 'error' ? 'Something went wrong' : kind === 'warning' ? 'Attention' : 'Information';
+    orderToasts.value = [...orderToasts.value.slice(-3), { id, kind, title, message: cleanMessage }];
+    const timer = setTimeout(() => dismissOrderToast(id), 5200);
+    toastTimers.set(id, timer);
+}
+watch(notice, (message) => {
+    if (!message) return;
+    pushOrderToast('success', message);
+    notice.value = '';
+}, { flush: 'sync' });
+watch(error, (message) => {
+    if (!message) return;
+    pushOrderToast('error', message);
+    error.value = '';
+}, { flush: 'sync' });
 const search = ref('');
 const status = ref('all');
 const channel = ref('all');
@@ -320,8 +357,11 @@ const cancelReason = ref('');
 const fulfillmentQuantities = ref<Record<number, string>>({});
 const fulfillmentNotes = ref('');
 const courierProvider = ref('steadfast');
+const courierRecipientName = ref('');
+const courierRecipientPhone = ref('');
 const courierAddress = ref('');
 const courierCod = ref('');
+const courierDeliveryArea = ref('');
 const manualCourierMode = ref(false);
 const manualTrackingCode = ref('');
 const manualCourierReason = ref('');
@@ -444,6 +484,20 @@ const lifecycleIndex = computed(() => {
         returned: 6, cancelled: -1,
     };
     return ranks[current] ?? -1;
+});
+
+const hasActiveCourierShipment = computed(() =>
+    (detail.value?.shipments || []).some((shipment: any) =>
+        !['failed', 'cancelled', 'returned'].includes(String(shipment.status || '').toLowerCase()),
+    ),
+);
+const nextStageAction = computed(() => {
+    const current = detail.value?.status;
+    if (current === 'pending') return { label: 'Confirm order', icon: 'check-circle', kind: 'confirm' };
+    if (current === 'confirmed') return { label: 'Send to Processing', icon: 'arrow-right-circle', kind: 'process' };
+    if (current === 'processing' || current === 'partially_fulfilled') return { label: 'Ready for Courier', icon: 'package-check', kind: 'fulfill' };
+    if (current === 'fulfilled' && !hasActiveCourierShipment.value) return { label: 'Shipped', icon: 'truck', kind: 'ship' };
+    return null;
 });
 const availableDeliveryStatuses = computed(() => {
     const transitions: Record<string, Array<{ value: string; label: string }>> = {
@@ -798,6 +852,23 @@ async function createOrder() {
         saving.value = false;
     }
 }
+async function refreshOpenOrderLifecycle() {
+    const orderId = detail.value?.id;
+    if (!orderId || detailLoading.value || saving.value || confirmingOrderId.value !== null) return;
+    try {
+        const payload = await api(`/api/v1/backend/orders/${orderId}`);
+        if (detail.value?.id !== orderId) return;
+        const previousStatus = detail.value.status;
+        detail.value = payload.data;
+        if (previousStatus !== payload.data.status) {
+            void load(page.value);
+            pushOrderToast('info', `Order status updated to ${String(payload.data.status).replace(/_/g, ' ')}.`);
+        }
+    } catch {
+        // Keep the current modal usable during temporary network failures.
+    }
+}
+
 async function openDetail(order: Order) {
     detailLoading.value = true;
     error.value = '';
@@ -810,9 +881,32 @@ async function openDetail(order: Order) {
         deliveryStatusTarget.value = '';
         deliveryStatusReason.value = '';
         prepareSettlementDrafts(detail.value);
+        const existingShipment = payload.data.shipments?.[0];
+        courierRecipientName.value =
+            existingShipment?.recipient_name ||
+            payload.data.customer?.name ||
+            payload.data.customer_name ||
+            '';
+        courierRecipientPhone.value =
+            existingShipment?.recipient_phone ||
+            payload.data.customer?.phone ||
+            payload.data.customer_phone ||
+            '';
         courierAddress.value =
-            payload.data.shipments?.[0]?.recipient_address || '';
-        courierCod.value = String(payload.data.grand_total ?? '0');
+            existingShipment?.recipient_address ||
+            courierAddressFromOrder(payload.data);
+        courierProvider.value =
+            existingShipment?.provider ||
+            courierProviderFromOrder(payload.data);
+        courierCod.value =
+            existingShipment?.cod_amount != null
+                ? String(existingShipment.cod_amount)
+                : courierCodFromOrder(payload.data);
+        courierDeliveryArea.value = String(
+            payload.data.delivery_quote_snapshot?.delivery_area_id ||
+            payload.data.delivery_quote_snapshot?.area_id ||
+            '',
+        );
         manualCourierMode.value = false; manualTrackingCode.value = ''; manualCourierReason.value = '';
         smsEvent.value =
             payload.data.status === 'fulfilled'
@@ -860,40 +954,83 @@ async function confirmSelectedOrder() {
 async function fulfillOrder() {
     const order = detail.value;
     if (!order || saving.value) return;
+    // Quantities are derived from the secured order snapshot and remaining
+    // fulfillment ledger. Operators never re-enter quantities manually.
     const items = (order.items || [])
-        .map((item) => ({
-            sales_order_item_id: item.id,
-            quantity: Number(fulfillmentQuantities.value[item.id] || 0),
-        }))
+        .map((item) => {
+            const remaining = Number(
+                item.remaining_quantity ??
+                Math.max(0, Number(item.quantity || 0) - Number(item.fulfilled_quantity || 0)),
+            );
+            return { sales_order_item_id: item.id, quantity: remaining };
+        })
         .filter((item) => Number.isFinite(item.quantity) && item.quantity > 0);
     if (!items.length) {
-        error.value = 'Enter a fulfillment quantity for at least one item.';
+        error.value = 'There are no remaining quantities to prepare for this order.';
         return;
     }
     saving.value = true;
     error.value = '';
     try {
-        const payload = await api(
-            `/api/v1/backend/orders/${order.id}/fulfill`,
-            {
-                method: 'POST',
-                body: JSON.stringify({
-                    idempotency_key: crypto.randomUUID(),
-                    notes: fulfillmentNotes.value.trim() || null,
-                    items,
-                }),
-            },
-        );
-        notice.value = payload.message;
+        const payload = await api(`/api/v1/backend/orders/${order.id}/fulfill`, {
+            method: 'POST',
+            body: JSON.stringify({
+                idempotency_key: crypto.randomUUID(),
+                notes: 'Automatically fulfilled using the ordered quantities.',
+                items,
+            }),
+        });
+        notice.value = payload.message || 'All remaining order quantities are prepared. Order is Ready for Courier.';
         fulfillmentNotes.value = '';
         fulfillmentQuantities.value = {};
         await load(page.value);
         await openDetail(order);
     } catch (e) {
-        error.value =
-            e instanceof Error ? e.message : 'Unable to record fulfillment.';
+        error.value = e instanceof Error ? e.message : 'Unable to prepare all order items.';
     } finally {
         saving.value = false;
+    }
+}
+
+async function processOrder() {
+    const order = detail.value;
+    if (!order || order.status !== 'confirmed' || saving.value) return;
+    saving.value = true;
+    error.value = '';
+    try {
+        const payload = await api(`/api/v1/backend/orders/${order.id}/process`, {
+            method: 'POST',
+            body: '{}',
+        });
+        notice.value = payload.message || 'Order moved to Processing.';
+        await load(page.value);
+        await openDetail(order);
+    } catch (e) {
+        error.value = e instanceof Error ? e.message : 'Unable to move order to Processing.';
+    } finally {
+        saving.value = false;
+    }
+}
+
+async function advanceOrderStage() {
+    const action = nextStageAction.value;
+    const order = detail.value;
+    if (!action || !order || saving.value) return;
+    if (action.kind === 'confirm') {
+        confirmOrder(order);
+        return;
+    }
+    if (action.kind === 'process') {
+        await processOrder();
+        return;
+    }
+    if (action.kind === 'fulfill') {
+        await fulfillOrder();
+        return;
+    }
+    if (action.kind === 'ship') {
+        if (manualCourierMode.value) await manualBookCourier();
+        else await bookCourier();
     }
 }
 async function refreshCustomerCourierHistory(refreshProviders = false, showNotice = false) {
@@ -1017,11 +1154,60 @@ async function requestPhoneOtp() {
             e instanceof Error ? e.message : 'Unable to verify customer phone.';
     }
 }
+function courierAddressFromOrder(order: any): string {
+    const customer = order?.customer || {};
+    const quote = order?.delivery_quote_snapshot || {};
+    const quoteAddress = quote?.recipient_address || quote?.address || quote?.delivery_address || '';
+    const parts = [
+        customer.address_line,
+        customer.area,
+        customer.district,
+        customer.division,
+        customer.postal_code,
+    ].map((value) => String(value || '').trim()).filter(Boolean);
+    return String(quoteAddress || parts.join(', ')).trim();
+}
+function courierProviderFromOrder(order: any): string {
+    const candidate = String(
+        order?.assigned_courier_code ||
+        order?.customer_preferred_courier_code ||
+        order?.system_recommended_courier_code ||
+        'steadfast',
+    ).toLowerCase().replace(/[^a-z]/g, '');
+    if (candidate.includes('steadfast')) return 'steadfast';
+    if (candidate.includes('redx')) return 'redx';
+    if (candidate.includes('pathao')) return 'pathao';
+    if (candidate.includes('carrybee')) return 'carrybee';
+    if (candidate === 'custom') return 'custom';
+    return 'steadfast';
+}
+function courierCodFromOrder(order: any): string {
+    // The detail endpoint calculates this from recorded payment allocations.
+    // balance_due already reflects advance/partial payments and grand_total
+    // already includes the saved delivery charge (including any free-delivery rule).
+    if (order?.balance_due != null) {
+        return String(Number(order.balance_due || 0).toFixed(2));
+    }
+    const paymentStatus = String(order?.payment_status || '').toLowerCase();
+    const paid = ['paid', 'fully_paid', 'settled', 'completed'].includes(paymentStatus);
+    return paid ? '0' : String(Number(order?.grand_total || 0).toFixed(2));
+}
 async function bookCourier() {
     const order = detail.value;
     if (!order || saving.value) return;
-    if (courierAddress.value.trim().length < 8) {
-        error.value = 'Enter the complete recipient address.';
+    if (courierRecipientName.value.trim().length < 2 ||
+        courierRecipientPhone.value.trim().length < 8 ||
+        courierAddress.value.trim().length < 8) {
+        error.value = 'Check the recipient name, mobile number and complete delivery address before booking.';
+        return;
+    }
+    const codAmount = Number(courierCod.value || 0);
+    if (!Number.isFinite(codAmount) || codAmount < 0 || codAmount > Number(order.grand_total || 0)) {
+        error.value = 'COD amount must be between BDT 0 and the order grand total.';
+        return;
+    }
+    if (courierProvider.value === 'redx' && Number(courierDeliveryArea.value) < 1) {
+        error.value = 'Enter the REDX delivery area ID from your merchant area list.';
         return;
     }
     saving.value = true;
@@ -1034,8 +1220,13 @@ async function bookCourier() {
                 body: JSON.stringify({
                     provider: courierProvider.value,
                     idempotency_key: crypto.randomUUID(),
+                    recipient_name: courierRecipientName.value.trim(),
+                    recipient_phone: courierRecipientPhone.value.trim(),
                     recipient_address: courierAddress.value.trim(),
                     cod_amount: Number(courierCod.value || 0),
+                    ...(courierProvider.value === 'redx' && courierDeliveryArea.value
+                        ? { delivery_area: Number(courierDeliveryArea.value) }
+                        : {}),
                 }),
             },
         );
@@ -1169,6 +1360,9 @@ watch([status, channel, search], () => {
 onMounted(async () => {
     document.addEventListener('keydown', trapOrderDialogTab);
     void load(1);
+    lifecycleRefreshTimer = setInterval(() => {
+        if (detail.value) void refreshOpenOrderLifecycle();
+    }, 15000);
     const params = new URLSearchParams(window.location.search);
     if (params.get('create') !== '1' || !params.get('customer_id')) return;
 
@@ -1216,6 +1410,12 @@ onMounted(async () => {
     window.history.replaceState({}, '', window.location.pathname);
 });
 onBeforeUnmount(() => {
+    if (lifecycleRefreshTimer) {
+        clearInterval(lifecycleRefreshTimer);
+        lifecycleRefreshTimer = null;
+    }
+    toastTimers.forEach((timer) => clearTimeout(timer));
+    toastTimers.clear();
     if (typeof document !== 'undefined') {
         document.removeEventListener('keydown', trapOrderDialogTab);
         document.body.style.overflow = previousBodyOverflow;
@@ -1252,18 +1452,6 @@ onBeforeUnmount(() => {
                     <Icon name="plus" :size="17" /> Create order
                 </button>
             </header>
-            <div v-if="notice" class="orders-notice" role="status">
-                <Icon name="check-circle" :size="18" /><span>{{ notice }}</span
-                ><button @click="notice = ''" aria-label="Dismiss notice">
-                    ×
-                </button>
-            </div>
-            <div v-if="error" class="orders-error" role="alert">
-                <Icon name="alert-circle" :size="18" /><span>{{ error }}</span
-                ><button @click="error = ''" aria-label="Dismiss error">
-                    ×
-                </button>
-            </div>
             <section
                 class="orders-metrics"
                 aria-label="Order performance overview"
@@ -1549,14 +1737,17 @@ onBeforeUnmount(() => {
                             </button>
                         </header>
 
-                        <div class="orders-dialog-body orders-create-body">
-                            <section class="orders-create-section">
+                        <main
+                            class="orders-dialog-body orders-create-body"
+                            aria-label="Create order workspace"
+                        >
+                            <section class="orders-create-section" aria-labelledby="create-customer-section-title">
                                 <div class="orders-create-section-title">
                                     <span class="orders-create-section-icon"
                                         ><Icon name="user-round" :size="17"
                                     /></span>
                                     <div>
-                                        <h3>Customer & destination</h3>
+                                        <h3 id="create-customer-section-title">Customer & destination</h3>
                                         <p>
                                             Where the order will be fulfilled
                                             and who it belongs to.
@@ -1589,18 +1780,16 @@ onBeforeUnmount(() => {
                                     <div
                                         class="orders-form-wide customer-picker"
                                     >
-                                        <label>
-                                            <span
-                                                ><Icon
-                                                    name="search"
-                                                    :size="13"
-                                                />
-                                                Find existing customer</span
-                                            >
+                                        <div class="orders-customer-search-field">
+                                            <span class="orders-field-label">
+                                                <Icon name="search" :size="13" />
+                                                Find existing customer
+                                            </span>
                                             <div class="customer-search-row">
                                                 <input
                                                     v-model="customerSearch"
                                                     type="search"
+                                                    aria-label="Search existing customers by name, phone, email or customer code"
                                                     placeholder="Search by name, phone, email or customer code"
                                                     @keydown.enter.prevent="
                                                         searchCustomers
@@ -1627,7 +1816,7 @@ onBeforeUnmount(() => {
                                                     }}
                                                 </button>
                                             </div>
-                                        </label>
+                                        </div>
                                         <div
                                             v-if="
                                                 customerPickerOpen &&
@@ -1790,13 +1979,14 @@ onBeforeUnmount(() => {
 
                             <section
                                 class="orders-create-section orders-create-products"
+                                aria-labelledby="create-items-section-title"
                             >
                                 <div class="orders-create-section-title">
                                     <span class="orders-create-section-icon"
                                         ><Icon name="package" :size="17"
                                     /></span>
                                     <div>
-                                        <h3>Order items</h3>
+                                        <h3 id="create-items-section-title">Order items</h3>
                                         <p>
                                             Browse products in this location
                                             inventory, including out-of-stock
@@ -2090,7 +2280,7 @@ onBeforeUnmount(() => {
                                     <strong>{{ currency(subtotal) }}</strong>
                                 </div>
                             </section>
-                        </div>
+                        </main>
 
                         <footer
                             class="orders-dialog-footer orders-create-footer"
@@ -2368,28 +2558,9 @@ onBeforeUnmount(() => {
                                     <span><Icon name="refresh-cw" :size="13" /> Updated {{ detail.updated_at ? date(detail.updated_at) : '—' }}</span>
                                 </div>
 
-                                <div v-if="availableDeliveryStatuses.length && detail.shipments?.length" class="orders-delivery-transition">
-                                    <div class="orders-delivery-transition-copy">
-                                        <strong>Update delivery milestone</strong>
-                                        <span>Use this for a manually verified courier update. Provider webhooks can also update the timeline automatically.</span>
-                                    </div>
-                                    <div class="orders-delivery-transition-controls">
-                                        <label>
-                                            <span>Next status</span>
-                                            <select v-model="deliveryStatusTarget">
-                                                <option value="">Choose verified status</option>
-                                                <option v-for="option in availableDeliveryStatuses" :key="option.value" :value="option.value">{{ option.label }}</option>
-                                            </select>
-                                        </label>
-                                        <label v-if="['returned', 'delivery_failed'].includes(deliveryStatusTarget)">
-                                            <span>Reason <em>Required</em></span>
-                                            <input v-model="deliveryStatusReason" maxlength="1000" placeholder="Explain the delivery exception…" @keydown.stop />
-                                        </label>
-                                        <button type="button" class="orders-primary" :disabled="deliveryStatusSaving || !deliveryStatusTarget || (['returned', 'delivery_failed'].includes(deliveryStatusTarget) && deliveryStatusReason.trim().length < 5)" @click.stop="transitionDeliveryStatus">
-                                            <Icon :name="deliveryStatusSaving ? 'loader-circle' : 'arrow-right-circle'" :size="15" />
-                                            {{ deliveryStatusSaving ? 'Updating…' : 'Update status' }}
-                                        </button>
-                                    </div>
+                                <div v-if="detail.shipments?.length && ['fulfilled', 'shipped', 'in_transit', 'at_courier'].includes(detail.status)" class="orders-lifecycle-note is-muted">
+                                    <Icon name="radio-tower" :size="15" />
+                                    <span>Shipped, In Transit, At Courier and Delivered are synchronized from the courier partner's verified tracking events.</span>
                                 </div>
                                 <div v-else-if="['fulfilled', 'partially_fulfilled'].includes(detail.status) && !detail.shipments?.length" class="orders-lifecycle-note is-muted">
                                     <Icon name="truck" :size="15" />
@@ -2921,95 +3092,29 @@ onBeforeUnmount(() => {
                             </section>
 
                             <section
-                                v-if="
-                                    [
-                                        'confirmed',
-                                        'processing',
-                                        'partially_fulfilled',
-                                    ].includes(detail.status)
-                                "
+                                v-if="['processing', 'partially_fulfilled', 'fulfilled'].includes(detail.status)"
                                 class="orders-detail-card orders-fulfillment orders-detail-action-card"
                             >
                                 <div class="orders-section-heading">
-                                    <span class="orders-section-icon"
-                                        ><Icon name="truck" :size="17"
-                                    /></span>
+                                    <span class="orders-section-icon"><Icon name="package-check" :size="17" /></span>
                                     <div>
-                                        <h3>Prepare & hand over items</h3>
-                                        <p>
-                                            Records quantities packed/handed
-                                            over and updates stock. Courier
-                                            delivery is tracked separately.
-                                        </p>
+                                        <h3>Automatic item preparation</h3>
+                                        <p>Order quantities are read directly from the order. When you advance to Ready for Courier, the system automatically prepares every remaining unit and updates inventory and the stock ledger.</p>
                                     </div>
                                 </div>
-                                <div
-                                    v-for="item in detail.items || []"
-                                    :key="`fulfill-${item.id}`"
-                                    class="orders-fulfillment-line"
-                                >
-                                    <div>
-                                        <strong
-                                            >{{ item.product_name
-                                            }}{{
-                                                item.variant_name
-                                                    ? ` · ${item.variant_name}`
-                                                    : ''
-                                            }}</strong
-                                        ><small
-                                            >Remaining:
-                                            {{
-                                                item.remaining_quantity ??
-                                                item.quantity
-                                            }}</small
-                                        >
-                                    </div>
-                                    <label
-                                        >Fulfill now<input
-                                            v-model="
-                                                fulfillmentQuantities[item.id]
-                                            "
-                                            type="number"
-                                            min="0"
-                                            :max="
-                                                Number(
-                                                    item.remaining_quantity ??
-                                                        item.quantity,
-                                                )
-                                            "
-                                            step="0.0001"
-                                            :placeholder="
-                                                String(
-                                                    item.remaining_quantity ??
-                                                        item.quantity,
-                                                )
-                                            "
-                                            :disabled="
-                                                Number(
-                                                    item.remaining_quantity ??
-                                                        item.quantity,
-                                                ) <= 0
-                                            "
-                                    /></label>
+                                <div class="orders-fulfillment-summary">
+                                    <article v-for="item in detail.items || []" :key="`auto-fulfill-${item.id}`" class="orders-fulfillment-summary-line">
+                                        <div>
+                                            <strong>{{ item.product_name }}{{ item.variant_name ? ` · ${item.variant_name}` : '' }}</strong>
+                                            <small>Ordered {{ Number(item.quantity || 0).toLocaleString() }} · Prepared {{ Number(item.fulfilled_quantity || 0).toLocaleString() }} · Remaining {{ Number(item.remaining_quantity ?? Math.max(0, Number(item.quantity || 0) - Number(item.fulfilled_quantity || 0))).toLocaleString() }}</small>
+                                        </div>
+                                        <span class="orders-fulfillment-quantity">{{ Number(item.quantity || 0).toLocaleString() }} pcs</span>
+                                    </article>
                                 </div>
-                                <label class="orders-fulfillment-notes"
-                                    >Fulfillment notes<textarea
-                                        v-model="fulfillmentNotes"
-                                        rows="2"
-                                        maxlength="2000"
-                                        placeholder="Packing reference, handover details, or notes…"
-                                    /></label
-                                ><button
-                                    class="orders-primary"
-                                    :disabled="saving"
-                                    @click="fulfillOrder"
-                                >
-                                    <Icon name="check-circle" :size="16" />{{
-                                        saving
-                                            ? 'Recording…'
-                                            : 'Record handover & update stock'
-                                    }}
-                                </button>
+                                <div v-if="detail.status === 'fulfilled'" class="orders-lifecycle-note">
+                                    <Icon name="check-circle-2" :size="15" />
+                                    <span>All ordered quantities have been prepared. The next action is courier dispatch.</span>
+                                </div>
                             </section>
 
                             <div class="orders-detail-grid">
@@ -3313,15 +3418,7 @@ onBeforeUnmount(() => {
                             </section>
 
                             <section
-                                v-if="
-                                    [
-                                        'confirmed',
-                                        'processing',
-                                        'partially_fulfilled',
-                                        'fulfilled',
-                                    ].includes(detail.status) ||
-                                    (detail.shipments || []).length
-                                "
+                                v-if="detail.status === 'fulfilled' || (detail.shipments || []).length"
                                 class="orders-detail-card orders-fulfillment orders-detail-action-card"
                             >
                                 <div class="orders-section-heading">
@@ -3371,6 +3468,27 @@ onBeforeUnmount(() => {
                                             </select></label
                                         ><label
                                             ><span
+                                                ><Icon name="user-round" :size="12" />
+                                                Recipient name</span
+                                            ><input
+                                                v-model="courierRecipientName"
+                                                maxlength="160"
+                                                autocomplete="name"
+                                                placeholder="Customer name"
+                                            /></label
+                                        ><label
+                                            ><span
+                                                ><Icon name="phone" :size="12" />
+                                                Recipient mobile number</span
+                                            ><input
+                                                v-model="courierRecipientPhone"
+                                                maxlength="40"
+                                                inputmode="tel"
+                                                autocomplete="tel"
+                                                placeholder="+8801XXXXXXXXX"
+                                            /></label
+                                        ><label class="orders-form-wide"
+                                            ><span
                                                 ><Icon
                                                     name="map-pin"
                                                     :size="12"
@@ -3382,30 +3500,39 @@ onBeforeUnmount(() => {
                                                 maxlength="500"
                                                 placeholder="House, road, area, district"
                                             /></label
+                                        ><label v-if="courierProvider === 'redx'"
+                                            ><span>REDX delivery area ID</span
+                                            ><input
+                                                v-model="courierDeliveryArea"
+                                                type="number"
+                                                min="1"
+                                                step="1"
+                                                placeholder="Required by REDX"
+                                            /></label
                                         ><label
                                             ><span
                                                 ><Icon
                                                     name="wallet"
                                                     :size="12"
                                                 />
-                                                Cash on delivery amount
-                                                (BDT)</span
+                                                Cash on delivery amount (BDT)</span
                                             ><input
                                                 v-model="courierCod"
                                                 type="number"
                                                 min="0"
-                                                :max="
-                                                    Number(detail.grand_total)
-                                                "
+                                                :max="Number(detail.grand_total)"
                                                 step="0.01"
-                                        /></label>
+                                            /><small class="orders-courier-cod-help">
+                                                Order total {{ currency(detail.grand_total || 0) }} · Delivery charge {{ currency(detail.delivery_charge || 0) }} · Paid {{ currency(detail.paid_amount || 0) }}.
+                                                COD defaults to the outstanding balance {{ currency(detail.balance_due ?? detail.grand_total ?? 0) }}. Edit if needed.
+                                            </small></label>
                                         <div class="orders-courier-checklist">
                                             <span
                                                 ><Icon
                                                     name="check-circle-2"
                                                     :size="13"
                                                 />
-                                                Recipient address required</span
+                                                {{ courierRecipientName.trim() ? 'Recipient name ready' : 'Recipient name required' }}</span
                                             ><span
                                                 ><Icon
                                                     name="banknote"
@@ -3420,8 +3547,7 @@ onBeforeUnmount(() => {
                                                     name="key-round"
                                                     :size="13"
                                                 />
-                                                Provider credentials
-                                                required</span
+                                                {{ courierRecipientPhone.trim() ? 'Mobile number ready' : 'Mobile number required' }}</span
                                             >
                                         </div>
                                         <button type="button" class="orders-secondary" @click="manualCourierMode = !manualCourierMode">
@@ -3430,34 +3556,11 @@ onBeforeUnmount(() => {
                                         <div v-if="manualCourierMode" class="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
                                             <label><span>Manual tracking / consignment reference</span><input v-model="manualTrackingCode" maxlength="160" placeholder="Courier reference number" /></label>
                                             <label><span>Manual booking reason</span><textarea v-model="manualCourierReason" rows="2" maxlength="1000" placeholder="Provider portal booking, courier unavailable, etc." /></label>
-                                            <button class="orders-primary" :disabled="saving || !detail.customer_phone || manualTrackingCode.trim().length < 4 || manualCourierReason.trim().length < 10 || courierAddress.trim().length < 8" @click="manualBookCourier">Record manual booking</button>
                                             <small>Manual booking is audited and does not call a courier API. Verify the consignment in the courier portal first.</small>
                                         </div>
-                                        <button
-                                            v-if="!manualCourierMode"
-                                            class="orders-primary"
-                                            :disabled="
-                                                saving ||
-                                                courierAddress.trim().length <
-                                                    8 ||
-                                                !detail.customer_phone
-                                            "
-                                            @click="bookCourier"
-                                        >
-                                            <Icon name="send" :size="15" />
-                                            {{
-                                                saving
-                                                    ? 'Submitting booking…'
-                                                    : 'Submit shipment booking'
-                                            }}</button
-                                        ><small
-                                            >Booking response, tracking ID and
-                                            provider errors appear in shipment
-                                            records below. This UI does not
-                                            imply an API is live until
-                                            credentials and provider integration
-                                            are configured.</small
-                                        >
+                                        <small class="orders-courier-cod-help">
+                                            The single order action below sends this prepared shipment request. The order becomes Shipped only after the courier confirms pickup.
+                                        </small>
                                     </div>
                                     <div class="orders-shipment-list">
                                         <article
@@ -3906,57 +4009,40 @@ onBeforeUnmount(() => {
                                 </div>
                             </section>
                         </main>
-                        <footer
-                            class="orders-dialog-footer orders-detail-footer"
-                        >
-                            <span
-                                >Order #{{ detail?.id ?? '—' }} · Data is loaded
-                                from the secured order record.</span
-                            >
+                        <footer class="orders-dialog-footer orders-detail-footer">
+                            <span>Order #{{ detail?.id ?? '—' }} · Status changes follow the order lifecycle.</span>
                             <div>
                                 <button
-                                    v-if="detail?.status === 'pending'"
-                                    class="orders-primary"
-                                    :disabled="
-                                        saving ||
-                                        confirmingOrderId === detail.id
-                                    "
-                                    @click="confirmOrder(detail)"
+                                    v-if="nextStageAction"
+                                    class="orders-primary orders-next-stage-button"
+                                    type="button"
+                                    :disabled="saving || detailLoading || (nextStageAction.kind === 'ship' && hasActiveCourierShipment)"
+                                    @click="advanceOrderStage"
                                 >
-                                    <Icon name="check" :size="15" />
-                                    {{
-                                        confirmingOrderId === detail.id
-                                            ? 'Confirming…'
-                                            : 'Confirm order'
-                                    }}</button
-                                ><button
-                                    v-if="
-                                        detail &&
-                                        ['pending', 'confirmed'].includes(
-                                            detail.status,
-                                        )
-                                    "
-                                    class="orders-danger"
-                                    @click="
-                                        cancelTarget = detail;
-                                        cancelReason = '';
-                                    "
-                                >
-                                    <Icon name="x" :size="15" /> Cancel order</button
-                                ><button
-                                    class="orders-secondary"
-                                    @click="detail = null"
-                                >
-                                    Close details
+                                    <Icon :name="saving ? 'loader-circle' : nextStageAction.icon" :size="16" />
+                                    {{ saving ? 'Updating…' : nextStageAction.label }}
                                 </button>
+                                <span v-else-if="detail?.status === 'fulfilled' && hasActiveCourierShipment" class="orders-awaiting-courier">
+                                    <Icon name="clock-3" :size="14" /> Waiting for courier pickup
+                                </span>
+                                <button
+                                    v-if="detail && ['pending', 'confirmed'].includes(detail.status)"
+                                    class="orders-danger"
+                                    type="button"
+                                    @click="cancelTarget = detail; cancelReason = ''"
+                                >
+                                    <Icon name="x" :size="15" /> Cancel order
+                                </button>
+                                <button class="orders-secondary" type="button" @click="detail = null">Close details</button>
                             </div>
                         </footer>
                     </section>
                 </div>
             </Teleport>
+            <Teleport to="body">
             <div
                 v-if="cancelTarget"
-                class="orders-overlay"
+                class="orders-overlay orders-cancel-overlay"
                 @click.self="cancelTarget = null"
                 @keydown.esc="cancelTarget = null"
             >
@@ -4021,6 +4107,8 @@ onBeforeUnmount(() => {
                     </footer>
                 </section>
             </div>
+            </Teleport>
+            <Teleport to="body">
             <div
                 v-if="confirmTarget"
                 class="orders-overlay orders-confirm-overlay"
@@ -4111,6 +4199,7 @@ onBeforeUnmount(() => {
                     </footer>
                 </section>
             </div>
+            </Teleport>
         </section>
     </ErpLayout>
 
@@ -4184,6 +4273,31 @@ onBeforeUnmount(() => {
                         </footer>
                     </section>
                 </div>
+            </Teleport>
+
+            <Teleport to="body">
+                <section class="orders-global-toast-stack" aria-label="Order notifications" aria-live="polite" aria-relevant="additions">
+                    <TransitionGroup name="orders-toast">
+                        <article
+                            v-for="toast in orderToasts"
+                            :key="toast.id"
+                            class="orders-global-toast"
+                            :class="`is-${toast.kind}`"
+                            role="status"
+                        >
+                            <span class="orders-global-toast-icon">
+                                <Icon :name="toast.kind === 'success' ? 'check-circle-2' : toast.kind === 'error' ? 'alert-circle' : toast.kind === 'warning' ? 'alert-triangle' : 'info'" :size="19" />
+                            </span>
+                            <div class="orders-global-toast-copy">
+                                <strong>{{ toast.title }}</strong>
+                                <p>{{ toast.message }}</p>
+                            </div>
+                            <button type="button" aria-label="Dismiss notification" @click="dismissOrderToast(toast.id)">
+                                <Icon name="x" :size="16" />
+                            </button>
+                        </article>
+                    </TransitionGroup>
+                </section>
             </Teleport>
 </template>
 
@@ -4557,8 +4671,7 @@ onBeforeUnmount(() => {
 .orders-overlay {
     position: fixed;
     inset: 0;
-    z-index: 1000;
-    display: flex;
+display: flex;
     align-items: center;
     justify-content: center;
     padding: 18px;
@@ -5287,9 +5400,7 @@ onBeforeUnmount(() => {
     border-color: var(--orders-primary-color);
     color: var(--orders-primary-color);
 }
-.orders-overlay {
-    z-index: 1200;
-    padding: 22px;
+.orders-overlay {padding: 22px;
     background: rgb(15 23 42 / 58%);
     backdrop-filter: blur(7px);
 }
@@ -6690,8 +6801,7 @@ body:has(.orders-detail-overlay) {
 .orders-overlay.orders-detail-overlay {
     position: fixed !important;
     inset: 0 !important;
-    z-index: 2147483647 !important;
-    isolation: isolate;
+isolation: isolate;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
@@ -7449,9 +7559,7 @@ body:has(.orders-detail-overlay) {
 }
 
 /* Create Order modal — aligned with the Order Details visual system */
-.orders-create-overlay {
-    z-index: 1250;
-    display: flex;
+.orders-create-overlay {display: flex;
     align-items: center;
     justify-content: center;
     padding: clamp(10px, 2.2vw, 28px);
@@ -8736,9 +8844,7 @@ body:has(.orders-detail-overlay) {
 @media (max-width:700px) { .orders-history-list article { flex-direction:column; } }
 
 /* Order modal, confirmation and alert visual refinement. */
-.orders-overlay {
-    z-index: 1400;
-    padding: clamp(12px, 2.4vw, 28px);
+.orders-overlay {padding: clamp(12px, 2.4vw, 28px);
     background: rgb(8 15 30 / 58%);
     backdrop-filter: blur(12px) saturate(125%);
     -webkit-backdrop-filter: blur(12px) saturate(125%);
@@ -9087,9 +9193,7 @@ body:has(.orders-detail-overlay) {
 
 /* Unified Order Workspace modal system — consistent across details, create,
    confirmation, cancellation and secure input dialogs. */
-.orders-overlay {
-    z-index: 1200;
-    padding: clamp(12px, 2.4vw, 34px);
+.orders-overlay {padding: clamp(12px, 2.4vw, 34px);
     background: rgb(9 18 32 / 62%);
     backdrop-filter: blur(10px) saturate(125%);
     -webkit-backdrop-filter: blur(10px) saturate(125%);
@@ -10983,6 +11087,768 @@ body:has(.orders-detail-overlay) {
     .orders-overlay.orders-detail-overlay .orders-detail-footer > div button {
         grid-column: 1 / -1;
     }
+}
+
+
+/* --------------------------------------------------------------------------
+   Create Order Workspace — aligned with the Order Details modal system
+   Semantic main/section structure, independent scroll region and responsive
+   content flow. Kept last to override legacy create-modal declarations.
+   -------------------------------------------------------------------------- */
+.orders-overlay.orders-create-overlay {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: clamp(10px, 2vw, 28px);
+}
+
+.orders-overlay.orders-create-overlay > .orders-dialog.orders-create-dialog {
+    display: flex !important;
+    flex-direction: column !important;
+    width: min(1160px, calc(100vw - 48px)) !important;
+    max-width: 1160px !important;
+    height: min(94dvh, 1080px) !important;
+    max-height: 94dvh !important;
+    min-height: 0 !important;
+    margin: auto;
+    overflow: hidden !important;
+    border: 1px solid #e2e9e6;
+    border-radius: 22px;
+    background: #f6f8f7 !important;
+    color: #182b24;
+    box-shadow: 0 32px 100px rgb(10 25 20 / 28%);
+}
+
+.orders-overlay.orders-create-overlay .orders-create-head {
+    position: relative !important;
+    inset: auto !important;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: 0 0 auto !important;
+    gap: 18px;
+    min-width: 0;
+    padding: 20px clamp(18px, 2.4vw, 28px);
+    border-bottom: 1px solid #e7ece9;
+    background: #fff !important;
+}
+
+.orders-overlay.orders-create-overlay .orders-create-heading {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+}
+
+.orders-overlay.orders-create-overlay .orders-create-heading > div {
+    min-width: 0;
+}
+
+.orders-overlay.orders-create-overlay .orders-create-head h2 {
+    margin: 4px 0 5px;
+    color: #172b23;
+    font-size: clamp(21px, 2vw, 27px);
+    font-weight: 780;
+    line-height: 1.2;
+    letter-spacing: -.04em;
+}
+
+.orders-overlay.orders-create-overlay .orders-create-head p {
+    margin: 0;
+    color: #66756e;
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+.orders-overlay.orders-create-overlay .orders-create-body {
+    position: relative;
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-flow: row;
+    grid-auto-rows: max-content;
+    align-content: start;
+    align-items: stretch;
+    justify-items: stretch;
+    flex: 1 1 auto !important;
+    width: 100%;
+    min-width: 0;
+    min-height: 0 !important;
+    max-height: none !important;
+    gap: 18px !important;
+    padding: clamp(14px, 1.8vw, 26px) !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    background: #f6f8f7 !important;
+}
+
+.orders-overlay.orders-create-overlay .orders-create-body > .orders-create-section {
+    position: relative !important;
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
+    width: 100%;
+    min-width: 0;
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: clamp(16px, 1.8vw, 22px) !important;
+    overflow: visible !important;
+    border: 1px solid #e3eae6;
+    border-radius: 17px;
+    background: #fff !important;
+    box-shadow: 0 3px 14px rgb(22 42 32 / 3%);
+    transform: none !important;
+}
+
+.orders-overlay.orders-create-overlay .orders-create-section-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    width: 100%;
+    min-width: 0;
+    margin: 0 0 19px;
+}
+
+.orders-overlay.orders-create-overlay .orders-create-section-title > div {
+    flex: 1 1 220px;
+    min-width: 0;
+}
+
+.orders-overlay.orders-create-overlay .orders-create-section-title h3 {
+    margin: 0 0 4px;
+    color: #1d3028;
+    font-size: 14px;
+    font-weight: 760;
+    line-height: 1.35;
+}
+
+.orders-overlay.orders-create-overlay .orders-create-section-title p {
+    margin: 0;
+    color: #738078;
+    font-size: 11px;
+    line-height: 1.55;
+}
+
+.orders-overlay.orders-create-overlay .orders-form-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 16px 18px;
+    width: 100%;
+    min-width: 0;
+}
+
+.orders-overlay.orders-create-overlay .orders-form-grid > label,
+.orders-overlay.orders-create-overlay .orders-form-grid > .customer-picker {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.orders-overlay.orders-create-overlay .orders-form-grid label {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    color: #34463d;
+    font-size: 12px;
+    font-weight: 680;
+    line-height: 1.4;
+}
+
+.orders-overlay.orders-create-overlay .orders-form-grid label > span,
+.orders-overlay.orders-create-overlay .orders-field-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    color: #42534a;
+    font-size: 11px;
+    font-weight: 720;
+}
+
+.orders-overlay.orders-create-overlay .orders-form-grid input,
+.orders-overlay.orders-create-overlay .orders-form-grid select,
+.orders-overlay.orders-create-overlay .orders-form-grid textarea,
+.orders-overlay.orders-create-overlay .orders-add-line input,
+.orders-overlay.orders-create-overlay .orders-add-line select,
+.orders-overlay.orders-create-overlay .customer-search-row input {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 10px 12px;
+    border: 1px solid #d9e3dd;
+    border-radius: 10px;
+    background: #fff;
+    color: #20352b;
+    font: inherit;
+    font-size: 12px;
+    transition: border-color .16s ease, box-shadow .16s ease;
+}
+
+.orders-overlay.orders-create-overlay .orders-form-grid textarea {
+    min-height: 84px;
+    resize: vertical;
+    line-height: 1.55;
+}
+
+.orders-overlay.orders-create-overlay .orders-form-grid input:focus,
+.orders-overlay.orders-create-overlay .orders-form-grid select:focus,
+.orders-overlay.orders-create-overlay .orders-form-grid textarea:focus,
+.orders-overlay.orders-create-overlay .orders-add-line input:focus,
+.orders-overlay.orders-create-overlay .orders-add-line select:focus,
+.orders-overlay.orders-create-overlay .customer-search-row input:focus {
+    border-color: #0f9f6e;
+    outline: 0;
+    box-shadow: 0 0 0 3px rgb(15 159 110 / 12%);
+}
+
+.orders-overlay.orders-create-overlay .orders-customer-search-field {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+
+.orders-overlay.orders-create-overlay .customer-search-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: stretch;
+    gap: 8px;
+    min-width: 0;
+}
+
+.orders-overlay.orders-create-overlay .customer-search-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1px solid #b9e5d4;
+    border-radius: 10px;
+    background: #effaf5;
+    color: #087c56;
+    font-size: 11px;
+    font-weight: 750;
+    white-space: nowrap;
+}
+
+.orders-overlay.orders-create-overlay .orders-add-line {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) minmax(110px, 150px) auto;
+    align-items: end;
+    gap: 12px;
+    min-width: 0;
+    margin: 0 0 16px !important;
+    padding: 0 0 17px !important;
+    border: 0 !important;
+    border-bottom: 1px solid #edf1ee !important;
+}
+
+.orders-overlay.orders-create-overlay .orders-add-line > label {
+    min-width: 0;
+}
+
+.orders-overlay.orders-create-overlay .orders-add-item-button {
+    min-height: 44px;
+    white-space: nowrap;
+}
+
+.orders-overlay.orders-create-overlay .orders-product-picker {
+    position: relative;
+    z-index: 1;
+}
+
+.orders-overlay.orders-create-overlay .orders-product-picker-trigger {
+    width: 100%;
+    min-width: 0;
+    min-height: 66px;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 10px 12px;
+    border: 1px solid #d9e3dd;
+    border-radius: 12px;
+    background: #fff;
+    text-align: left;
+}
+
+.orders-overlay.orders-create-overlay .orders-product-trigger-copy,
+.orders-overlay.orders-create-overlay .orders-product-option-copy {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.orders-overlay.orders-create-overlay .orders-product-trigger-copy strong,
+.orders-overlay.orders-create-overlay .orders-product-option-copy strong {
+    display: block;
+    overflow-wrap: anywhere;
+    color: #263a30;
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.orders-overlay.orders-create-overlay .orders-product-trigger-copy small,
+.orders-overlay.orders-create-overlay .orders-product-option-copy small {
+    display: block;
+    margin-top: 3px;
+    color: #78857e;
+    font-size: 10px;
+}
+
+.orders-overlay.orders-create-overlay .orders-product-options {
+    position: absolute;
+    z-index: 10;
+    top: calc(100% + 7px);
+    right: 0;
+    left: 0;
+    max-height: min(340px, 45dvh);
+    overflow: auto;
+    border: 1px solid #dfe8e2;
+    border-radius: 13px;
+    background: #fff;
+    box-shadow: 0 16px 38px rgb(15 35 25 / 14%);
+}
+
+.orders-overlay.orders-create-overlay .orders-cart {
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid #e3eae6;
+    border-radius: 13px;
+    background: #fff;
+}
+
+.orders-overlay.orders-create-overlay .orders-cart-line {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) auto 32px;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+}
+
+.orders-overlay.orders-create-overlay .orders-cart-product {
+    min-width: 0;
+}
+
+.orders-overlay.orders-create-overlay .orders-cart-product strong,
+.orders-overlay.orders-create-overlay .orders-cart-product small {
+    overflow-wrap: anywhere;
+}
+
+.orders-overlay.orders-create-overlay .orders-cart-line-total {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.orders-overlay.orders-create-overlay .orders-total {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    min-width: 0;
+    margin-top: 14px;
+    padding: 16px 18px;
+    border: 1px solid #ccebdd;
+    border-radius: 13px;
+    background: linear-gradient(120deg, #f0fbf5, #fff);
+}
+
+.orders-overlay.orders-create-overlay .orders-total strong {
+    color: #07845c;
+    font-size: clamp(20px, 2.2vw, 25px);
+    font-variant-numeric: tabular-nums;
+}
+
+.orders-overlay.orders-create-overlay .orders-create-footer {
+    position: relative !important;
+    inset: auto !important;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: 0 0 auto !important;
+    flex-wrap: wrap;
+    gap: 12px 18px;
+    min-width: 0;
+    padding: 14px clamp(16px, 2.2vw, 26px) !important;
+    border-top: 1px solid #e7ece9;
+    background: #fff !important;
+    box-shadow: 0 -5px 20px rgb(16 24 40 / 4%);
+}
+
+.orders-overlay.orders-create-overlay .orders-create-footer-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 220px;
+    min-width: 0;
+    color: #68786f;
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+.orders-overlay.orders-create-overlay .orders-create-footer > div:last-child {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 9px;
+    min-width: 0;
+}
+
+.orders-overlay.orders-create-overlay .orders-create-footer button {
+    min-height: 42px;
+    white-space: normal;
+}
+
+@media (max-width: 900px) {
+    .orders-overlay.orders-create-overlay > .orders-dialog.orders-create-dialog {
+        width: min(760px, calc(100vw - 32px)) !important;
+    }
+    .orders-overlay.orders-create-overlay .orders-form-grid {
+        gap: 14px;
+    }
+}
+
+@media (max-width: 700px) {
+    .orders-overlay.orders-create-overlay {
+        align-items: flex-end;
+        padding: 0;
+    }
+    .orders-overlay.orders-create-overlay > .orders-dialog.orders-create-dialog {
+        width: 100% !important;
+        max-width: 100% !important;
+        height: 96dvh !important;
+        max-height: 96dvh !important;
+        border-radius: 18px 18px 0 0 !important;
+    }
+    .orders-overlay.orders-create-overlay .orders-create-head {
+        padding: 15px 16px !important;
+        gap: 10px;
+    }
+    .orders-overlay.orders-create-overlay .orders-create-icon {
+        width: 42px;
+        height: 42px;
+        flex-basis: 42px;
+        border-radius: 13px;
+    }
+    .orders-overlay.orders-create-overlay .orders-create-body {
+        gap: 12px !important;
+        padding: 12px !important;
+    }
+    .orders-overlay.orders-create-overlay .orders-create-body > .orders-create-section {
+        padding: 14px !important;
+        border-radius: 14px;
+    }
+    .orders-overlay.orders-create-overlay .orders-form-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 13px;
+    }
+    .orders-overlay.orders-create-overlay .orders-form-wide {
+        grid-column: auto !important;
+    }
+    .orders-overlay.orders-create-overlay .orders-add-line {
+        grid-template-columns: minmax(0, 1fr) 100px;
+        gap: 10px;
+    }
+    .orders-overlay.orders-create-overlay .orders-add-line .orders-product-picker {
+        grid-column: 1 / -1;
+    }
+    .orders-overlay.orders-create-overlay .orders-add-line > button {
+        grid-column: 1 / -1;
+        width: 100%;
+    }
+    .orders-overlay.orders-create-overlay .customer-search-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .orders-overlay.orders-create-overlay .customer-search-button {
+        width: 100%;
+    }
+    .orders-overlay.orders-create-overlay .orders-cart-line {
+        grid-template-columns: 30px minmax(0, 1fr) auto;
+        gap: 8px;
+        padding: 12px;
+    }
+    .orders-overlay.orders-create-overlay .orders-cart-line-total {
+        grid-column: 2;
+    }
+    .orders-overlay.orders-create-overlay .orders-cart-line .orders-remove-item {
+        grid-column: 3;
+        grid-row: 1 / span 2;
+    }
+    .orders-overlay.orders-create-overlay .orders-create-footer {
+        align-items: stretch;
+        flex-direction: column;
+        padding: 11px 14px calc(11px + env(safe-area-inset-bottom)) !important;
+    }
+    .orders-overlay.orders-create-overlay .orders-create-footer > div:last-child {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        width: 100%;
+    }
+    .orders-overlay.orders-create-overlay .orders-create-footer button {
+        width: 100%;
+    }
+}
+
+@media (max-width: 380px) {
+    .orders-overlay.orders-create-overlay .orders-add-line {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .orders-overlay.orders-create-overlay .orders-add-line .orders-product-picker,
+    .orders-overlay.orders-create-overlay .orders-add-line > button {
+        grid-column: 1;
+    }
+    .orders-overlay.orders-create-overlay .orders-cart-line {
+        grid-template-columns: 28px minmax(0, 1fr);
+    }
+    .orders-overlay.orders-create-overlay .orders-cart-line-total {
+        grid-column: 2;
+    }
+    .orders-overlay.orders-create-overlay .orders-cart-line .orders-remove-item {
+        grid-column: 2;
+        grid-row: auto;
+        justify-self: end;
+    }
+}
+
+
+
+/* Order-to-courier one-click booking: editable, order-prefilled recipient data. */
+.orders-overlay.orders-detail-overlay .orders-shipment-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    align-items: start;
+    gap: 12px;
+    min-width: 0;
+}
+.orders-overlay.orders-detail-overlay .orders-shipment-form > label {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+}
+.orders-overlay.orders-detail-overlay .orders-shipment-form > label > span {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #34463d;
+    font-size: 11px;
+    font-weight: 720;
+}
+.orders-overlay.orders-detail-overlay .orders-shipment-form input,
+.orders-overlay.orders-detail-overlay .orders-shipment-form select,
+.orders-overlay.orders-detail-overlay .orders-shipment-form textarea {
+    width: 100%;
+    min-width: 0;
+    min-height: 42px;
+    padding: 10px 12px;
+    border: 1px solid #d9e3dd;
+    border-radius: 10px;
+    background: #fff;
+    color: #20352b;
+    font: inherit;
+    font-size: 12px;
+}
+.orders-overlay.orders-detail-overlay .orders-shipment-form textarea {
+    min-height: 72px;
+    resize: vertical;
+}
+.orders-overlay.orders-detail-overlay .orders-shipment-form .orders-form-wide,
+.orders-overlay.orders-detail-overlay .orders-shipment-form .orders-courier-checklist,
+.orders-overlay.orders-detail-overlay .orders-shipment-form > button,
+.orders-overlay.orders-detail-overlay .orders-shipment-form > small {
+    grid-column: 1 / -1;
+}
+.orders-overlay.orders-detail-overlay .orders-shipment-form .orders-courier-cod-help {
+    display: block;
+    margin-top: 5px;
+    color: #718078;
+    font-size: 10px;
+    font-weight: 450;
+    line-height: 1.55;
+}
+.orders-overlay.orders-detail-overlay .orders-shipment-form > button {
+    width: 100%;
+    min-height: 44px;
+}
+@media (max-width: 700px) {
+    .orders-overlay.orders-detail-overlay .orders-shipment-form {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .orders-overlay.orders-detail-overlay .orders-shipment-form > * {
+        grid-column: 1 !important;
+    }
+}
+
+
+/* Global SweetAlert-style order notifications: always above page and modal layers. */
+.orders-global-toast-stack {
+    position: fixed;
+top: max(18px, env(safe-area-inset-top));
+    right: max(18px, env(safe-area-inset-right));
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 10px;
+    width: min(410px, calc(100vw - 28px));
+    pointer-events: none;
+}
+.orders-global-toast-stack > * {
+    width: 100%;
+}
+.orders-global-toast {
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr) 28px;
+    align-items: start;
+    gap: 11px;
+    width: 100%;
+    padding: 14px 13px;
+    border: 1px solid #dce9e2;
+    border-radius: 15px;
+    background: #fff;
+    color: #20352b;
+    box-shadow: 0 16px 44px rgb(15 35 25 / 18%), 0 3px 10px rgb(15 35 25 / 7%);
+    pointer-events: auto;
+}
+.orders-global-toast.is-success { border-left: 4px solid #0f9f6e; }
+.orders-global-toast.is-error { border-left: 4px solid #dc3939; }
+.orders-global-toast.is-warning { border-left: 4px solid #d69a27; }
+.orders-global-toast.is-info { border-left: 4px solid #3976d7; }
+.orders-global-toast-icon {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    background: #eaf8f1;
+    color: #0b9465;
+}
+.orders-global-toast.is-error .orders-global-toast-icon { background: #fff0f0; color: #d92d20; }
+.orders-global-toast.is-warning .orders-global-toast-icon { background: #fff8e7; color: #b7791f; }
+.orders-global-toast.is-info .orders-global-toast-icon { background: #eef5ff; color: #2563c7; }
+.orders-global-toast-copy { min-width: 0; }
+.orders-global-toast-copy strong { display: block; margin: 1px 0 4px; font-size: 12px; font-weight: 800; }
+.orders-global-toast-copy p { margin: 0; color: #66756d; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.orders-global-toast > button {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #718078;
+    cursor: pointer;
+}
+.orders-global-toast > button:hover { background: #f0f4f1; color: #263b30; }
+.orders-toast-enter-active, .orders-toast-leave-active { transition: opacity .2s ease, transform .2s ease; }
+.orders-toast-enter-from, .orders-toast-leave-to { opacity: 0; transform: translate3d(18px, -8px, 0); }
+.orders-toast-leave-active { position: absolute; }
+
+.orders-confirm-overlay {background: rgb(12 22 18 / 46%) !important;
+    backdrop-filter: blur(5px);
+}
+.orders-confirm-overlay .orders-confirm-dialog {
+    position: relative;
+    z-index: 1;
+    box-shadow: 0 28px 90px rgb(8 24 16 / 30%);
+}
+.orders-detail-footer .orders-next-stage-button {
+    min-width: 190px;
+    min-height: 44px;
+    background: linear-gradient(135deg, #078b65, #11a77b);
+    box-shadow: 0 7px 18px rgb(8 145 105 / 18%);
+}
+.orders-awaiting-courier {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 10px 13px;
+    border: 1px solid #f0dfb5;
+    border-radius: 11px;
+    background: #fffaf0;
+    color: #94640d;
+    font-size: 12px;
+    font-weight: 700;
+}
+.orders-fulfillment-summary {
+    display: grid;
+    gap: 0;
+    border: 1px solid #e6eee9;
+    border-radius: 13px;
+    overflow: hidden;
+}
+.orders-fulfillment-summary-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    min-width: 0;
+    padding: 13px 15px;
+    background: #fff;
+}
+.orders-fulfillment-summary-line + .orders-fulfillment-summary-line { border-top: 1px solid #edf2ee; }
+.orders-fulfillment-summary-line > div { display: grid; gap: 5px; min-width: 0; }
+.orders-fulfillment-summary-line strong { color: #26382f; font-size: 12px; line-height: 1.4; }
+.orders-fulfillment-summary-line small { color: #7b8981; font-size: 11px; line-height: 1.45; }
+.orders-fulfillment-quantity {
+    flex: 0 0 auto;
+    padding: 6px 9px;
+    border-radius: 8px;
+    background: #eff8f3;
+    color: #087c56;
+    font-size: 11px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+@media (max-width: 640px) {
+    .orders-global-toast-stack {
+        top: max(10px, env(safe-area-inset-top));
+        right: 10px;
+        width: calc(100vw - 20px);
+    }
+    .orders-detail-footer > div { flex-wrap: wrap; }
+    .orders-detail-footer .orders-next-stage-button { flex: 1 1 100%; }
+    .orders-fulfillment-summary-line { align-items: flex-start; }
+}
+
+
+/*
+ * MADINA SCALE — AUTHORITATIVE ORDER MODAL STACK
+ * All top-level overlays are teleported to document.body.
+ * Do not add z-index values to these overlay containers elsewhere.
+ */
+.orders-overlay {
+    position: fixed !important;
+    z-index: 1000 !important;
+    isolation: isolate;
+}
+.orders-overlay.orders-detail-overlay {
+    z-index: 1000 !important;
+}
+.orders-overlay.orders-create-overlay {
+    z-index: 1100 !important;
+}
+.orders-overlay.orders-confirm-overlay,
+.orders-overlay.orders-cancel-overlay,
+.orders-overlay.orders-input-overlay {
+    z-index: 2000 !important;
+}
+.orders-global-toast-stack {
+    position: fixed !important;
+    z-index: 99999999999999999999 !important;
+    isolation: isolate;
+    pointer-events: none !important;
+}
+.orders-global-toast-stack .orders-global-toast {
+    pointer-events: auto !important;
 }
 
 </style>

@@ -43,7 +43,7 @@ class CustomerController extends Controller
             ->search($term)
             ->orderBy('name')
             ->limit(10)
-            ->get(['id', 'customer_code', 'name', 'phone', 'email', 'company_name', 'status']);
+            ->get(['id', 'customer_code', 'name', 'phone', 'email', 'company_name', 'status', 'address_line', 'area', 'district', 'division', 'postal_code']);
 
         return response()->json(['data' => $customers]);
     }

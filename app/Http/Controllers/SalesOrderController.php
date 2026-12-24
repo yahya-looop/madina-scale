@@ -256,12 +256,19 @@ class SalesOrderController extends Controller
     public function show(Request $request, SalesOrder $order): JsonResponse
     {
         $this->locationAccess->assertView($request->user(), (int) $order->location_id);
-        $order->load(['location:id,name,code', 'creator:id,name', 'items.fulfillmentItems', 'statusHistory.actor:id,name', 'fulfillments.items.orderItem', 'shipments', 'riskAssessments', 'smsLogs', 'adjustments.actor:id,name', 'adjustments.settlements.actor:id,name', 'adjustments.settlements.transaction']);
+        $order->load(['location:id,name,code', 'customer:id,name,phone,email,address_line,area,district,division,postal_code', 'creator:id,name', 'items.fulfillmentItems', 'statusHistory.actor:id,name', 'fulfillments.items.orderItem', 'shipments', 'riskAssessments', 'smsLogs', 'adjustments.actor:id,name', 'adjustments.settlements.actor:id,name', 'adjustments.settlements.transaction']);
         $order->items->each(function ($item): void {
             $done = $item->fulfillmentItems->sum(fn ($line) => (float) $line->quantity);
             $item->setAttribute('fulfilled_quantity', number_format($done, 4, '.', ''));
             $item->setAttribute('remaining_quantity', number_format(max(0, (float) $item->quantity - $done), 4, '.', ''));
         });
+        $paidAmount = (float) \Illuminate\Support\Facades\DB::table('payment_allocations')
+            ->where('sales_order_id', $order->id)
+            ->sum('amount');
+        $order->setAttribute('paid_amount', number_format($paidAmount, 2, '.', ''));
+        $isFullyPaid = in_array((string) $order->payment_status, ['paid', 'fully_paid', 'settled', 'completed'], true);
+        $balanceDue = $isFullyPaid ? 0 : max(0, (float) $order->grand_total - $paidAmount);
+        $order->setAttribute('balance_due', number_format($balanceDue, 2, '.', ''));
 
         return response()->json(['data' => $order]);
     }
@@ -499,6 +506,11 @@ class SalesOrderController extends Controller
             'reason' => ['nullable', 'string', 'max:1000'],
         ]);
         $target = $data['status'];
+        if (in_array($target, ['shipped', 'in_transit', 'at_courier', 'delivered'], true)) {
+            throw ValidationException::withMessages([
+                'status' => 'Shipping and delivery milestones are controlled by the courier partner webhook. Refresh tracking instead of changing this status manually.',
+            ]);
+        }
         if (in_array($target, ['returned', 'delivery_failed'], true)
             && mb_strlen(trim((string) ($data['reason'] ?? ''))) < 5) {
             throw ValidationException::withMessages([

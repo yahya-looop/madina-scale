@@ -288,8 +288,8 @@ class OrderOperationsController extends Controller
             'cod_amount' => ['nullable', 'numeric', 'min:0', 'max:'.max(0, (float) $order->grand_total)],
             'delivery_area' => ['nullable', 'integer', 'min:1'],
         ]);
-        if (! in_array($order->status, ['confirmed', 'processing', 'partially_fulfilled', 'fulfilled'], true)) {
-            return response()->json(['message' => 'Confirm the order before booking a courier shipment.'], 422);
+        if ($order->status !== 'fulfilled') {
+            return response()->json(['message' => 'Prepare every ordered unit before booking a courier shipment. The order must be Ready for Courier.'], 422);
         }
         if ($data['provider'] === 'redx' && empty($data['delivery_area'])) {
             return response()->json(['message' => 'REDX requires a valid delivery area ID from your merchant account.'], 422);
@@ -365,6 +365,9 @@ class OrderOperationsController extends Controller
     {
         $this->locationAccess->assertManage($request->user(), (int) $order->location_id);
         abort_unless((int) $shipment->sales_order_id === (int) $order->id, 404);
+        if ($order->status !== 'fulfilled') {
+            return response()->json(['message' => 'Shipment retry is available only while the order is Ready for Courier.'], 422);
+        }
 
         $data = $request->validate([
             'confirm_no_existing_shipment' => ['required', 'accepted'],
@@ -406,8 +409,8 @@ class OrderOperationsController extends Controller
             'cod_amount' => ['required','numeric','min:0','max:'.max(0, (float) $order->grand_total)],
             'reason' => ['required','string','min:10','max:1000'],
         ]);
-        if (! in_array($order->status, ['confirmed','processing','partially_fulfilled','fulfilled'], true)) {
-            return response()->json(['message' => 'Confirm the order before creating a manual courier record.'], 422);
+        if ($order->status !== 'fulfilled') {
+            return response()->json(['message' => 'Prepare every ordered unit before recording a courier handover.'], 422);
         }
         if (blank($data['recipient_phone'] ?? $order->customer_phone)) {
             throw ValidationException::withMessages(['recipient_phone' => 'A recipient phone number is required for courier booking.']);
@@ -530,7 +533,9 @@ class OrderOperationsController extends Controller
         $normalized = strtolower(str_replace([' ', '-'], '_', trim($data['status'])));
         $map = [
             'booked' => 'booked', 'pending' => 'booked', 'in_review' => 'booked',
-            'in_transit' => 'in_transit', 'picked' => 'in_transit', 'picked_up' => 'in_transit',
+            'shipped' => 'shipped', 'picked' => 'shipped', 'picked_up' => 'shipped',
+            'collected' => 'shipped', 'parcel_collected' => 'shipped', 'handed_over' => 'shipped',
+            'in_transit' => 'in_transit', 'on_the_way' => 'in_transit', 'on_route' => 'in_transit',
             'at_courier' => 'at_courier', 'in_courier' => 'at_courier',
             'at_hub' => 'at_courier', 'reached_hub' => 'at_courier',
             'arrived_at_hub' => 'at_courier', 'received_at_hub' => 'at_courier',
@@ -576,7 +581,8 @@ class OrderOperationsController extends Controller
             $allowed = [
                 'booking' => ['booked', 'delivery_failed', 'cancelled'],
                 'queued' => ['booked', 'delivery_failed', 'cancelled'],
-                'booked' => ['booked', 'in_transit', 'at_courier', 'delivery_failed', 'partially_delivered', 'delivered', 'returned', 'cancelled'],
+                'booked' => ['booked', 'shipped', 'in_transit', 'at_courier', 'delivery_failed', 'partially_delivered', 'delivered', 'returned', 'cancelled'],
+                'shipped' => ['shipped', 'in_transit', 'at_courier', 'delivery_failed', 'partially_delivered', 'delivered', 'returned', 'cancelled'],
                 'in_transit' => ['in_transit', 'at_courier', 'delivery_failed', 'partially_delivered', 'delivered', 'returned', 'cancelled'],
                 'at_courier' => ['at_courier', 'in_transit', 'delivery_failed', 'partially_delivered', 'delivered', 'returned', 'cancelled'],
                 'delivery_failed' => ['delivery_failed', 'in_transit', 'at_courier', 'partially_delivered', 'delivered', 'returned', 'cancelled'],
@@ -624,6 +630,7 @@ class OrderOperationsController extends Controller
             // Synchronize authoritative courier milestones to the order lifecycle.
             // Booking alone does not mean the parcel has been handed to the courier.
             $orderTarget = match ($status) {
+                'shipped' => 'shipped',
                 'in_transit' => 'in_transit',
                 'at_courier' => 'at_courier',
                 'partially_delivered' => 'partially_delivered',
@@ -636,8 +643,8 @@ class OrderOperationsController extends Controller
                 $order = SalesOrder::query()->lockForUpdate()->find($locked->sales_order_id);
                 if ($order) {
                     $allowedOrderTransitions = [
-                        'fulfilled' => ['in_transit', 'at_courier', 'delivered', 'delivery_failed', 'returned'],
-                        'partially_fulfilled' => ['in_transit', 'at_courier', 'partially_delivered', 'delivered', 'delivery_failed', 'returned'],
+                        'fulfilled' => ['shipped', 'in_transit', 'at_courier', 'delivered', 'delivery_failed', 'returned'],
+                        'partially_fulfilled' => ['shipped', 'in_transit', 'at_courier', 'partially_delivered', 'delivered', 'delivery_failed', 'returned'],
                         'shipped' => ['in_transit', 'at_courier', 'partially_delivered', 'delivered', 'delivery_failed', 'returned'],
                         'in_transit' => ['in_transit', 'at_courier', 'partially_delivered', 'delivered', 'delivery_failed', 'returned'],
                         'at_courier' => ['in_transit', 'at_courier', 'partially_delivered', 'delivered', 'delivery_failed', 'returned'],

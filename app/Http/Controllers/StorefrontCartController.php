@@ -228,6 +228,7 @@ class StorefrontCartController extends Controller
             'district' => ['nullable', 'string', 'max:120'],
             'area' => ['nullable', 'string', 'max:120'],
             'address_line' => ['nullable', 'string', 'max:500'],
+            'recipient_alternative_phone' => ['nullable', 'string', 'max:40'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'payment_method' => ['required', 'string', 'in:cash_on_delivery,sslcommerz'],
             'customer_preferred_courier_code' => ['nullable', 'string', 'in:steadfast,carrybee,bangladesh_post,pathao,redx'],
@@ -311,12 +312,11 @@ class StorefrontCartController extends Controller
                 'customer_id' => $customer->id,
                 'customer_name' => $customerName,
                 'customer_phone' => $phone,
-                'notes' => mb_substr(trim(implode("\n", array_filter([
-                    $data['notes'] ?? null,
-                    $addressLine !== '' ? 'Delivery address: '.implode(', ', array_filter([
-                        $addressLine, $data['area'] ?? null, $district, $data['division'] ?? null,
-                    ])) : null,
-                ]))), 0, 1000) ?: null,
+                'delivery_address' => implode(', ', array_filter([
+                    $addressLine, $data['area'] ?? null, $district, $data['division'] ?? null,
+                ])),
+                'recipient_alternative_phone' => $data['recipient_alternative_phone'] ?? null,
+                'notes' => isset($data['notes']) ? mb_substr(trim((string) $data['notes']), 0, 1000) : null,
                 'channel' => 'storefront',
                 'source_type' => 'storefront',
                 'marketing_attribution' => $marketingContext['attribution'],

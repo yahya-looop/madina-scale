@@ -640,8 +640,8 @@ class SalesOrderService
                 }
             }
 
-            if (! in_array($locked->status, ['confirmed', 'processing', 'partially_fulfilled'], true)) {
-                throw ValidationException::withMessages(['status' => 'Only confirmed orders with an active workflow can be fulfilled.']);
+            if (! in_array($locked->status, ['processing', 'partially_fulfilled'], true)) {
+                throw ValidationException::withMessages(['status' => 'Move the confirmed order to Processing before automatically preparing inventory.']);
             }
 
             $items = SalesOrderItem::query()->where('sales_order_id', $locked->id)->lockForUpdate()->get()->keyBy('id');

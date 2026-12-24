@@ -395,6 +395,29 @@ class SalesOrderWorkflowTest extends TestCase
         ]);
     }
 
+    public function test_confirmed_order_cannot_be_fulfilled_before_processing(): void
+    {
+        [$location, $variant] = $this->orderFixture();
+        $user = $this->orderUser($location);
+        $this->actingAs($user)->postJson('/api/v1/backend/orders', [
+            'location_id' => $location->id,
+            'customer_name' => 'Workflow Guard Buyer',
+            'items' => [['product_variant_id' => $variant->id, 'quantity' => 1]],
+        ])->assertCreated();
+
+        $order = SalesOrder::query()->firstOrFail();
+        $this->postJson("/api/v1/backend/orders/{$order->id}/confirm", [])->assertOk();
+        $item = $order->items()->firstOrFail();
+
+        $this->postJson("/api/v1/backend/orders/{$order->id}/fulfill", [
+            'idempotency_key' => (string) Str::uuid(),
+            'items' => [['sales_order_item_id' => $item->id, 'quantity' => 1]],
+        ])->assertUnprocessable();
+
+        $this->assertDatabaseHas('sales_orders', ['id' => $order->id, 'status' => 'confirmed']);
+        $this->assertDatabaseCount('sales_order_fulfillments', 0);
+    }
+
     public function test_confirmed_order_supports_partial_then_complete_fulfillment_without_double_deduction(): void
     {
         [$location, $variant] = $this->orderFixture();
@@ -405,6 +428,7 @@ class SalesOrderWorkflowTest extends TestCase
         ])->assertCreated();
         $order = SalesOrder::query()->firstOrFail();
         $this->postJson("/api/v1/backend/orders/{$order->id}/confirm", [])->assertOk();
+        $this->postJson("/api/v1/backend/orders/{$order->id}/process", [])->assertOk();
         $item = $order->items()->firstOrFail();
 
         $this->postJson("/api/v1/backend/orders/{$order->id}/fulfill", [
@@ -454,6 +478,7 @@ class SalesOrderWorkflowTest extends TestCase
         ])->assertCreated();
         $order = SalesOrder::query()->firstOrFail();
         $this->postJson("/api/v1/backend/orders/{$order->id}/confirm", [])->assertOk();
+        $this->postJson("/api/v1/backend/orders/{$order->id}/process", [])->assertOk();
         $item = $order->items()->firstOrFail();
         $key = (string) Str::uuid();
         $payload = [
@@ -500,6 +525,7 @@ class SalesOrderWorkflowTest extends TestCase
 
         $order = SalesOrder::query()->firstOrFail();
         $this->postJson("/api/v1/backend/orders/{$order->id}/confirm", [])->assertOk();
+        $this->postJson("/api/v1/backend/orders/{$order->id}/process", [])->assertOk();
         $item = $order->items()->firstOrFail();
         $key = (string) Str::uuid();
         $payload = [
