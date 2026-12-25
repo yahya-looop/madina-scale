@@ -4,6 +4,8 @@ import { Head } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
 import AddressSuggest from '@/components/customers/AddressSuggest.vue';
+import InventoryToastStack from '@/components/inventory/InventoryToastStack.vue';
+import { notifyInventory } from '@/composables/inventoryToast';
 import bd from 'bangladesh-geojson';
 interface Props {
     userName?: string;
@@ -56,8 +58,6 @@ const showForm = ref(false),
     editing = ref<Customer | null>(null),
     detail = ref<Record<string, any> | null>(null),
     deleteTarget = ref<Customer | null>(null),
-    notice = ref(''),
-    noticeType = ref<'success' | 'error'>('success'),
     errors = ref<Record<string, string>>({});
 function emptyForm(): Form {
     return {
@@ -334,8 +334,7 @@ async function load() {
     }
 }
 function notify(s: string, t: 'success' | 'error' = 'success') {
-    notice.value = s;
-    noticeType.value = t;
+    notifyInventory(t, s, t === 'success' ? 'Customer action completed' : 'Customer action failed');
 }
 function openCreate() {
     editing.value = null;
@@ -504,19 +503,7 @@ onMounted(() => {
                     <Icon name="user-plus" :size="15" /> Add customer
                 </button>
             </header>
-            <div v-if="notice" class="notice" :class="noticeType" role="status">
-                <Icon
-                    :name="
-                        noticeType === 'success'
-                            ? 'check-circle'
-                            : 'alert-circle'
-                    "
-                    :size="16"
-                />{{ notice
-                }}<button @click="notice = ''" aria-label="Dismiss">
-                    <Icon name="x" :size="14" />
-                </button>
-            </div>
+            <InventoryToastStack />
             <section class="stats">
                 <article>
                     <div class="metric-top">

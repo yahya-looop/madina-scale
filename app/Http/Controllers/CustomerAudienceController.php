@@ -12,7 +12,7 @@ class CustomerAudienceController extends Controller
 {
     public function groups(): JsonResponse
     {
-        $groups = CustomerGroup::query()->withCount('customers')->orderBy('name')->paginate(20);
+        $groups = CustomerGroup::query()->withCount('customers')->orderByDesc('id')->paginate(20);
         return response()->json($groups);
     }
     public function storeGroup(Request $request): JsonResponse
@@ -44,7 +44,7 @@ class CustomerAudienceController extends Controller
         return response()->json(['message'=>'Group membership updated.','members_count'=>$group->customers()->count()]);
     }
     public function segments(): JsonResponse
-    { return response()->json(CustomerSegment::query()->orderBy('name')->paginate(20)); }
+    { return response()->json(CustomerSegment::query()->orderByDesc('id')->paginate(20)); }
     public function storeSegment(Request $request): JsonResponse
     {
         $data=$this->validateSegment($request); $data['created_by']=$request->user()->id;
