@@ -123,6 +123,12 @@ class SalesOrder extends Model
         return $this->hasMany(StorefrontPaymentAttempt::class, 'sales_order_id');
     }
 
+    /** @return HasMany<SalesCrmFeedback, $this> */
+    public function crmFeedback(): HasMany
+    {
+        return $this->hasMany(SalesCrmFeedback::class, 'sales_order_id');
+    }
+
     /** @return HasMany<SalesReturn, $this> */
     public function returns(): HasMany
     {

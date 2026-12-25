@@ -168,6 +168,24 @@ export const primaryNavigation: NavigationItem[] = [
                 icon: 'user-plus',
                 permission: 'system.crm.leads.view',
             },
+            {
+                label: 'Customer Feedback',
+                href: '/backend/sales-crm/feedback',
+                icon: 'message-square-heart',
+                permission: 'system.crm.feedback.view',
+            },
+            {
+                label: 'Returns & Cancellations',
+                href: '/backend/sales-crm/returns-cancellations',
+                icon: 'package-x',
+                permission: 'system.crm.returns.view',
+            },
+            {
+                label: 'Customer Support',
+                href: '/backend/sales-crm/support',
+                icon: 'headset',
+                permission: 'system.crm.support.view',
+            },
         ],
     },
 

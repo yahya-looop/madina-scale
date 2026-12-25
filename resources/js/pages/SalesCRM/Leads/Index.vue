@@ -837,14 +837,7 @@ onMounted(() => {
                     <Icon name="plus" :size="17" /> Add lead
                 </button>
             </header>
-            <div v-if="notice" class="crm-alert success">
-                <Icon name="check-circle" :size="17" />{{ notice
-                }}<button @click="notice = ''" aria-label="Dismiss">×</button>
-            </div>
-            <div v-if="error" class="crm-alert danger">
-                <Icon name="alert-circle" :size="17" />{{ error
-                }}<button @click="error = ''" aria-label="Dismiss">×</button>
-            </div>
+
             <section class="crm-kpis">
                 <article>
                     <span>Total leads</span><strong>{{ stats.total }}</strong
@@ -2267,6 +2260,13 @@ onMounted(() => {
                 </footer>
             </section>
         </div>
+        <Transition name="crm-toast">
+            <div v-if="notice || error" class="crm-global-toast" :class="error ? 'is-error' : 'is-success'" role="status" aria-live="polite">
+                <Icon :name="error ? 'alert-circle' : 'circle-check'" :size="18" />
+                <span>{{ error || notice }}</span>
+                <button type="button" aria-label="Dismiss notification" @click="notice = ''; error = ''">×</button>
+            </div>
+        </Transition>
     </ErpLayout>
 </template>
 
@@ -4823,4 +4823,37 @@ onMounted(() => {
         padding: 12px 10px;
     }
 }
+</style>
+
+<style scoped>
+.crm-global-toast {
+    position: fixed;
+    z-index: 99999999999999999999;
+    top: 22px;
+    right: 22px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: min(420px, calc(100vw - 28px));
+    padding: 13px 14px;
+    border: 1px solid #ccebdc;
+    border-radius: 12px;
+    color: #176b4b;
+    background: #f0fbf5;
+    box-shadow: 0 14px 40px rgba(15, 23, 42, .17);
+    font-size: 12px;
+    font-weight: 650;
+}
+.crm-global-toast.is-error {
+    border-color: #f2caca;
+    color: #a83232;
+    background: #fff5f5;
+}
+.crm-global-toast span { flex: 1; }
+.crm-global-toast button {
+    width: 25px; height: 25px; border: 0; border-radius: 7px;
+    color: inherit; background: rgba(15,23,42,.06); cursor: pointer;
+}
+.crm-toast-enter-active,.crm-toast-leave-active { transition: opacity .18s ease, transform .18s ease; }
+.crm-toast-enter-from,.crm-toast-leave-to { opacity: 0; transform: translateY(-8px); }
 </style>

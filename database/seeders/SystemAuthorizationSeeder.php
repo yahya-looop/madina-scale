@@ -516,6 +516,12 @@ class SystemAuthorizationSeeder extends Seeder
                     ['name' => 'Update Leads', 'slug' => 'system.crm.leads.update', 'description' => 'Update lead details and pipeline status.'],
                     ['name' => 'Archive Leads', 'slug' => 'system.crm.leads.delete', 'description' => 'Archive eligible leads.'],
                     ['name' => 'Record Lead Activities', 'slug' => 'system.crm.activities.create', 'description' => 'Record calls, notes and other lead interactions.'],
+                    ['name' => 'View Customer Feedback', 'slug' => 'system.crm.feedback.view', 'description' => 'View delivered orders and customer feedback history.'],
+                    ['name' => 'Record Customer Feedback', 'slug' => 'system.crm.feedback.create', 'description' => 'Record post-delivery customer calls and feedback.'],
+                    ['name' => 'View Returns and Cancellations', 'slug' => 'system.crm.returns.view', 'description' => 'View returned and cancelled sales orders.'],
+                    ['name' => 'View Customer Support', 'slug' => 'system.crm.support.view', 'description' => 'View order-linked customer support tickets.'],
+                    ['name' => 'Create Customer Support', 'slug' => 'system.crm.support.create', 'description' => 'Create order-linked customer support tickets.'],
+                    ['name' => 'Update Customer Support', 'slug' => 'system.crm.support.update', 'description' => 'Update ticket status, priority, assignment and resolution.'],
                 ],
             ],
 
