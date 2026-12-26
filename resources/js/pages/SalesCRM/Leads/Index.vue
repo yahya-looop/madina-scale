@@ -910,6 +910,7 @@ onMounted(() => {
             <section class="crm-panel">
                 <div class="crm-panel-head">
                     <div>
+                        <span class="crm-register-kicker">SALES WORKSPACE / PROSPECT DATABASE</span>
                         <h2>Lead register <span v-if="statusFilter !== 'all'" class="crm-current-stage">{{ labelForStatus(statusFilter) }}</span></h2>
                         <p>
                             Search by name, phone, location, lead code or
@@ -1087,14 +1088,14 @@ onMounted(() => {
                         >No leads found</strong
                     ><span>Add your first prospect or adjust the filters.</span>
                 </div>
-                <div v-else class="crm-table-wrap">
+                <div v-else class="crm-table-wrap" role="region" aria-label="Lead register results" tabindex="0">
                     <table class="crm-table crm-lead-register-table" :class="{ 'is-compact': compactRows }">
                         <thead>
                             <tr>
                                 <th>Lead / contact</th>
                                 <th>Location</th>
-                                <th>Type</th>
-                                <th>Pipeline</th>
+                                <th>Customer segment</th>
+                                <th>Sales stage</th>
                                 <th>Next follow-up</th>
                                 <th>Created by / Assigned</th>
                                 <th>Actions</th>
@@ -1134,65 +1135,43 @@ onMounted(() => {
                                     }}
                                 </td>
                                 <td>
-                                    <select
-                                        class="crm-inline-select crm-inline-type"
-                                        :class="lead.customer_type"
-                                        :value="lead.customer_type"
-                                        :disabled="
-                                            quickSaving ||
-                                            lead.status === 'converted'
-                                        "
-                                        aria-label="Update customer type"
-                                        @click.stop
-                                        @change="
-                                            quickUpdateLead(
-                                                lead,
-                                                'customer_type',
-                                                $event,
-                                            )
-                                        "
-                                    >
-                                        <option value="undecided">
-                                            Undecided
-                                        </option>
-                                        <option value="retail">Retail</option>
-                                        <option value="b2b">
-                                            B2B / Wholesale
-                                        </option>
-                                    </select>
+                                    <div class="crm-register-field">
+                                        <span class="crm-register-field-label">SEGMENT</span>
+                                        <select
+                                            class="crm-inline-select crm-inline-type"
+                                            :class="lead.customer_type"
+                                            :value="lead.customer_type"
+                                            :disabled="quickSaving || lead.status === 'converted'"
+                                            aria-label="Update customer segment"
+                                            @click.stop
+                                            @change="quickUpdateLead(lead, 'customer_type', $event)"
+                                        >
+                                            <option value="undecided">Undecided</option>
+                                            <option value="retail">Retail</option>
+                                            <option value="b2b">B2B / Wholesale</option>
+                                        </select>
+                                    </div>
                                 </td>
                                 <td>
-                                    <select
-                                        class="crm-inline-select crm-inline-status"
-                                        :class="lead.status"
-                                        :value="lead.status"
-                                        :disabled="
-                                            quickSaving ||
-                                            lead.status === 'converted'
-                                        "
-                                        aria-label="Update pipeline status"
-                                        @click.stop
-                                        @change="
-                                            quickUpdateLead(
-                                                lead,
-                                                'status',
-                                                $event,
-                                            )
-                                        "
-                                    >
-                                        <option
-                                            v-for="s in statuses.filter(
-                                                (item) =>
-                                                    item.value !==
-                                                        'converted' ||
-                                                    lead.status === 'converted',
-                                            )"
-                                            :key="s.value"
-                                            :value="s.value"
+                                    <div class="crm-register-field">
+                                        <span class="crm-register-field-label">SALES STAGE</span>
+                                        <select
+                                            class="crm-inline-select crm-inline-status"
+                                            :class="lead.status"
+                                            :value="lead.status"
+                                            :disabled="quickSaving || lead.status === 'converted'"
+                                            aria-label="Update sales pipeline stage"
+                                            @click.stop
+                                            @change="quickUpdateLead(lead, 'status', $event)"
                                         >
-                                            {{ s.label }}
-                                        </option>
-                                    </select>
+                                            <option
+                                                v-for="s in statuses.filter((item) => item.value !== 'converted' || lead.status === 'converted')"
+                                                :key="s.value"
+                                                :value="s.value"
+                                            >
+                                                {{ s.label }}
+                                            </option>
+                                        </select>
                                     <small
                                         v-if="lead.status === 'converted'"
                                         class="crm-converted-lock"
@@ -1212,22 +1191,31 @@ onMounted(() => {
                                             )
                                         }}</small
                                     >
+                                    </div>
                                 </td>
                                 <td>
-                                    <span
-                                        :class="{
-                                            overdue:
-                                                isOverdue(
-                                                    lead.next_follow_up_at,
-                                                ) &&
-                                                !['converted', 'lost'].includes(
-                                                    lead.status,
-                                                ),
-                                        }"
-                                        >{{
-                                            formatDate(lead.next_follow_up_at)
-                                        }}</span
-                                    >
+                                    <div class="crm-followup-editor" @click.stop>
+                                        <span
+                                            class="crm-followup-state"
+                                            :class="{
+                                                overdue: isOverdue(lead.next_follow_up_at) && !['converted', 'lost'].includes(lead.status),
+                                                scheduled: !!lead.next_follow_up_at && !isOverdue(lead.next_follow_up_at),
+                                                unscheduled: !lead.next_follow_up_at,
+                                            }"
+                                        >
+                                            <Icon :name="!lead.next_follow_up_at ? 'calendar-plus' : isOverdue(lead.next_follow_up_at) && !['converted', 'lost'].includes(lead.status) ? 'alert-circle' : 'calendar-check'" :size="12" />
+                                            {{ !lead.next_follow_up_at ? 'Not scheduled' : isOverdue(lead.next_follow_up_at) && !['converted', 'lost'].includes(lead.status) ? 'Overdue' : 'Scheduled' }}
+                                        </span>
+                                        <input
+                                            class="crm-followup-input"
+                                            type="datetime-local"
+                                            :value="toLocalInput(lead.next_follow_up_at)"
+                                            :disabled="quickSaving || lead.status === 'converted'"
+                                            :aria-label="`Set next follow-up for ${lead.name}`"
+                                            @change="quickUpdateLead(lead, 'next_follow_up_at', $event)"
+                                        />
+                                        <small v-if="lead.next_follow_up_at">{{ formatDate(lead.next_follow_up_at) }}</small>
+                                    </div>
                                 </td>
                                 <td>
                                     <span class="created-by"
@@ -6053,5 +6041,194 @@ onMounted(() => {
     .crm-filters { padding: 11px 13px; }
     .crm-table-wrap { padding-inline: 5px; }
     .crm-lead-register-table { min-width: 980px !important; }
+}
+
+/* MADINA Scale CRM — industry register controls and follow-up workflow */
+.crm-register-kicker {
+    display: block;
+    margin-bottom: 6px;
+    color: #0b9870;
+    font-size: 8px;
+    font-weight: 850;
+    letter-spacing: .14em;
+}
+.crm-panel-head h2 {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+.crm-panel-head h2::before {
+    content: "";
+    width: 4px;
+    height: 18px;
+    border-radius: 5px;
+    background: linear-gradient(180deg, #18b981, #07815f);
+}
+.crm-panel-head p {
+    line-height: 1.6;
+}
+.crm-lead-register-table th:nth-child(1),
+.crm-lead-register-table td:nth-child(1) { width: 24%; }
+.crm-lead-register-table th:nth-child(2),
+.crm-lead-register-table td:nth-child(2) { width: 9%; }
+.crm-lead-register-table th:nth-child(3),
+.crm-lead-register-table td:nth-child(3) { width: 13%; }
+.crm-lead-register-table th:nth-child(4),
+.crm-lead-register-table td:nth-child(4) { width: 13%; }
+.crm-lead-register-table th:nth-child(5),
+.crm-lead-register-table td:nth-child(5) { width: 16%; }
+.crm-lead-register-table th:nth-child(6),
+.crm-lead-register-table td:nth-child(6) { width: 17%; }
+.crm-lead-register-table th:nth-child(7),
+.crm-lead-register-table td:nth-child(7) { width: 8%; }
+.crm-register-field {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    min-width: 0;
+}
+.crm-register-field-label {
+    color: #a0aab6;
+    font-size: 7px;
+    font-weight: 850;
+    letter-spacing: .12em;
+    line-height: 1;
+}
+.crm-lead-register-table .crm-inline-select {
+    width: 100%;
+    min-height: 36px;
+    padding: 0 25px 0 10px;
+    border: 1px solid #e2eaf0;
+    border-radius: 10px;
+    color: #34445a;
+    font-size: 9px;
+    font-weight: 750;
+    line-height: 1.2;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .025);
+    transition: border-color .16s ease, box-shadow .16s ease, background .16s ease;
+}
+.crm-lead-register-table .crm-inline-type.retail {
+    border-color: #d9e9fa;
+    background-color: #f2f8ff;
+    color: #315f91;
+}
+.crm-lead-register-table .crm-inline-type.b2b {
+    border-color: #e4dcf8;
+    background-color: #f7f3ff;
+    color: #6747a2;
+}
+.crm-lead-register-table .crm-inline-type.undecided {
+    border-color: #e3e9ef;
+    background-color: #f7f9fb;
+    color: #64748b;
+}
+.crm-lead-register-table .crm-inline-status.new {
+    border-color: #d9e7fa;
+    background-color: #f2f7ff;
+    color: #3768a5;
+}
+.crm-lead-register-table .crm-inline-status.contacting {
+    border-color: #e5def8;
+    background-color: #f7f4ff;
+    color: #7453ae;
+}
+.crm-lead-register-table .crm-inline-status.interested {
+    border-color: #d5edf1;
+    background-color: #f0fbfc;
+    color: #237d8c;
+}
+.crm-lead-register-table .crm-inline-status.qualified {
+    border-color: #d4eee3;
+    background-color: #effaf5;
+    color: #147653;
+}
+.crm-lead-register-table .crm-inline-status.follow_up {
+    border-color: #f2e4c6;
+    background-color: #fff9ed;
+    color: #9a6819;
+}
+.crm-lead-register-table .crm-inline-status.lost {
+    border-color: #e5e8ed;
+    background-color: #f6f7f9;
+    color: #737f8e;
+}
+.crm-lead-register-table .crm-inline-select:focus-visible {
+    outline: 0;
+    border-color: #0da77b;
+    box-shadow: 0 0 0 3px rgba(13, 167, 123, .12);
+}
+.crm-followup-editor {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+    min-width: 0;
+}
+.crm-followup-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: #718096;
+    font-size: 8px;
+    font-weight: 800;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+}
+.crm-followup-state.scheduled { color: #13815e; }
+.crm-followup-state.overdue { color: #c2413b; }
+.crm-followup-state.unscheduled { color: #8995a4; }
+.crm-followup-input {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: 31px;
+    padding: 0 7px;
+    border: 1px solid #e4eaf0;
+    border-radius: 8px;
+    background: #fff;
+    color: #34445a;
+    font-size: 9px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.crm-followup-input:hover:not(:disabled) {
+    border-color: #b8dcca;
+    background: #fbfefc;
+}
+.crm-followup-input:focus-visible {
+    outline: 0;
+    border-color: #0da77b;
+    box-shadow: 0 0 0 3px rgba(13, 167, 123, .10);
+}
+.crm-followup-input:disabled {
+    cursor: not-allowed;
+    background: #f5f7f8;
+    color: #a0aab6;
+}
+.crm-followup-editor small {
+    color: #9aa5b2;
+    font-size: 8px;
+    line-height: 1.35;
+}
+.crm-lead-register-table .crm-actions button {
+    width: 30px;
+    height: 31px;
+    border-radius: 9px;
+    background: #f8fafb;
+}
+.crm-lead-register-table .crm-actions button:focus-visible {
+    outline: 2px solid #0da77b;
+    outline-offset: 2px;
+}
+.crm-lead-register-table tbody tr:focus-visible td {
+    background: #f0faf5 !important;
+}
+@media (max-width: 1180px) {
+    .crm-lead-register-table { min-width: 1040px !important; }
+}
+@media (max-width: 760px) {
+    .crm-register-kicker { font-size: 7px; }
+    .crm-lead-register-table { min-width: 1040px !important; }
 }
 </style>
