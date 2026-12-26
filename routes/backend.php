@@ -313,6 +313,18 @@ Route::prefix('backend')->middleware('auth')->group(function () {
     | Sales CRM — Lead Management
     |--------------------------------------------------------------------------
     */
+
+    Route::get('/sales-crm/order-journey', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.orders.view'), 403);
+
+        return Inertia::render('SalesCRM/OrderJourney/Index', [
+            'userName' => $user->name,
+            'userEmail' => $user->email,
+        ]);
+    })->name('sales-crm.order-journey.index');
+
     Route::get('/sales-crm/leads', function () {
         $user = request()->user();
         abort_unless($user !== null, 401);

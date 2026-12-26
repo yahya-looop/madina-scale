@@ -45,6 +45,8 @@ class SalesOrderController extends Controller
             'active' => (clone $baseScope)->whereIn('status', ['pending', 'confirmed', 'processing', 'partially_fulfilled', 'fulfilled', 'shipped', 'in_transit', 'at_courier', 'partially_delivered', 'delivery_failed'])->count(),
             'pending' => (clone $baseScope)->where('status', 'pending')->count(),
             'fulfilled' => (clone $baseScope)->whereIn('status', ['fulfilled', 'shipped', 'in_transit', 'at_courier', 'delivered'])->count(),
+            'delivered' => (clone $baseScope)->where('status', 'delivered')->count(),
+            'delivery_failed' => (clone $baseScope)->where('status', 'delivery_failed')->count(),
         ];
         $query = $this->locationAccess->scopeViewable(
             SalesOrder::query()->with(['location:id,name,code', 'creator:id,name', 'items']),

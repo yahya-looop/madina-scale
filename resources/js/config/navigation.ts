@@ -168,6 +168,12 @@ export const primaryNavigation: NavigationItem[] = [
                 permission: 'system.crm.leads.view',
             },
             {
+                label: 'Order Journey Monitor',
+                href: '/backend/sales-crm/order-journey',
+                icon: 'route',
+                permission: 'system.orders.view',
+            },
+            {
                 label: 'Delivered Orders & Feedback',
                 href: '/backend/sales-crm/feedback',
                 icon: 'message-square-heart',
