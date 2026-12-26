@@ -93,7 +93,7 @@ class SalesCrmWorkspaceController extends Controller
         return response()->json([
             'stats' => ['open' => SalesCrmSupportTicket::whereIn('status', ['open', 'in_progress'])->count(), 'waiting' => SalesCrmSupportTicket::where('status', 'waiting_customer')->count(), 'resolved' => SalesCrmSupportTicket::where('status', 'resolved')->count(), 'urgent' => SalesCrmSupportTicket::where('priority', 'urgent')->whereNotIn('status', ['resolved', 'closed'])->count()],
             'members' => User::query()->orderBy('name')->get(['id', 'name']),
-            'orders' => SalesOrder::query()->latest('id')->limit(100)->get(['id', 'order_number', 'customer_name', 'customer_phone', 'status']),
+            'orders' => SalesOrder::query()->where('status', 'delivered')->latest('id')->limit(100)->get(['id', 'order_number', 'customer_name', 'customer_phone', 'status']),
             'data' => $query->latest('id')->paginate(15),
         ]);
     }
@@ -109,6 +109,7 @@ class SalesCrmWorkspaceController extends Controller
             'assigned_to' => ['nullable', 'integer', 'exists:users,id'],
         ]);
         $order = SalesOrder::findOrFail($data['sales_order_id']);
+        abort_unless($order->status === 'delivered', 422, 'Support tickets can only be opened for delivered orders.');
         $ticket = DB::transaction(function () use ($data, $order, $request) {
             $ticket = SalesCrmSupportTicket::create($data + [
                 'ticket_number' => 'SUP-'.now()->format('ymd').'-'.Str::upper(Str::random(5)),

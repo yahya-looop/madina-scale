@@ -438,6 +438,8 @@ class SalesCrmLeadManagementTest extends TestCase
 
         $this->assertSame(2, $response->json('total'));
         $this->assertSame(2, $response->json('stats.total'));
+        $this->assertSame(2, $response->json('status_counts.new'));
+        $this->assertSame(0, $response->json('status_counts.converted'));
         $this->assertSame(
             [$visibleLead->id, $unlocatedLead->id],
             collect($response->json('data'))->pluck('id')->sort()->values()->all(),

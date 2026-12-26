@@ -43,6 +43,7 @@ use App\Http\Controllers\ProductVariantController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\SalesOrderController;
+use App\Http\Controllers\SalesCrmWorkspaceController;
 use App\Http\Controllers\SalesReturnController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\SeoManagementController;
@@ -97,6 +98,30 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::post('/leads/{lead}/assignment', [LeadController::class, 'assign'])->middleware('permission:system.crm.leads.update');
     Route::delete('/leads/{lead}', [LeadController::class, 'destroy'])->middleware('permission:system.crm.leads.delete');
     Route::post('/leads/{lead}/activities', [LeadController::class, 'storeActivity'])->middleware('permission:system.crm.activities.create');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Sales CRM — customer feedback, order outcomes and support
+    |--------------------------------------------------------------------------
+    */
+    Route::get('/crm/feedback/orders', [SalesCrmWorkspaceController::class, 'deliveredOrders'])
+        ->middleware('permission:system.crm.feedback.view');
+    Route::get('/crm/feedback/orders/{order}', [SalesCrmWorkspaceController::class, 'feedbackHistory'])
+        ->middleware('permission:system.crm.feedback.view');
+    Route::post('/crm/feedback/orders/{order}', [SalesCrmWorkspaceController::class, 'storeFeedback'])
+        ->middleware('permission:system.crm.feedback.create');
+
+    Route::get('/crm/returns-cancellations', [SalesCrmWorkspaceController::class, 'returnsAndCancellations'])
+        ->middleware('permission:system.crm.returns.view');
+
+    Route::get('/crm/support', [SalesCrmWorkspaceController::class, 'supportIndex'])
+        ->middleware('permission:system.crm.support.view');
+    Route::post('/crm/support', [SalesCrmWorkspaceController::class, 'storeSupport'])
+        ->middleware('permission:system.crm.support.create');
+    Route::get('/crm/support/{ticket}', [SalesCrmWorkspaceController::class, 'supportDetail'])
+        ->middleware('permission:system.crm.support.view');
+    Route::patch('/crm/support/{ticket}', [SalesCrmWorkspaceController::class, 'updateSupport'])
+        ->middleware('permission:system.crm.support.update');
 
     /*
     |--------------------------------------------------------------------------

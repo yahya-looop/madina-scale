@@ -324,6 +324,48 @@ Route::prefix('backend')->middleware('auth')->group(function () {
         ]);
     })->name('sales-crm.leads.index');
 
+    Route::get('/sales-crm/feedback', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.crm.feedback.view'), 403);
+
+        return Inertia::render('SalesCRM/Workspace/Index', [
+            'mode' => 'feedback',
+            'userName' => $user->name,
+            'userEmail' => $user->email,
+            'canCreate' => $user->can('system.crm.feedback.create'),
+            'canUpdate' => false,
+        ]);
+    })->name('sales-crm.feedback.index');
+
+    Route::get('/sales-crm/returns-cancellations', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.crm.returns.view'), 403);
+
+        return Inertia::render('SalesCRM/Workspace/Index', [
+            'mode' => 'returns',
+            'userName' => $user->name,
+            'userEmail' => $user->email,
+            'canCreate' => false,
+            'canUpdate' => false,
+        ]);
+    })->name('sales-crm.returns.index');
+
+    Route::get('/sales-crm/support', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.crm.support.view'), 403);
+
+        return Inertia::render('SalesCRM/Workspace/Index', [
+            'mode' => 'support',
+            'userName' => $user->name,
+            'userEmail' => $user->email,
+            'canCreate' => $user->can('system.crm.support.create'),
+            'canUpdate' => $user->can('system.crm.support.update'),
+        ]);
+    })->name('sales-crm.support.index');
+
     /*
     |--------------------------------------------------------------------------
     | B2B & Wholesale Management

@@ -40,12 +40,20 @@ class LeadController extends Controller
             $query->whereNotNull('next_follow_up_at')->where('next_follow_up_at', '<=', now())->whereNotIn('status', ['converted', 'lost']);
         }
 
+        $statusCounts = (clone $visibleLeads)
+            ->selectRaw('status, COUNT(*) as aggregate')
+            ->groupBy('status')
+            ->pluck('aggregate', 'status')
+            ->map(fn ($count) => (int) $count)
+            ->all();
+
         $stats = [
             'total' => (clone $visibleLeads)->count(),
             'new' => (clone $visibleLeads)->where('status', 'new')->count(),
             'follow_up_due' => (clone $visibleLeads)->whereNotNull('next_follow_up_at')->where('next_follow_up_at', '<=', now())->whereNotIn('status', ['converted', 'lost'])->count(),
             'converted' => (clone $visibleLeads)->where('status', 'converted')->count(),
         ];
+        $statusCounts = array_replace(array_fill_keys($this->statuses(), 0), $statusCounts);
         $sortBy = $request->input('sort_by', 'follow_up');
         $sortDirection = $request->input('sort_direction', 'asc');
         if (! in_array($sortBy, ['follow_up', 'created_at', 'name', 'status', 'interest_level'], true)) {
@@ -64,7 +72,7 @@ class LeadController extends Controller
         $leads = $query->orderByDesc('id')
             ->paginate(min(max($request->integer('per_page', 15), 1), 50))->withQueryString();
 
-        return response()->json(array_merge($leads->toArray(), ['stats' => $stats]));
+        return response()->json(array_merge($leads->toArray(), ['stats' => $stats, 'status_counts' => $statusCounts]));
     }
 
     /**

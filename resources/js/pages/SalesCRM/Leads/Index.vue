@@ -120,6 +120,8 @@ const leads = ref<Lead[]>([]),
     loading = ref(false),
     saving = ref(false),
     convertConfirmOpen = ref(false),
+    archiveConfirmOpen = ref(false),
+    archiveSaving = ref(false),
     orderModalOpen = ref(false),
     orderOptionsLoading = ref(false),
     orderSubmitting = ref(false),
@@ -130,12 +132,24 @@ const leads = ref<Lead[]>([]),
     sortBy = ref('follow_up'),
     sortDirection = ref('asc'),
     showAdvancedFilters = ref(false),
+    compactRows = ref(false),
     page = ref(1),
     lastPage = ref(1),
     total = ref(0),
     notice = ref(''),
     error = ref('');
 const stats = ref({ total: 0, new: 0, follow_up_due: 0, converted: 0 });
+const statusCounts = ref<Record<LeadStatus, number>>({ new: 0, contacting: 0, qualified: 0, interested: 0, follow_up: 0, converted: 0, lost: 0 });
+const pipelineStages = computed(() => [
+    { value: 'new' as LeadStatus, label: 'New', hint: 'Fresh prospects', tone: 'blue' },
+    { value: 'contacting' as LeadStatus, label: 'Contacting', hint: 'First touch made', tone: 'violet' },
+    { value: 'interested' as LeadStatus, label: 'Interested', hint: 'Showing intent', tone: 'cyan' },
+    { value: 'qualified' as LeadStatus, label: 'Qualified', hint: 'Ready for sales', tone: 'green' },
+    { value: 'follow_up' as LeadStatus, label: 'Follow-up', hint: 'Needs attention', tone: 'amber' },
+    { value: 'converted' as LeadStatus, label: 'Converted', hint: 'Won customers', tone: 'emerald' },
+    { value: 'lost' as LeadStatus, label: 'Lost', hint: 'Closed prospects', tone: 'slate' },
+]);
+const archiveTarget = ref<Lead | null>(null);
 const formOpen = ref(false),
     editing = ref<Lead | null>(null),
     detail = ref<Lead | null>(null),
@@ -314,6 +328,7 @@ async function loadLeads() {
         total.value = p.total || 0;
         lastPage.value = p.last_page || 1;
         stats.value = p.stats || stats.value;
+        if (p.status_counts) statusCounts.value = { ...statusCounts.value, ...p.status_counts };
     } catch (e) {
         error.value = e instanceof Error ? e.message : 'Could not load leads.';
         leads.value = [];
@@ -768,8 +783,15 @@ async function saveActivity() {
         activitySaving.value = false;
     }
 }
-async function archiveLead(lead: Lead) {
-    if (!confirm(`Archive lead ${lead.name}?`)) return;
+function archiveLead(lead: Lead) {
+    archiveTarget.value = lead;
+    archiveConfirmOpen.value = true;
+}
+
+async function confirmArchiveLead() {
+    const lead = archiveTarget.value;
+    if (!lead || archiveSaving.value) return;
+    archiveSaving.value = true;
     error.value = '';
     try {
         const r = await fetch(`/api/v1/backend/leads/${lead.id}`, {
@@ -779,12 +801,16 @@ async function archiveLead(lead: Lead) {
         });
         if (!r.ok)
             throw new Error(await readError(r, 'Could not archive lead.'));
-        detail.value = null;
-        notice.value = 'Lead archived.';
+        if (detail.value?.id === lead.id) detail.value = null;
+        archiveConfirmOpen.value = false;
+        archiveTarget.value = null;
+        notice.value = `Lead ${lead.name} archived successfully.`;
         await loadLeads();
     } catch (e) {
         error.value =
             e instanceof Error ? e.message : 'Could not archive lead.';
+    } finally {
+        archiveSaving.value = false;
     }
 }
 function labelForStatus(value: string) {
@@ -857,10 +883,34 @@ onMounted(() => {
                     ><small>Marked as converted</small>
                 </article>
             </section>
+            <section class="crm-pipeline" aria-label="Lead pipeline overview">
+                <div class="crm-pipeline-heading">
+                    <div>
+                        <span class="crm-eyebrow">PIPELINE OVERVIEW</span>
+                        <h2>Track every opportunity</h2>
+                        <p>Choose a stage to focus the lead register below.</p>
+                    </div>
+                    <button type="button" class="crm-pipeline-reset" @click="clearFilters">
+                        <Icon name="list-filter" :size="14" /> View all leads
+                    </button>
+                </div>
+                <div class="crm-pipeline-grid">
+                    <button v-for="stage in pipelineStages" :key="stage.value"
+                        type="button" class="crm-stage-card"
+                        :class="[`tone-${stage.tone}`, { selected: statusFilter === stage.value }]"
+                        :aria-pressed="statusFilter === stage.value"
+                        @click="statusFilter = statusFilter === stage.value ? 'all' : stage.value; page = 1; loadLeads()">
+                        <span class="crm-stage-top"><span class="crm-stage-dot"></span><span>{{ stage.label }}</span><Icon name="arrow-up-right" :size="14" /></span>
+                        <strong>{{ statusCounts[stage.value] || 0 }}</strong>
+                        <small>{{ stage.hint }}</small>
+                    </button>
+                </div>
+            </section>
+
             <section class="crm-panel">
                 <div class="crm-panel-head">
                     <div>
-                        <h2>Lead register</h2>
+                        <h2>Lead register <span v-if="statusFilter !== 'all'" class="crm-current-stage">{{ labelForStatus(statusFilter) }}</span></h2>
                         <p>
                             Search by name, phone, location, lead code or
                             interested product.
@@ -947,6 +997,32 @@ onMounted(() => {
                         <Icon name="refresh-cw" :size="15" />
                         <span>{{ loading ? 'Loading…' : 'Refresh' }}</span>
                     </button>
+                    <button
+                        type="button"
+                        class="crm-secondary compact crm-density-toggle"
+                        :aria-pressed="compactRows"
+                        :title="compactRows ? 'Switch to comfortable row spacing' : 'Switch to compact row spacing'"
+                        @click="compactRows = !compactRows"
+                    >
+                        <Icon :name="compactRows ? 'rows-3' : 'list' " :size="15" />
+                        <span>{{ compactRows ? 'Comfortable' : 'Density' }}</span>
+                    </button>
+                </div>
+                <div v-if="hasActiveFilters" class="crm-active-filterbar">
+                    <span class="crm-active-filter-label"><Icon name="filter" :size="13" /> ACTIVE VIEW</span>
+                    <button v-if="search" type="button" class="crm-filter-chip" @click="search = ''; page = 1; loadLeads()">
+                        Search: {{ search }} <Icon name="x" :size="12" />
+                    </button>
+                    <button v-if="statusFilter !== 'all'" type="button" class="crm-filter-chip" @click="statusFilter = 'all'; page = 1; loadLeads()">
+                        {{ labelForStatus(statusFilter) }} <Icon name="x" :size="12" />
+                    </button>
+                    <button v-if="typeFilter !== 'all'" type="button" class="crm-filter-chip" @click="typeFilter = 'all'; page = 1; loadLeads()">
+                        {{ typeFilter === 'b2b' ? 'B2B / Wholesale' : typeFilter }} <Icon name="x" :size="12" />
+                    </button>
+                    <button v-if="followUpOnly" type="button" class="crm-filter-chip" @click="followUpOnly = false; page = 1; loadLeads()">
+                        Follow-ups due <Icon name="x" :size="12" />
+                    </button>
+                    <button type="button" class="crm-clear-view" @click="clearFilters">Clear view</button>
                 </div>
                 <div v-if="showAdvancedFilters" class="crm-advanced-filters">
                     <label
@@ -1012,7 +1088,7 @@ onMounted(() => {
                     ><span>Add your first prospect or adjust the filters.</span>
                 </div>
                 <div v-else class="crm-table-wrap">
-                    <table class="crm-table crm-lead-register-table">
+                    <table class="crm-table crm-lead-register-table" :class="{ 'is-compact': compactRows }">
                         <thead>
                             <tr>
                                 <th>Lead / contact</th>
@@ -1035,18 +1111,16 @@ onMounted(() => {
                                 @keydown.space.self.prevent="openDetail(lead)"
                             >
                                 <td>
-                                    <button
-                                        class="crm-link"
-                                        @click.stop="openDetail(lead)"
-                                    >
-                                        {{ lead.name }}</button
-                                    ><small
-                                        >{{ lead.lead_code }} ·
-                                        {{ lead.phone }}</small
-                                    ><small v-if="lead.interested_product"
-                                        >Interested:
-                                        {{ lead.interested_product }}</small
-                                    >
+                                    <div class="crm-lead-identity">
+                                        <span class="crm-lead-avatar">{{ lead.name.trim().split(/\\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase() }}</span>
+                                        <div class="crm-lead-identity-copy">
+                                            <button class="crm-link" @click.stop="openDetail(lead)">{{ lead.name }}</button>
+                                            <span class="crm-lead-code">{{ lead.lead_code }}</span>
+                                            <a class="crm-lead-phone" :href="`tel:${lead.phone}`" @click.stop><Icon name="phone" :size="11" /> {{ lead.phone }}</a>
+                                            <span v-if="lead.interested_product" class="crm-interest-line">Interested in {{ lead.interested_product }}</span>
+                                            <span class="crm-interest-badge" :class="`interest-${lead.interest_level || 'warm'}`">{{ (lead.interest_level || 'warm').toUpperCase() }} INTENT</span>
+                                        </div>
+                                    </div>
                                 </td>
                                 <td>
                                     {{
@@ -1208,10 +1282,7 @@ onMounted(() => {
                     </table>
                 </div>
                 <footer class="crm-pagination">
-                    <span
-                        >Page {{ page }} of {{ lastPage }} ·
-                        {{ total }} leads</span
-                    >
+                    <span class="crm-pagination-summary"><strong>{{ total }}</strong> leads · Page {{ page }} of {{ lastPage }} <small v-if="loading">Updating records…</small></span>
                     <div>
                         <button
                             :disabled="page <= 1 || loading"
@@ -2047,6 +2118,66 @@ onMounted(() => {
                             :size="16"
                         />
                         {{ saving ? 'Converting…' : 'Continue to order' }}
+                    </button>
+                </div>
+            </section>
+        </div>
+        <div
+            v-if="archiveConfirmOpen && archiveTarget"
+            class="crm-archive-confirm-backdrop"
+            role="presentation"
+            @click.self="!archiveSaving && (archiveConfirmOpen = false)"
+            @keydown.esc="!archiveSaving && (archiveConfirmOpen = false)"
+        >
+            <section
+                class="crm-archive-confirm"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="crm-archive-confirm-title"
+            >
+                <button
+                    class="crm-convert-confirm-close"
+                    type="button"
+                    aria-label="Close confirmation"
+                    :disabled="archiveSaving"
+                    @click="archiveConfirmOpen = false"
+                >
+                    <Icon name="x" :size="18" />
+                </button>
+                <div class="crm-archive-icon">
+                    <Icon name="archive" :size="24" />
+                </div>
+                <span class="crm-archive-kicker">LEAD ARCHIVE</span>
+                <h3 id="crm-archive-confirm-title">
+                    Archive {{ archiveTarget.name }}?
+                </h3>
+                <p>
+                    This lead will be removed from the active lead register.
+                    Its existing activity history will remain available in the
+                    system according to the lead archive rules.
+                </p>
+                <div class="crm-archive-summary">
+                    <span><Icon name="user-round" :size="15" /> {{ archiveTarget.name }}</span>
+                    <span><Icon name="phone" :size="15" /> {{ archiveTarget.phone }}</span>
+                    <span><Icon name="hash" :size="15" /> {{ archiveTarget.lead_code }}</span>
+                </div>
+                <div class="crm-confirm-actions">
+                    <button
+                        type="button"
+                        class="crm-confirm-cancel"
+                        :disabled="archiveSaving"
+                        @click="archiveConfirmOpen = false"
+                    >
+                        Keep lead
+                    </button>
+                    <button
+                        type="button"
+                        class="crm-archive-primary"
+                        :disabled="archiveSaving"
+                        @click="confirmArchiveLead"
+                    >
+                        <Icon :name="archiveSaving ? 'loader-circle' : 'archive'" :size="16" />
+                        {{ archiveSaving ? 'Archiving…' : 'Archive lead' }}
                     </button>
                 </div>
             </section>
@@ -4856,4 +4987,1071 @@ onMounted(() => {
 }
 .crm-toast-enter-active,.crm-toast-leave-active { transition: opacity .18s ease, transform .18s ease; }
 .crm-toast-enter-from,.crm-toast-leave-to { opacity: 0; transform: translateY(-8px); }
+</style>
+
+
+<style scoped>
+/* Shared modal finish: sticky chrome, consistent focus states and layered confirmations. */
+.crm-overlay {
+    z-index: 1000;
+    padding: 18px;
+    backdrop-filter: blur(6px);
+}
+.crm-modal {
+    border: 1px solid #e2e8f0;
+    border-radius: 20px;
+    box-shadow: 0 28px 90px rgba(15, 23, 42, .28);
+}
+.crm-modal > header {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    padding: 22px 26px 17px;
+    border-bottom: 1px solid #edf1f5;
+    background: rgba(255,255,255,.96);
+    backdrop-filter: blur(12px);
+}
+.crm-modal form > footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    padding: 14px 26px;
+    border-top: 1px solid #edf1f5;
+    background: rgba(255,255,255,.97);
+    backdrop-filter: blur(12px);
+}
+.crm-modal input:focus,
+.crm-modal select:focus,
+.crm-modal textarea:focus {
+    border-color: #83a5eb;
+    box-shadow: 0 0 0 3px rgba(49,91,214,.10);
+}
+.crm-archive-confirm-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: rgba(15,23,42,.58);
+    backdrop-filter: blur(7px);
+}
+.crm-archive-confirm {
+    position: relative;
+    width: min(100%, 500px);
+    padding: 29px;
+    border: 1px solid #e2e8f0;
+    border-radius: 22px;
+    background: #fff;
+    box-shadow: 0 30px 100px rgba(15,23,42,.34);
+    animation: crm-confirm-in .18s ease-out;
+}
+.crm-archive-icon {
+    width: 54px;
+    height: 54px;
+    display: grid;
+    place-items: center;
+    margin-bottom: 17px;
+    border: 1px solid #f4d7b0;
+    border-radius: 17px;
+    color: #b66b1b;
+    background: #fff7ed;
+}
+.crm-archive-kicker {
+    color: #b66b1b;
+    font-size: 10px;
+    font-weight: 850;
+    letter-spacing: .14em;
+}
+.crm-archive-confirm h3 {
+    margin: 8px 36px 10px 0;
+    color: #17263b;
+    font-size: 21px;
+    line-height: 1.3;
+    letter-spacing: -.025em;
+}
+.crm-archive-confirm > p {
+    margin: 0;
+    color: #64748b;
+    font-size: 12px;
+    line-height: 1.7;
+}
+.crm-archive-summary {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 18px;
+    padding: 14px;
+    border: 1px solid #e8edf3;
+    border-radius: 13px;
+    background: #f8fafc;
+}
+.crm-archive-summary span {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: #40516a;
+    font-size: 11px;
+}
+.crm-archive-summary svg { color: #b66b1b; }
+.crm-archive-primary {
+    min-height: 43px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 0 14px;
+    border: 1px solid #b45309;
+    border-radius: 11px;
+    color: #fff;
+    background: #b45309;
+    box-shadow: 0 5px 14px rgba(180,83,9,.18);
+    font-size: 12px;
+    font-weight: 750;
+    cursor: pointer;
+}
+.crm-archive-primary:disabled { opacity: .6; cursor: wait; }
+@media (max-width: 680px) {
+    .crm-modal > header,
+    .crm-modal form > footer { padding-inline: 17px; }
+    .crm-archive-confirm { padding: 24px 20px; }
+    .crm-archive-confirm .crm-confirm-actions { flex-direction: column-reverse; }
+    .crm-archive-confirm .crm-confirm-actions button { width: 100%; }
+}
+
+/* Lead Management — modern pipeline workspace */
+.crm-page.order-master-page { max-width: 1680px; margin-inline: auto; }
+.crm-heading { align-items: center; gap: 24px; margin-bottom: 22px; }
+.crm-heading .title-line h1 { letter-spacing: -.045em; font-size: clamp(25px, 2vw, 31px); }
+.crm-kpis { gap: 14px; margin-bottom: 18px; }
+.crm-kpis article { position:relative; overflow:hidden; min-height:132px; border:1px solid #e7edf4; border-radius:17px; padding:19px 20px; background:linear-gradient(145deg,#fff 0%,#fbfdff 100%); box-shadow:0 5px 18px rgba(25,45,75,.035); transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease; }
+.crm-kpis article:hover { transform:translateY(-2px); border-color:#cbd9e8; box-shadow:0 10px 25px rgba(25,45,75,.07); }
+.crm-kpis article strong { font-size:30px; letter-spacing:-.05em; margin:9px 0 5px; }
+.crm-pipeline { margin:0 0 19px; padding:19px; border:1px solid #e6ecf3; border-radius:18px; background:#fff; box-shadow:0 5px 18px rgba(25,45,75,.035); }
+.crm-pipeline-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:15px; }
+.crm-pipeline-heading h2 { margin:4px 0 3px; color:#172338; font-size:16px; font-weight:780; letter-spacing:-.025em; }
+.crm-pipeline-heading p { margin:0; color:#8793a4; font-size:11px; }
+.crm-eyebrow { color:#8795a8; font-size:9px; font-weight:850; letter-spacing:.13em; }
+.crm-pipeline-reset { display:inline-flex; align-items:center; gap:7px; min-height:34px; padding:0 11px; border:1px solid #e3e9f0; border-radius:9px; background:#fff; color:#526176; font-size:10px; font-weight:750; cursor:pointer; transition:.18s ease; }
+.crm-pipeline-reset:hover { color:#07966d; border-color:#9edcc8; background:#f2fcf8; }
+.crm-pipeline-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:9px; }
+.crm-stage-card { min-width:0; text-align:left; padding:12px; border:1px solid #e8edf3; border-radius:12px; background:#fbfcfe; cursor:pointer; color:#27364b; transition:transform .16s ease,border-color .16s ease,background .16s ease,box-shadow .16s ease; }
+.crm-stage-card:hover { transform:translateY(-2px); border-color:#cbd7e5; box-shadow:0 7px 16px rgba(25,45,75,.06); }
+.crm-stage-card.selected { border-color:#0aa477; background:#effbf6; box-shadow:0 0 0 2px rgba(10,164,119,.10); }
+.crm-stage-top { display:flex; align-items:center; gap:6px; color:#68778b; font-size:10px; font-weight:750; white-space:nowrap; }
+.crm-stage-top svg { margin-left:auto; opacity:.45; }
+.crm-stage-dot { width:7px; height:7px; flex:0 0 7px; border-radius:50%; background:#8ba0b8; }
+.crm-stage-card strong { display:block; margin:9px 0 2px; color:#1b2b40; font-size:25px; line-height:1; letter-spacing:-.045em; }
+.crm-stage-card small { color:#929eae; font-size:9px; white-space:nowrap; }
+.crm-stage-card.tone-blue .crm-stage-dot { background:#4788df; }
+.crm-stage-card.tone-violet .crm-stage-dot { background:#9270d7; }
+.crm-stage-card.tone-cyan .crm-stage-dot { background:#21a5bd; }
+.crm-stage-card.tone-green .crm-stage-dot { background:#2d9e79; }
+.crm-stage-card.tone-amber .crm-stage-dot { background:#d99a36; }
+.crm-stage-card.tone-emerald .crm-stage-dot { background:#07966d; }
+.crm-stage-card.tone-slate .crm-stage-dot { background:#8b97a6; }
+.crm-current-stage { display:inline-flex; vertical-align:middle; margin-left:7px; padding:3px 8px; border-radius:20px; background:#eaf8f2; color:#07865f; font-size:9px; font-weight:800; letter-spacing:0; }
+.crm-panel { border-radius:18px; border-color:#e6ecf3; box-shadow:0 5px 18px rgba(25,45,75,.035); }
+.crm-panel-head { padding:19px 21px 15px; }
+.crm-filters { gap:9px; padding:0 20px 15px; }
+.crm-search,.crm-sort,.crm-secondary.compact { border-radius:11px; min-height:43px; }
+@media (max-width:1180px) { .crm-pipeline-grid { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+@media (max-width:760px) { .crm-pipeline { padding:14px; } .crm-pipeline-heading { align-items:flex-start; } .crm-pipeline-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .crm-stage-card small { white-space:normal; } .crm-heading { align-items:flex-start; flex-direction:column; } }
+@media (max-width:420px) { .crm-pipeline-grid { grid-template-columns:1fr 1fr; gap:7px; } .crm-stage-card { padding:10px; } .crm-stage-top { font-size:9px; } }
+
+
+/* Premium Lead Register refinement */
+.crm-panel {
+    overflow: hidden;
+    border: 1px solid #e4eaf1;
+    border-radius: 20px;
+    background: linear-gradient(180deg, #fff 0%, #fcfdff 100%);
+    box-shadow: 0 14px 38px rgba(15, 23, 42, .045), 0 2px 7px rgba(15, 23, 42, .025);
+}
+.crm-panel-head {
+    padding: 23px 25px 18px;
+    align-items: center;
+}
+.crm-panel-head h2 {
+    display:flex;
+    align-items:center;
+    gap:10px;
+    font-size:17px;
+    letter-spacing:-.035em;
+    font-weight:780;
+}
+.crm-panel-head p { margin-top:6px; color:#8793a4; }
+.crm-count {
+    border:1px solid #dce8e8;
+    background:#f5fbf9;
+    color:#087c62;
+    border-radius:999px;
+    padding:8px 13px;
+    font-size:11px;
+    font-weight:750;
+    white-space:nowrap;
+}
+.crm-filters {
+    padding: 13px 24px;
+    gap:10px;
+    background:#f8fafc;
+    border-top:1px solid #eef2f6;
+    border-bottom:1px solid #e9eef4;
+}
+.crm-search {
+    min-height:48px;
+    border-radius:13px;
+    background:#fff;
+    border:1px solid #dfe6ee;
+    box-shadow:0 1px 2px rgba(15,23,42,.025);
+}
+.crm-search:focus-within {
+    border-color:#10a37f;
+    box-shadow:0 0 0 3px rgba(16,163,127,.10);
+}
+.crm-search input { font-size:12px; font-weight:550; color:#263548; }
+.crm-sort, .crm-secondary.compact {
+    min-height:46px;
+    border-radius:12px;
+}
+.crm-secondary.compact {
+    padding:0 14px;
+    font-size:12px;
+    font-weight:700;
+}
+.crm-secondary.compact:hover:not(:disabled) {
+    border-color:#b9d9d0;
+    color:#087c62;
+    background:#f4fbf8;
+}
+.crm-advanced-filters {
+    padding:15px 24px;
+    background:#fbfdfd;
+    border-bottom:1px solid #e9eef4;
+}
+.crm-active-filterbar {
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
+    gap:7px;
+    padding:11px 24px;
+    border-bottom:1px solid #edf1f5;
+    background:#fff;
+}
+.crm-active-filter-label {
+    display:inline-flex;
+    align-items:center;
+    gap:5px;
+    margin-right:4px;
+    color:#8793a4;
+    font-size:9px;
+    font-weight:850;
+    letter-spacing:.11em;
+}
+.crm-filter-chip {
+    display:inline-flex;
+    align-items:center;
+    gap:7px;
+    max-width:260px;
+    padding:6px 9px;
+    border:1px solid #d9e9e3;
+    border-radius:8px;
+    background:#f2faf6;
+    color:#087c62;
+    font-size:10px;
+    font-weight:700;
+    cursor:pointer;
+}
+.crm-filter-chip:hover { background:#e6f6ed; }
+.crm-clear-view {
+    margin-left:auto;
+    padding:5px 7px;
+    border:0;
+    background:transparent;
+    color:#64748b;
+    font-size:10px;
+    font-weight:700;
+    cursor:pointer;
+}
+.crm-clear-view:hover { color:#047857; }
+.crm-table-wrap {
+    overflow-x:auto;
+    scrollbar-color:#cbd5e1 transparent;
+    scrollbar-width:thin;
+}
+.crm-lead-register-table {
+    width:100%;
+    min-width:1040px;
+    border-collapse:separate;
+    border-spacing:0;
+}
+.crm-lead-register-table thead th {
+    position:sticky;
+    top:0;
+    z-index:2;
+    padding:13px 15px;
+    background:#f7f9fc;
+    color:#7c8999;
+    border-bottom:1px solid #e5ebf1;
+    font-size:9px;
+    font-weight:850;
+    letter-spacing:.085em;
+    text-transform:uppercase;
+    white-space:nowrap;
+}
+.crm-lead-register-table thead th:first-child,
+.crm-lead-register-table tbody td:first-child { padding-left:25px; }
+.crm-lead-register-table tbody td {
+    padding:16px 15px;
+    border-bottom:1px solid #edf1f5;
+    color:#526174;
+    font-size:11px;
+    vertical-align:middle;
+    transition:background .16s ease;
+}
+.crm-lead-register-table tbody tr:last-child td { border-bottom:0; }
+.crm-lead-register-table tbody tr:hover td { background:#f8fcfa; }
+.crm-lead-register-table tbody tr:focus-visible {
+    outline:2px solid #10a37f;
+    outline-offset:-2px;
+}
+.crm-lead-identity {
+    display:flex;
+    align-items:center;
+    gap:11px;
+    min-width:210px;
+}
+.crm-lead-avatar {
+    display:grid;
+    place-items:center;
+    flex:0 0 38px;
+    width:38px;
+    height:38px;
+    border:1px solid #d9eee5;
+    border-radius:12px;
+    background:linear-gradient(145deg,#e9f8f0,#eaf2ff);
+    color:#087c62;
+    font-size:11px;
+    font-weight:850;
+    letter-spacing:-.03em;
+}
+.crm-lead-identity-copy {
+    display:flex;
+    flex-direction:column;
+    align-items:flex-start;
+    gap:3px;
+    min-width:0;
+}
+.crm-lead-identity-copy .crm-link {
+    max-width:230px;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+    color:#172b42;
+    font-size:12px;
+    font-weight:780;
+    letter-spacing:-.015em;
+}
+.crm-lead-identity-copy .crm-link:hover { color:#059669; }
+.crm-lead-code {
+    color:#9aa5b3;
+    font-size:9px;
+    font-weight:650;
+    letter-spacing:.025em;
+}
+.crm-lead-phone {
+    display:inline-flex;
+    align-items:center;
+    gap:4px;
+    color:#64748b;
+    font-size:10px;
+    text-decoration:none;
+}
+.crm-lead-phone:hover { color:#059669; }
+.crm-interest-line {
+    max-width:220px;
+    overflow:hidden;
+    color:#8b97a6;
+    font-size:9px;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+}
+.crm-interest-badge {
+    display:inline-flex;
+    align-items:center;
+    margin-top:7px;
+    padding:4px 7px;
+    border-radius:6px;
+    font-size:8px;
+    font-weight:850;
+    letter-spacing:.055em;
+}
+.crm-interest-badge.interest-hot { color:#c2410c; background:#fff2e8; }
+.crm-interest-badge.interest-warm { color:#a16207; background:#fff8df; }
+.crm-interest-badge.interest-cold { color:#64748b; background:#f1f5f9; }
+.crm-inline-select {
+    min-height:36px;
+    border-radius:10px;
+    font-size:10px;
+    font-weight:750;
+    cursor:pointer;
+}
+.crm-actions { display:flex; align-items:center; gap:6px; }
+.crm-actions button {
+    display:grid;
+    place-items:center;
+    width:32px;
+    height:32px;
+    border:1px solid #e5ebf1;
+    border-radius:9px;
+    background:#fff;
+    color:#718096;
+    transition:all .16s ease;
+}
+.crm-actions button:hover {
+    border-color:#b9ded0;
+    background:#effaf4;
+    color:#07835f;
+    transform:translateY(-1px);
+}
+.crm-pagination {
+    min-height:62px;
+    padding:12px 24px;
+    border-top:1px solid #e9eef4;
+    background:#fbfcfe;
+}
+.crm-pagination-summary {
+    color:#8793a4;
+    font-size:11px;
+    font-weight:600;
+}
+.crm-pagination-summary strong { color:#263548; font-weight:800; }
+.crm-pagination-summary small { display:inline-block; margin-left:7px; color:#059669; }
+.crm-pagination button {
+    min-height:34px;
+    padding:0 13px;
+    border:1px solid #dfe6ee;
+    border-radius:9px;
+    background:#fff;
+    color:#475569;
+    font-size:10px;
+    font-weight:750;
+}
+.crm-pagination button:not(:disabled):hover {
+    border-color:#9bd6bd;
+    color:#047857;
+    background:#f3fbf7;
+}
+.crm-empty {
+    min-height:190px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:10px;
+    color:#8793a4;
+    background:radial-gradient(ellipse at center,#f5fbf8 0%,#fff 68%);
+}
+.crm-empty strong { color:#263548; font-size:13px; }
+@media (max-width:760px) {
+    .crm-panel { border-radius:15px; }
+    .crm-panel-head { padding:18px 15px 14px; align-items:flex-start; }
+    .crm-filters { padding:11px 13px; flex-wrap:wrap; }
+    .crm-search { flex:1 1 100%; }
+    .crm-active-filterbar { padding:10px 13px; }
+    .crm-advanced-filters { padding:13px; }
+    .crm-pagination { padding:12px 14px; }
+}
+
+/* Lead Register layout correction: prevent intent/date collisions and clipped identity columns. */
+.crm-table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: visible;
+    overscroll-behavior-inline: contain;
+}
+.crm-lead-register-table {
+    width: 100%;
+    min-width: 1080px;
+    table-layout: fixed;
+}
+.crm-lead-register-table th:nth-child(1),
+.crm-lead-register-table td:nth-child(1) { width: 25%; }
+.crm-lead-register-table th:nth-child(2),
+.crm-lead-register-table td:nth-child(2) { width: 10%; }
+.crm-lead-register-table th:nth-child(3),
+.crm-lead-register-table td:nth-child(3) { width: 14%; }
+.crm-lead-register-table th:nth-child(4),
+.crm-lead-register-table td:nth-child(4) { width: 14%; }
+.crm-lead-register-table th:nth-child(5),
+.crm-lead-register-table td:nth-child(5) { width: 13%; }
+.crm-lead-register-table th:nth-child(6),
+.crm-lead-register-table td:nth-child(6) { width: 16%; }
+.crm-lead-register-table th:nth-child(7),
+.crm-lead-register-table td:nth-child(7) { width: 8%; }
+.crm-lead-register-table tbody td {
+    overflow-wrap: anywhere;
+}
+.crm-lead-register-table td:nth-child(4) .crm-inline-select {
+    display: block;
+    width: 100%;
+    min-width: 0;
+}
+.crm-lead-register-table .crm-interest-badge {
+    align-self: flex-start;
+    width: fit-content;
+    margin-top: 4px;
+    white-space: nowrap;
+}
+.crm-lead-register-table td:nth-child(5) > span {
+    display: inline-block;
+    max-width: 100%;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+.crm-lead-register-table td:nth-child(6) small {
+    overflow-wrap: anywhere;
+}
+.crm-lead-register-table td:nth-child(7) {
+    white-space: nowrap;
+}
+.crm-lead-identity {
+    min-width: 0;
+}
+.crm-lead-identity-copy {
+    flex: 1 1 auto;
+    width: 0;
+}
+.crm-lead-identity-copy .crm-link,
+.crm-lead-interest-line {
+    max-width: 100%;
+}
+@media (max-width: 1180px) {
+    .crm-lead-register-table { min-width: 1080px; }
+}
+
+/* Premium register v2 — fit the full workspace without a clipped first column. */
+.crm-panel {
+    overflow: clip;
+    border: 1px solid #e1e8ef;
+    border-radius: 20px;
+    background: #fff;
+    box-shadow: 0 16px 42px rgba(20, 37, 58, .055);
+}
+.crm-panel-head {
+    min-height: 86px;
+    padding: 21px 25px 17px;
+    background:
+        radial-gradient(circle at 96% 0%, rgba(16, 163, 127, .07), transparent 25%),
+        #fff;
+}
+.crm-panel-head h2 {
+    color: #142238;
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: -.045em;
+}
+.crm-panel-head p {
+    max-width: 620px;
+    margin-top: 6px;
+    color: #8491a2;
+    font-size: 11px;
+    line-height: 1.55;
+}
+.crm-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 12px;
+    border: 1px solid #d7eee5;
+    border-radius: 10px;
+    background: #f2fbf7;
+    color: #087b5c;
+    font-size: 10px;
+    font-weight: 800;
+}
+.crm-filters {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 13px 22px;
+    border-top: 1px solid #edf1f5;
+    border-bottom: 1px solid #e8edf2;
+    background: #f8fafc;
+}
+.crm-search {
+    flex: 1 1 390px;
+    min-width: 180px;
+    min-height: 46px;
+    padding-inline: 13px;
+    border: 1px solid #dfe7ee;
+    border-radius: 12px;
+    background: #fff;
+    transition: border-color .18s ease, box-shadow .18s ease;
+}
+.crm-search:focus-within {
+    border-color: #0eaa7c;
+    box-shadow: 0 0 0 3px rgba(14, 170, 124, .10);
+}
+.crm-search input {
+    min-width: 0;
+    color: #26364b;
+    font-size: 11px;
+    font-weight: 550;
+}
+.crm-sort, .crm-secondary.compact {
+    min-height: 44px;
+    border: 1px solid #dfe6ed;
+    border-radius: 11px;
+    background: #fff;
+    color: #35445a;
+    font-size: 11px;
+    font-weight: 700;
+}
+.crm-sort { flex: 0 1 205px; }
+.crm-filter-toggle.active {
+    border-color: #9ddbc4;
+    background: #effaf5;
+    color: #087b5c;
+}
+.crm-secondary.compact:hover:not(:disabled) {
+    border-color: #a9d9c7;
+    background: #f1faf6;
+    color: #087b5c;
+}
+.crm-active-filterbar {
+    padding: 10px 22px;
+    background: #fff;
+}
+.crm-advanced-filters {
+    padding: 15px 22px;
+    background: #f8fbfa;
+}
+.crm-table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: visible;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: #b9c9c4 transparent;
+}
+.crm-lead-register-table {
+    width: 100%;
+    min-width: 0 !important;
+    table-layout: fixed;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+.crm-lead-register-table th,
+.crm-lead-register-table td {
+    box-sizing: border-box;
+}
+.crm-lead-register-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    height: 44px;
+    padding: 11px 10px;
+    border-bottom: 1px solid #e6edf2;
+    background: #f5f8fb;
+    color: #7b899a;
+    font-size: 9px;
+    font-weight: 850;
+    letter-spacing: .075em;
+    white-space: nowrap;
+}
+.crm-lead-register-table tbody td {
+    height: 100px;
+    padding: 15px 10px;
+    border-bottom: 1px solid #edf1f5;
+    background: #fff;
+    color: #536276;
+    font-size: 10px;
+    line-height: 1.5;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+    transition: background .16s ease;
+}
+.crm-lead-register-table tbody tr:nth-child(even) td {
+    background: #fcfdfd;
+}
+.crm-lead-register-table tbody tr:hover td {
+    background: #f2faf6;
+}
+.crm-lead-register-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+.crm-lead-register-table th:nth-child(1),
+.crm-lead-register-table td:nth-child(1) { width: 25%; padding-left: 22px; }
+.crm-lead-register-table th:nth-child(2),
+.crm-lead-register-table td:nth-child(2) { width: 9%; }
+.crm-lead-register-table th:nth-child(3),
+.crm-lead-register-table td:nth-child(3) { width: 13%; }
+.crm-lead-register-table th:nth-child(4),
+.crm-lead-register-table td:nth-child(4) { width: 13%; }
+.crm-lead-register-table th:nth-child(5),
+.crm-lead-register-table td:nth-child(5) { width: 14%; }
+.crm-lead-register-table th:nth-child(6),
+.crm-lead-register-table td:nth-child(6) { width: 18%; }
+.crm-lead-register-table th:nth-child(7),
+.crm-lead-register-table td:nth-child(7) { width: 8%; padding-right: 16px; }
+.crm-lead-register-table .crm-lead-identity {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+.crm-lead-register-table .crm-lead-avatar {
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    box-shadow: inset 0 0 0 1px rgba(8, 124, 98, .035);
+}
+.crm-lead-register-table .crm-lead-identity-copy {
+    flex: 1 1 auto;
+    width: 0;
+    min-width: 0;
+    gap: 3px;
+}
+.crm-lead-register-table .crm-lead-identity-copy .crm-link {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    color: #1b2b40;
+    font-size: 11px;
+    font-weight: 800;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.crm-lead-register-table .crm-lead-code {
+    font-size: 9px;
+    color: #99a4b1;
+}
+.crm-lead-register-table .crm-lead-phone {
+    font-size: 9px;
+    white-space: nowrap;
+}
+.crm-lead-register-table .crm-interest-line {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.crm-lead-register-table .crm-interest-badge {
+    align-self: flex-start;
+    width: fit-content;
+    margin-top: 3px;
+    padding: 3px 6px;
+    font-size: 8px;
+    line-height: 1.3;
+    white-space: nowrap;
+}
+.crm-lead-register-table .crm-inline-select {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: 35px;
+    padding: 0 24px 0 9px;
+    border-radius: 10px;
+    font-size: 9px;
+    text-overflow: ellipsis;
+}
+.crm-lead-register-table td:nth-child(5) > span {
+    display: inline-block;
+    max-width: 100%;
+    color: #b93838;
+    font-size: 10px;
+    font-weight: 750;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.45;
+    white-space: normal;
+}
+.crm-lead-register-table td:nth-child(5) > span:not(.overdue) {
+    color: #516176;
+}
+.crm-lead-register-table td:nth-child(6) .created-by {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    color: #26364b;
+    font-size: 10px;
+    font-weight: 750;
+}
+.crm-lead-register-table td:nth-child(6) small {
+    display: block;
+    margin-top: 5px;
+    color: #97a2b0;
+    font-size: 9px;
+    line-height: 1.4;
+}
+.crm-lead-register-table td:nth-child(7) {
+    white-space: nowrap;
+}
+.crm-lead-register-table .crm-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+}
+.crm-lead-register-table .crm-actions button {
+    flex: 0 0 27px;
+    width: 27px;
+    height: 29px;
+    border-radius: 8px;
+    background: #fff;
+    color: #718096;
+}
+.crm-lead-register-table .crm-actions button:hover {
+    border-color: #9bd8c0;
+    background: #eaf8f1;
+    color: #07835f;
+}
+.crm-lead-register-table tbody tr:focus-visible {
+    outline: 2px solid #0eaa7c;
+    outline-offset: -2px;
+}
+.crm-pagination {
+    min-height: 64px;
+    padding: 13px 22px;
+    border-top: 1px solid #e9eef3;
+    background: #f8fafc;
+}
+@media (max-width: 1180px) {
+    .crm-lead-register-table { min-width: 980px !important; }
+    .crm-filters { flex-wrap: wrap; }
+    .crm-search { flex: 1 1 100%; }
+}
+@media (max-width: 760px) {
+    .crm-panel { border-radius: 15px; }
+    .crm-panel-head { padding: 17px 15px; }
+    .crm-filters { padding: 11px 13px; }
+    .crm-sort { flex: 1 1 160px; }
+    .crm-active-filterbar { padding: 10px 13px; }
+    .crm-advanced-filters { padding: 13px; }
+    .crm-lead-register-table { min-width: 980px !important; }
+    .crm-pagination { padding: 12px 14px; }
+}
+
+/* Lead Register — refined workspace presentation */
+.crm-panel {
+    border-radius: 22px;
+    border-color: #dfe8ee;
+    box-shadow: 0 18px 48px rgba(18, 38, 58, .065), 0 2px 8px rgba(18, 38, 58, .025);
+}
+.crm-panel-head {
+    padding: 22px 26px 18px;
+    background: linear-gradient(110deg, #ffffff 0%, #fbfefd 68%, #f2fbf7 100%);
+}
+.crm-panel-head h2 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: #15263a;
+    font-size: 18px;
+    font-weight: 820;
+    letter-spacing: -.045em;
+}
+.crm-panel-head h2::before {
+    content: "";
+    width: 4px;
+    height: 19px;
+    border-radius: 5px;
+    background: linear-gradient(180deg, #10b981, #087b5c);
+}
+.crm-panel-head p {
+    margin-top: 7px;
+    color: #8492a2;
+    font-size: 11px;
+}
+.crm-count {
+    padding: 8px 12px;
+    border-color: #d8eee5;
+    background: #f0faf5;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.9);
+    color: #087b5c;
+}
+.crm-filters {
+    padding: 14px 22px;
+    gap: 9px;
+    background: #f7f9fb;
+}
+.crm-search {
+    min-height: 47px;
+    border-radius: 13px;
+    background: #fff;
+}
+.crm-sort {
+    min-height: 45px;
+    border-radius: 12px;
+}
+.crm-density-toggle {
+    min-width: 92px;
+}
+.crm-density-toggle[aria-pressed="true"] {
+    border-color: #a9d9c7;
+    color: #087b5c;
+    background: #effaf5;
+}
+.crm-active-filterbar {
+    background: #fbfdfc;
+}
+.crm-table-wrap {
+    padding: 0 10px 8px;
+    background: #f8fafb;
+}
+.crm-lead-register-table {
+    border-collapse: separate;
+    border-spacing: 0 7px;
+    background: transparent;
+}
+.crm-lead-register-table thead th {
+    height: 42px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    border-top: 1px solid #e7edf2;
+    border-bottom: 1px solid #e7edf2;
+    background: #f1f5f8;
+    color: #718196;
+    font-size: 8.5px;
+    letter-spacing: .09em;
+}
+.crm-lead-register-table thead th:first-child {
+    border-radius: 10px 0 0 10px;
+}
+.crm-lead-register-table thead th:last-child {
+    border-radius: 0 10px 10px 0;
+}
+.crm-lead-register-table tbody td {
+    height: 94px;
+    padding-top: 14px;
+    padding-bottom: 14px;
+    border-top: 1px solid #e8eef2;
+    border-bottom: 1px solid #e8eef2;
+    background: #fff !important;
+}
+.crm-lead-register-table tbody tr:nth-child(even) td {
+    background: #fff !important;
+}
+.crm-lead-register-table tbody tr:hover td {
+    background: #f4fbf7 !important;
+    border-top-color: #d5eee2;
+    border-bottom-color: #d5eee2;
+}
+.crm-lead-register-table tbody td:first-child {
+    border-left: 1px solid #e8eef2;
+    border-radius: 13px 0 0 13px;
+}
+.crm-lead-register-table tbody td:last-child {
+    border-right: 1px solid #e8eef2;
+    border-radius: 0 13px 13px 0;
+}
+.crm-lead-register-table tbody tr:hover td:first-child {
+    border-left-color: #d5eee2;
+}
+.crm-lead-register-table tbody tr:hover td:last-child {
+    border-right-color: #d5eee2;
+}
+.crm-lead-register-table .crm-lead-avatar {
+    border-radius: 12px;
+    background: linear-gradient(145deg, #e9f8f1, #edf5ff);
+    box-shadow: 0 2px 5px rgba(8, 124, 98, .07);
+}
+.crm-lead-register-table .crm-lead-identity-copy .crm-link {
+    font-size: 11px;
+    letter-spacing: -.01em;
+}
+.crm-lead-register-table .crm-lead-code {
+    color: #96a2b0;
+    font-size: 8.5px;
+}
+.crm-lead-register-table .crm-interest-badge {
+    border: 1px solid transparent;
+    border-radius: 999px;
+    padding: 3px 7px;
+    font-size: 7.5px;
+    letter-spacing: .06em;
+}
+.crm-lead-register-table .crm-interest-badge.interest-hot {
+    border-color: #f9d9c8;
+    background: #fff3ec;
+}
+.crm-lead-register-table .crm-interest-badge.interest-warm {
+    border-color: #f3e5b8;
+    background: #fff9e7;
+}
+.crm-lead-register-table .crm-interest-badge.interest-cold {
+    border-color: #e3e9ef;
+    background: #f4f7fa;
+}
+.crm-lead-register-table .crm-inline-select {
+    min-height: 37px;
+    border: 1px solid #e3eaf0;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .025);
+    transition: border-color .16s ease, box-shadow .16s ease, background .16s ease;
+}
+.crm-lead-register-table .crm-inline-select:hover:not(:disabled) {
+    border-color: #b9dcca;
+    box-shadow: 0 2px 8px rgba(8, 124, 98, .07);
+}
+.crm-lead-register-table .crm-inline-select:focus-visible {
+    outline: 0;
+    border-color: #0da77b;
+    box-shadow: 0 0 0 3px rgba(13, 167, 123, .12);
+}
+.crm-lead-register-table td:nth-child(5) > span {
+    font-size: 9.5px;
+    font-weight: 780;
+    letter-spacing: -.01em;
+}
+.crm-lead-register-table td:nth-child(6) .created-by {
+    align-items: center;
+    font-size: 9.5px;
+}
+.crm-lead-register-table td:nth-child(6) small {
+    font-size: 8.5px;
+}
+.crm-lead-register-table .crm-actions {
+    justify-content: flex-end;
+    gap: 5px;
+}
+.crm-lead-register-table .crm-actions button {
+    width: 29px;
+    height: 30px;
+    border-radius: 9px;
+    background: #f9fbfc;
+}
+.crm-lead-register-table .crm-actions button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 10px rgba(8, 124, 98, .10);
+}
+.crm-lead-register-table.is-compact tbody td {
+    height: 70px;
+    padding-top: 9px;
+    padding-bottom: 9px;
+}
+.crm-lead-register-table.is-compact .crm-lead-avatar {
+    width: 32px;
+    height: 32px;
+    flex-basis: 32px;
+}
+.crm-lead-register-table.is-compact .crm-interest-badge {
+    display: none;
+}
+.crm-pagination {
+    margin-top: -1px;
+    background: #f8fafb;
+}
+@media (max-width: 1180px) {
+    .crm-table-wrap { padding-inline: 7px; }
+    .crm-lead-register-table { min-width: 980px !important; }
+    .crm-density-toggle { flex: 0 0 auto; }
+}
+@media (max-width: 760px) {
+    .crm-panel-head { padding: 17px 15px; }
+    .crm-filters { padding: 11px 13px; }
+    .crm-table-wrap { padding-inline: 5px; }
+    .crm-lead-register-table { min-width: 980px !important; }
+}
 </style>

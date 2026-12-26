@@ -160,7 +160,6 @@ export const primaryNavigation: NavigationItem[] = [
         label: 'Sales CRM',
         icon: 'list-check',
         expandable: true,
-        permission: 'system.crm.leads.view',
         children: [
             {
                 label: 'Lead Management',
@@ -169,7 +168,7 @@ export const primaryNavigation: NavigationItem[] = [
                 permission: 'system.crm.leads.view',
             },
             {
-                label: 'Customer Feedback',
+                label: 'Delivered Orders & Feedback',
                 href: '/backend/sales-crm/feedback',
                 icon: 'message-square-heart',
                 permission: 'system.crm.feedback.view',

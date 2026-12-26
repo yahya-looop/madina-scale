@@ -1,96 +1,568 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
 
-const props = defineProps<{ mode: 'feedback' | 'returns' | 'support'; userName?: string; userEmail?: string }>();
-const title = computed(() => ({ feedback: 'Customer Feedback', returns: 'Returns & Cancellations', support: 'Customer Support' }[props.mode]));
-const subtitle = computed(() => ({ feedback: 'Follow up after delivery, capture customer sentiment and keep every conversation traceable.', returns: 'A single view of returned and cancelled orders with their latest operational status.', support: 'Manage order-linked customer requests from first response through resolution.' }[props.mode]));
-const endpoint = computed(() => ({ feedback: '/api/v1/backend/crm/feedback/orders', returns: '/api/v1/backend/crm/returns-cancellations', support: '/api/v1/backend/crm/support' }[props.mode]));
-const loading = ref(false), saving = ref(false), error = ref(''), toast = ref('');
-const search = ref(''), status = ref('all'), priority = ref('all'), page = ref(1), lastPage = ref(1), total = ref(0);
-const rows = ref<any[]>([]), stats = ref<Record<string, number>>({}), members = ref<any[]>([]), orders = ref<any[]>([]);
-const modal = ref(false), historyOpen = ref(false), selected = ref<any>(null), history = ref<any[]>([]);
-const form = reactive<any>({ rating: 5, outcome: 'answered', sentiment: 'positive', feedback: '', issue_notes: '', contacted_at: new Date().toISOString().slice(0,16), next_follow_up_at: '' });
-const ticketForm = reactive<any>({ sales_order_id: '', subject: '', description: '', category: 'general', priority: 'normal', assigned_to: '' });
-const updateForm = reactive<any>({ status: 'open', priority: 'normal', assigned_to: '', note: '', resolution: '' });
+type WorkspaceMode = 'feedback' | 'returns' | 'support';
+type RecordRow = Record<string, any>;
+
+const props = withDefaults(defineProps<{
+    mode: WorkspaceMode;
+    userName?: string;
+    userEmail?: string;
+    canCreate?: boolean;
+    canUpdate?: boolean;
+}>(), {
+    userName: '',
+    userEmail: '',
+    canCreate: false,
+    canUpdate: false,
+});
+
+const pageMeta = computed(() => ({
+    feedback: {
+        title: 'Customer Feedback',
+        subtitle: 'Monitor the post-delivery experience, capture product and service feedback, and schedule customer follow-ups.',
+        endpoint: '/api/v1/backend/crm/feedback/orders',
+        section: 'Post-delivery quality',
+    },
+    returns: {
+        title: 'Returns & Cancellations',
+        subtitle: 'Review returned and cancelled orders, refund amounts, reasons and the latest order outcomes.',
+        endpoint: '/api/v1/backend/crm/returns-cancellations',
+        section: 'Order outcomes',
+    },
+    support: {
+        title: 'Customer Support',
+        subtitle: 'Manage delivered-order issues, service requests and customer support through resolution.',
+        endpoint: '/api/v1/backend/crm/support',
+        section: 'Customer care',
+    },
+}[props.mode]));
+
+const loading = ref(false);
+const saving = ref(false);
+const error = ref('');
+const toast = ref('');
+const search = ref('');
+const status = ref('all');
+const priority = ref('all');
+const page = ref(1);
+const lastPage = ref(1);
+const total = ref(0);
+const rows = ref<RecordRow[]>([]);
+const stats = ref<Record<string, number>>({});
+const members = ref<RecordRow[]>([]);
+const orders = ref<RecordRow[]>([]);
+const modal = ref(false);
+const historyOpen = ref(false);
+const selected = ref<RecordRow | null>(null);
+const history = ref<RecordRow[]>([]);
+const ticketDetail = ref<RecordRow | null>(null);
+const formError = ref('');
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
-function csrf() { const token = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content; return { Accept:'application/json', 'Content-Type':'application/json', 'X-Requested-With':'XMLHttpRequest', ...(token ? {'X-CSRF-TOKEN':token}: {}) }; }
-async function parseError(r: Response) { try { const p=await r.json(); return p.message || Object.values(p.errors||{}).flat().join(' ') || 'Request failed.'; } catch { return 'Request failed.'; } }
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+
+const feedbackForm = reactive({
+    rating: 5,
+    outcome: 'answered',
+    sentiment: 'positive',
+    feedback: '',
+    issue_notes: '',
+    contacted_at: localDateTime(),
+    next_follow_up_at: '',
+});
+const ticketForm = reactive({
+    sales_order_id: '',
+    subject: '',
+    description: '',
+    category: 'general',
+    priority: 'normal',
+    assigned_to: '',
+});
+const updateForm = reactive({
+    status: 'open',
+    priority: 'normal',
+    assigned_to: '',
+    note: '',
+    resolution: '',
+});
+
+function localDateTime() {
+    const date = new Date();
+    date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+    return date.toISOString().slice(0, 16);
+}
+function csrfHeaders() {
+    const token = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content;
+    return {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        ...(token ? { 'X-CSRF-TOKEN': token } : {}),
+    };
+}
+async function parseError(response: Response) {
+    try {
+        const payload = await response.json();
+        return payload.message || Object.values(payload.errors || {}).flat().join(' ') || 'Request failed.';
+    } catch {
+        return 'Request failed. Please try again.';
+    }
+}
+function notify(message: string, isError = false) {
+    toast.value = message;
+    error.value = isError ? message : '';
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+        toast.value = '';
+        error.value = '';
+    }, 3600);
+}
 async function load() {
- loading.value=true; error.value='';
- try {
-  const q=new URLSearchParams({search:search.value,page:String(page.value)});
-  if(status.value!=='all') q.set('status',status.value); if(priority.value!=='all') q.set('priority',priority.value);
-  const r=await fetch(`${endpoint.value}?${q}`,{headers:csrf(),credentials:'same-origin',cache:'no-store'});
-  if(!r.ok) throw new Error(await parseError(r));
-  const p=await r.json(), payload=p.data;
-  rows.value=Array.isArray(payload?.data)?payload.data:(Array.isArray(payload)?payload:[]);
-  total.value=payload?.total??rows.value.length; lastPage.value=payload?.last_page??1; stats.value=p.stats||{};
-  members.value=p.members||[]; orders.value=p.orders||[];
- } catch(e) { error.value=e instanceof Error?e.message:'Could not load records.'; rows.value=[]; }
- finally { loading.value=false; }
+    loading.value = true;
+    try {
+        const query = new URLSearchParams({ search: search.value, page: String(page.value) });
+        if (props.mode === 'support') {
+            if (status.value !== 'all') query.set('status', status.value);
+            if (priority.value !== 'all') query.set('priority', priority.value);
+        }
+        const response = await fetch(`${pageMeta.value.endpoint}?${query}`, {
+            headers: csrfHeaders(),
+            credentials: 'same-origin',
+            cache: 'no-store',
+        });
+        if (!response.ok) throw new Error(await parseError(response));
+        const payload = await response.json();
+        const paginator = payload.data;
+        rows.value = Array.isArray(paginator?.data) ? paginator.data : (Array.isArray(paginator) ? paginator : []);
+        total.value = paginator?.total ?? rows.value.length;
+        lastPage.value = paginator?.last_page ?? 1;
+        stats.value = payload.stats || {};
+        members.value = payload.members || [];
+        orders.value = payload.orders || [];
+    } catch (cause) {
+        notify(cause instanceof Error ? cause.message : 'Could not load records.', true);
+        rows.value = [];
+    } finally {
+        loading.value = false;
+    }
 }
-watch([search,status,priority],()=>{ page.value=1; clearTimeout(searchTimer); searchTimer=setTimeout(load,250); });
-watch(page,load);
+watch([search, status, priority], () => {
+    page.value = 1;
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(load, 250);
+});
+watch(page, load);
 onMounted(load);
-const statCards = computed(()=> props.mode==='feedback'
- ? [{label:'Delivered orders',value:stats.value.delivered??0,icon:'package-check'},{label:'Calls today',value:stats.value.called??0,icon:'phone-call'},{label:'Follow-ups due',value:stats.value.follow_up??0,icon:'calendar-clock'}]
- : props.mode==='returns'
- ? [{label:'Return records',value:stats.value.returns??0,icon:'package-x'},{label:'Cancelled orders',value:stats.value.cancelled??0,icon:'ban'}]
- : [{label:'Open / in progress',value:stats.value.open??0,icon:'headset'},{label:'Waiting customer',value:stats.value.waiting??0,icon:'clock'},{label:'Resolved',value:stats.value.resolved??0,icon:'check-check'},{label:'Urgent',value:stats.value.urgent??0,icon:'alert-triangle'}]);
-function money(v:any){return new Intl.NumberFormat('en-BD',{style:'currency',currency:'BDT',maximumFractionDigits:0}).format(Number(v||0));}
-function date(v:any){return v?new Date(v).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}):'—';}
-function stamp(v:any){return v?new Date(v).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'—';}
-function notify(message:string){toast.value=message; setTimeout(()=>{if(toast.value===message)toast.value='';},3200);}
-function openFeedback(order:any){selected.value=order; Object.assign(form,{rating:5,outcome:'answered',sentiment:'positive',feedback:'',issue_notes:'',contacted_at:new Date().toISOString().slice(0,16),next_follow_up_at:''});modal.value=true;}
-async function saveFeedback(){
- if(!selected.value||saving.value)return; saving.value=true; error.value='';
- try { const r=await fetch(`/api/v1/backend/crm/feedback/orders/${selected.value.id}`,{method:'POST',headers:csrf(),credentials:'same-origin',body:JSON.stringify({...form, rating:form.rating||null,next_follow_up_at:form.next_follow_up_at||null})}); if(!r.ok)throw new Error(await parseError(r)); modal.value=false; notify('Customer feedback saved.'); await load(); }
- catch(e){error.value=e instanceof Error?e.message:'Could not save feedback.';} finally{saving.value=false;}
+onBeforeUnmount(() => {
+    if (searchTimer) clearTimeout(searchTimer);
+    if (toastTimer) clearTimeout(toastTimer);
+});
+
+const statCards = computed(() => props.mode === 'feedback'
+    ? [
+        { label: 'Delivered orders', value: stats.value.delivered ?? 0, icon: 'package-check', tone: 'blue', note: 'Eligible for follow-up' },
+        { label: 'Calls today', value: stats.value.called ?? 0, icon: 'phone-call', tone: 'green', note: 'Customer touchpoints' },
+        { label: 'Follow-ups due', value: stats.value.follow_up ?? 0, icon: 'calendar-clock', tone: 'amber', note: 'Need attention' },
+    ]
+    : props.mode === 'returns'
+        ? [
+            { label: 'Return records', value: stats.value.returns ?? 0, icon: 'package-x', tone: 'amber', note: 'Registered returns' },
+            { label: 'Cancelled orders', value: stats.value.cancelled ?? 0, icon: 'ban', tone: 'rose', note: 'Cancelled transactions' },
+        ]
+        : [
+            { label: 'Open / in progress', value: stats.value.open ?? 0, icon: 'headset', tone: 'blue', note: 'Active support cases' },
+            { label: 'Waiting customer', value: stats.value.waiting ?? 0, icon: 'clock-3', tone: 'amber', note: 'Customer response pending' },
+            { label: 'Resolved', value: stats.value.resolved ?? 0, icon: 'check-check', tone: 'green', note: 'Resolved cases' },
+            { label: 'Urgent', value: stats.value.urgent ?? 0, icon: 'alert-triangle', tone: 'rose', note: 'Priority attention' },
+        ]);
+const hasFilters = computed(() => search.value.trim() !== '' || status.value !== 'all' || priority.value !== 'all');
+
+function money(value: unknown) {
+    return new Intl.NumberFormat('en-BD', { style: 'currency', currency: 'BDT', maximumFractionDigits: 0 }).format(Number(value || 0));
 }
-async function openHistory(order:any){selected.value=order; historyOpen.value=true; history.value=[]; try{const r=await fetch(`/api/v1/backend/crm/feedback/orders/${order.id}`,{headers:csrf(),credentials:'same-origin'});if(!r.ok)throw new Error(await parseError(r));history.value=(await r.json()).data||[];}catch(e){error.value=e instanceof Error?e.message:'Could not load feedback history.';}}
-function openTicket(order?:any){selected.value=order||null;Object.assign(ticketForm,{sales_order_id:order?.id||'',subject:'',description:'',category:'general',priority:'normal',assigned_to:''});modal.value=true;}
-async function saveTicket(){if(saving.value)return;saving.value=true;error.value='';try{const r=await fetch('/api/v1/backend/crm/support',{method:'POST',headers:csrf(),credentials:'same-origin',body:JSON.stringify({...ticketForm,assigned_to:ticketForm.assigned_to||null})});if(!r.ok)throw new Error(await parseError(r));modal.value=false;notify('Support ticket created.');await load();}catch(e){error.value=e instanceof Error?e.message:'Could not create ticket.';}finally{saving.value=false;}}
-function openTicketUpdate(ticket:any){selected.value=ticket;Object.assign(updateForm,{status:ticket.status,priority:ticket.priority,assigned_to:ticket.assigned_to||'',note:'',resolution:ticket.resolution||''});modal.value=true;}
-async function saveTicketUpdate(){if(!selected.value||saving.value)return;saving.value=true;error.value='';try{const r=await fetch(`/api/v1/backend/crm/support/${selected.value.id}`,{method:'PATCH',headers:csrf(),credentials:'same-origin',body:JSON.stringify({...updateForm,assigned_to:updateForm.assigned_to||null})});if(!r.ok)throw new Error(await parseError(r));modal.value=false;notify('Support ticket updated.');await load();}catch(e){error.value=e instanceof Error?e.message:'Could not update ticket.';}finally{saving.value=false;}}
-function statusLabel(v:string){return (v||'').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());}
+function date(value: unknown) {
+    return value ? new Date(String(value)).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+}
+function stamp(value: unknown) {
+    return value ? new Date(String(value)).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+}
+function statusLabel(value: unknown) {
+    return String(value || '—').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+function openFeedback(order: RecordRow) {
+    selected.value = order;
+    formError.value = '';
+    Object.assign(feedbackForm, {
+        rating: 5,
+        outcome: 'answered',
+        sentiment: 'positive',
+        feedback: '',
+        issue_notes: '',
+        contacted_at: localDateTime(),
+        next_follow_up_at: '',
+    });
+    modal.value = true;
+}
+async function saveFeedback() {
+    if (!selected.value || saving.value) return;
+    saving.value = true;
+    formError.value = '';
+    try {
+        const response = await fetch(`/api/v1/backend/crm/feedback/orders/${selected.value.id}`, {
+            method: 'POST',
+            headers: csrfHeaders(),
+            credentials: 'same-origin',
+            body: JSON.stringify({ ...feedbackForm, rating: feedbackForm.rating || null, next_follow_up_at: feedbackForm.next_follow_up_at || null }),
+        });
+        if (!response.ok) throw new Error(await parseError(response));
+        modal.value = false;
+        notify('Customer feedback saved.');
+        await load();
+    } catch (cause) {
+        formError.value = cause instanceof Error ? cause.message : 'Could not save feedback.';
+    } finally {
+        saving.value = false;
+    }
+}
+async function openHistory(order: RecordRow) {
+    selected.value = order;
+    history.value = [];
+    historyOpen.value = true;
+    try {
+        const response = await fetch(`/api/v1/backend/crm/feedback/orders/${order.id}`, {
+            headers: csrfHeaders(),
+            credentials: 'same-origin',
+        });
+        if (!response.ok) throw new Error(await parseError(response));
+        history.value = (await response.json()).data || [];
+    } catch (cause) {
+        notify(cause instanceof Error ? cause.message : 'Could not load feedback history.', true);
+    }
+}
+function openTicket(order?: RecordRow) {
+    selected.value = order || null;
+    formError.value = '';
+    Object.assign(ticketForm, {
+        sales_order_id: order?.id ? String(order.id) : '',
+        subject: '',
+        description: '',
+        category: 'general',
+        priority: 'normal',
+        assigned_to: '',
+    });
+    modal.value = true;
+}
+async function saveTicket() {
+    if (saving.value) return;
+    saving.value = true;
+    formError.value = '';
+    try {
+        const response = await fetch('/api/v1/backend/crm/support', {
+            method: 'POST',
+            headers: csrfHeaders(),
+            credentials: 'same-origin',
+            body: JSON.stringify({ ...ticketForm, assigned_to: ticketForm.assigned_to || null }),
+        });
+        if (!response.ok) throw new Error(await parseError(response));
+        modal.value = false;
+        notify('Support ticket created.');
+        await load();
+    } catch (cause) {
+        formError.value = cause instanceof Error ? cause.message : 'Could not create ticket.';
+    } finally {
+        saving.value = false;
+    }
+}
+async function openTicketUpdate(ticket: RecordRow) {
+    selected.value = ticket;
+    formError.value = '';
+    ticketDetail.value = null;
+    Object.assign(updateForm, {
+        status: ticket.status,
+        priority: ticket.priority,
+        assigned_to: ticket.assigned_to ? String(ticket.assigned_to) : '',
+        note: '',
+        resolution: ticket.resolution || '',
+    });
+    modal.value = true;
+    try {
+        const response = await fetch(`/api/v1/backend/crm/support/${ticket.id}`, {
+            headers: csrfHeaders(),
+            credentials: 'same-origin',
+        });
+        if (!response.ok) throw new Error(await parseError(response));
+        ticketDetail.value = (await response.json()).data;
+    } catch (cause) {
+        formError.value = cause instanceof Error ? cause.message : 'Could not load ticket details.';
+    }
+}
+async function saveTicketUpdate() {
+    if (!selected.value || saving.value) return;
+    saving.value = true;
+    formError.value = '';
+    try {
+        const response = await fetch(`/api/v1/backend/crm/support/${selected.value.id}`, {
+            method: 'PATCH',
+            headers: csrfHeaders(),
+            credentials: 'same-origin',
+            body: JSON.stringify({ ...updateForm, assigned_to: updateForm.assigned_to || null }),
+        });
+        if (!response.ok) throw new Error(await parseError(response));
+        modal.value = false;
+        notify('Support ticket updated.');
+        await load();
+    } catch (cause) {
+        formError.value = cause instanceof Error ? cause.message : 'Could not update ticket.';
+    } finally {
+        saving.value = false;
+    }
+}
+function clearFilters() {
+    search.value = '';
+    status.value = 'all';
+    priority.value = 'all';
+    page.value = 1;
+    load();
+}
 </script>
 
 <template>
- <Head :title="title" />
- <ErpLayout :user-name="userName" :user-email="userEmail">
-  <div class="crm-page">
-   <header class="crm-heading">
-    <div><div class="eyebrow"><Icon name="chart-no-axes-combined" :size="15"/> SALES CRM WORKSPACE</div><h1>{{title}}</h1><p>{{subtitle}}</p></div>
-    <button v-if="mode==='support'" class="primary-btn" @click="openTicket()"><Icon name="plus" :size="17"/> New support ticket</button>
-   </header>
-   <section class="stat-grid">
-    <article v-for="card in statCards" :key="card.label" class="stat-card"><span class="stat-icon"><Icon :name="card.icon" :size="19"/></span><div><small>{{card.label}}</small><strong>{{card.value.toLocaleString()}}</strong></div></article>
-   </section>
-   <section class="data-panel">
-    <div class="panel-top"><div><h2>{{mode==='feedback'?'Delivered orders':mode==='returns'?'Order outcomes':'Support tickets'}}</h2><p>{{total.toLocaleString()}} records found</p></div><div class="toolbar"><label class="searchbox"><Icon name="search" :size="17"/><input v-model="search" placeholder="Search order, customer or ticket…"/></label><select v-if="mode==='support'" v-model="status"><option value="all">All statuses</option><option value="open">Open</option><option value="in_progress">In progress</option><option value="waiting_customer">Waiting customer</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select><select v-if="mode==='support'" v-model="priority"><option value="all">All priorities</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></select></div></div>
-    <div v-if="error&&!modal&&!historyOpen" class="inline-error"><Icon name="alert-circle" :size="17"/>{{error}} <button @click="load">Retry</button></div>
-    <div class="table-wrap">
-     <table v-if="mode==='feedback'"><thead><tr><th>ORDER</th><th>CUSTOMER</th><th>DELIVERED</th><th>FEEDBACK ACTIVITY</th><th>LAST CONTACT</th><th class="right">ACTIONS</th></tr></thead><tbody><tr v-for="r in rows" :key="r.id"><td><b>{{r.order_number}}</b><small>{{money(r.grand_total)}}</small></td><td><b>{{r.customer?.name||r.customer_name}}</b><small>{{r.customer?.phone||r.customer_phone||'No phone'}}</small></td><td>{{date(r.updated_at)}}</td><td><span class="count-pill">{{r.crm_feedback_count||0}} calls</span></td><td>{{stamp(r.crm_feedback_max_contacted_at)}}</td><td class="right actions"><button class="soft-btn" @click="openHistory(r)">History</button><button class="primary-btn compact" @click="openFeedback(r)"><Icon name="phone" :size="15"/> Log call</button></td></tr><tr v-if="!loading&&!rows.length"><td colspan="6" class="empty">No delivered orders found.</td></tr></tbody></table>
-     <table v-else-if="mode==='returns'"><thead><tr><th>REFERENCE</th><th>ORDER</th><th>CUSTOMER</th><th>TYPE</th><th>REASON</th><th>AMOUNT</th><th>DATE</th><th>STATUS</th></tr></thead><tbody><tr v-for="r in rows" :key="`${r.record_type}-${r.id}`"><td><b>{{r.reference}}</b></td><td>{{r.order_number}}</td><td><b>{{r.customer_name}}</b><small>{{r.customer_phone||'—'}}</small></td><td><span class="tag" :class="r.record_type">{{statusLabel(r.record_type)}}</span></td><td class="reason">{{r.reason||'—'}}</td><td>{{money(r.amount)}}</td><td>{{date(r.event_date)}}</td><td><span class="tag" :class="r.status">{{statusLabel(r.status)}}</span></td></tr><tr v-if="!loading&&!rows.length"><td colspan="8" class="empty">No return or cancellation records found.</td></tr></tbody></table>
-     <table v-else><thead><tr><th>TICKET</th><th>ORDER / CUSTOMER</th><th>SUBJECT</th><th>PRIORITY</th><th>ASSIGNED TO</th><th>STATUS</th><th class="right">ACTION</th></tr></thead><tbody><tr v-for="r in rows" :key="r.id"><td><b>{{r.ticket_number}}</b><small>{{date(r.created_at)}}</small></td><td><b>{{r.order?.order_number||'—'}}</b><small>{{r.customer?.name||'Customer'}}</small></td><td class="reason">{{r.subject}}</td><td><span class="tag" :class="r.priority">{{statusLabel(r.priority)}}</span></td><td>{{r.assignee?.name||'Unassigned'}}</td><td><span class="tag" :class="r.status">{{statusLabel(r.status)}}</span></td><td class="right"><button class="soft-btn" @click="openTicketUpdate(r)">Manage</button></td></tr><tr v-if="!loading&&!rows.length"><td colspan="7" class="empty">No support tickets found.</td></tr></tbody></table>
-     <div v-if="loading" class="loading"><span class="spinner"></span> Loading records…</div>
-    </div>
-    <footer class="pagination"><span>Page {{page}} of {{lastPage}}</span><div><button :disabled="page<=1" @click="page--">Previous</button><button :disabled="page>=lastPage" @click="page++">Next</button></div></footer>
-   </section>
-  </div>
-  <div v-if="modal" class="modal-backdrop" @click.self="modal=false"><section class="crm-modal"><header><div><span class="eyebrow">{{mode==='feedback'?'CUSTOMER FOLLOW-UP':mode==='support'&&selected?'TICKET MANAGEMENT':'NEW SUPPORT REQUEST'}}</span><h2>{{mode==='feedback'?'Record customer feedback':mode==='support'&&selected?'Update support ticket':'Create support ticket'}}</h2><p v-if="selected">{{selected.order_number||selected.ticket_number}} · {{selected.customer?.name||selected.customer_name||''}}</p></div><button class="close-btn" @click="modal=false"><Icon name="x" :size="20"/></button></header>
-   <form v-if="mode==='feedback'" @submit.prevent="saveFeedback"><div class="form-grid"><label>Call outcome<select v-model="form.outcome"><option value="answered">Answered</option><option value="no_answer">No answer</option><option value="busy">Busy</option><option value="wrong_number">Wrong number</option><option value="callback">Callback requested</option></select></label><label>Customer sentiment<select v-model="form.sentiment"><option value="positive">Positive</option><option value="neutral">Neutral</option><option value="negative">Negative</option></select></label><label>Rating (1–5)<select v-model.number="form.rating"><option :value="5">5 — Excellent</option><option :value="4">4 — Good</option><option :value="3">3 — Average</option><option :value="2">2 — Poor</option><option :value="1">1 — Very poor</option></select></label><label>Contacted at<input v-model="form.contacted_at" type="datetime-local" required/></label><label class="full">Feedback<textarea v-model="form.feedback" rows="3" placeholder="What did the customer say about the product or service?"/></label><label class="full">Issue / improvement notes<textarea v-model="form.issue_notes" rows="2" placeholder="Any issue that needs attention?"/></label><label class="full">Next follow-up (optional)<input v-model="form.next_follow_up_at" type="datetime-local"/></label></div><p v-if="error" class="form-error">{{error}}</p><footer><button type="button" class="soft-btn" @click="modal=false">Cancel</button><button class="primary-btn" :disabled="saving">{{saving?'Saving…':'Save feedback'}}</button></footer></form>
-   <form v-else-if="mode==='support'&&!selected" @submit.prevent="saveTicket"><div class="form-grid"><label class="full">Sales order<select v-model="ticketForm.sales_order_id" required><option value="">Select an order</option><option v-for="o in orders" :key="o.id" :value="o.id">{{o.order_number}} · {{o.customer_name}} · {{statusLabel(o.status)}}</option></select></label><label class="full">Subject<input v-model="ticketForm.subject" required maxlength="180"/></label><label>Category<select v-model="ticketForm.category"><option value="general">General</option><option value="product">Product</option><option value="delivery">Delivery</option><option value="payment">Payment</option><option value="warranty">Warranty</option><option value="service">Service</option></select></label><label>Priority<select v-model="ticketForm.priority"><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><label class="full">Description<textarea v-model="ticketForm.description" rows="4" required/></label><label class="full">Assign to<select v-model="ticketForm.assigned_to"><option value="">Unassigned</option><option v-for="m in members" :key="m.id" :value="m.id">{{m.name}}</option></select></label></div><p v-if="error" class="form-error">{{error}}</p><footer><button type="button" class="soft-btn" @click="modal=false">Cancel</button><button class="primary-btn" :disabled="saving">{{saving?'Creating…':'Create ticket'}}</button></footer></form>
-   <form v-else @submit.prevent="saveTicketUpdate"><div class="form-grid"><label>Status<select v-model="updateForm.status"><option value="open">Open</option><option value="in_progress">In progress</option><option value="waiting_customer">Waiting customer</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select></label><label>Priority<select v-model="updateForm.priority"><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><label class="full">Assigned to<select v-model="updateForm.assigned_to"><option value="">Unassigned</option><option v-for="m in members" :key="m.id" :value="m.id">{{m.name}}</option></select></label><label class="full">Resolution notes<textarea v-model="updateForm.resolution" rows="3"/></label><label class="full">Internal update note<textarea v-model="updateForm.note" rows="2"/></label></div><p v-if="error" class="form-error">{{error}}</p><footer><button type="button" class="soft-btn" @click="modal=false">Cancel</button><button class="primary-btn" :disabled="saving">{{saving?'Saving…':'Update ticket'}}</button></footer></form>
-  </section></div>
-  <div v-if="historyOpen" class="modal-backdrop" @click.self="historyOpen=false"><section class="crm-modal history-modal"><header><div><span class="eyebrow">CALL HISTORY</span><h2>{{selected?.order_number}} · Feedback timeline</h2></div><button class="close-btn" @click="historyOpen=false"><Icon name="x" :size="20"/></button></header><div v-if="!history.length" class="empty">No feedback calls recorded for this order.</div><article v-for="h in history" :key="h.id" class="history-item"><div><b>{{statusLabel(h.outcome)}} · {{statusLabel(h.sentiment)}}</b><small>{{stamp(h.contacted_at)}} · {{h.caller?.name||'Staff'}}</small></div><span class="rating">{{h.rating?`${h.rating}/5`:'No rating'}}</span><p>{{h.feedback||'No feedback note.'}}</p><small v-if="h.next_follow_up_at">Next follow-up: {{stamp(h.next_follow_up_at)}}</small></article></section></div>
-  <div v-if="toast" class="toast"><Icon name="circle-check" :size="18"/>{{toast}}</div>
- </ErpLayout>
+    <Head :title="`Sales CRM · ${pageMeta.title}`" />
+    <ErpLayout :user-name="userName" :user-email="userEmail">
+        <main class="crm-workspace">
+            <header class="workspace-heading">
+                <div>
+                    <div class="workspace-breadcrumb">
+                        Sales <Icon name="chevron-right" :size="13" />
+                        <span>Sales CRM</span>
+                        <Icon name="chevron-right" :size="13" />
+                        <strong>{{ pageMeta.title }}</strong>
+                    </div>
+                    <div class="workspace-title-row">
+                        <span class="workspace-hero-icon">
+                            <Icon :name="mode === 'feedback' ? 'message-square-heart' : mode === 'returns' ? 'package-x' : 'headset'" :size="23" />
+                        </span>
+                        <div>
+                            <span class="workspace-kicker">{{ pageMeta.section }}</span>
+                            <h1>{{ pageMeta.title }}</h1>
+                            <p>{{ pageMeta.subtitle }}</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="heading-actions">
+                    <a v-if="mode === 'returns'" class="secondary-action" href="/backend/sales-returns">
+                        <Icon name="external-link" :size="16" /> Manage sales returns
+                    </a>
+                    <button v-if="mode === 'support' && canCreate" class="primary-action" @click="openTicket()">
+                        <Icon name="plus" :size="17" /> New support ticket
+                    </button>
+                    <button class="secondary-action" :disabled="loading" @click="load">
+                        <Icon name="refresh-cw" :size="15" /> Refresh
+                    </button>
+                </div>
+            </header>
+
+            <section class="workspace-stats">
+                <article v-for="card in statCards" :key="card.label" class="stat-card">
+                    <span class="stat-icon" :class="`tone-${card.tone}`"><Icon :name="card.icon" :size="19" /></span>
+                    <div class="stat-copy">
+                        <span>{{ card.label }}</span>
+                        <strong>{{ Number(card.value).toLocaleString() }}</strong>
+                        <small>{{ card.note }}</small>
+                    </div>
+                </article>
+            </section>
+
+            <section class="workspace-panel">
+                <div class="panel-heading">
+                    <div>
+                        <span class="panel-eyebrow">WORK QUEUE</span>
+                        <h2>{{ mode === 'feedback' ? 'Delivered order follow-up' : mode === 'returns' ? 'Returns & cancellation register' : 'Support case management' }}</h2>
+                        <p>{{ total.toLocaleString() }} records · Updated from live order data</p>
+                    </div>
+                    <div class="panel-tools">
+                        <label class="search-field">
+                            <Icon name="search" :size="17" />
+                            <input v-model="search" :placeholder="mode === 'support' ? 'Search ticket, order or customer…' : 'Search order or customer…'" />
+                            <button v-if="search" type="button" aria-label="Clear search" @click="search = ''"><Icon name="x" :size="14" /></button>
+                        </label>
+                        <select v-if="mode === 'support'" v-model="status" aria-label="Filter by status">
+                            <option value="all">All statuses</option>
+                            <option value="open">Open</option>
+                            <option value="in_progress">In progress</option>
+                            <option value="waiting_customer">Waiting customer</option>
+                            <option value="resolved">Resolved</option>
+                            <option value="closed">Closed</option>
+                        </select>
+                        <select v-if="mode === 'support'" v-model="priority" aria-label="Filter by priority">
+                            <option value="all">All priorities</option>
+                            <option value="urgent">Urgent</option>
+                            <option value="high">High</option>
+                            <option value="normal">Normal</option>
+                            <option value="low">Low</option>
+                        </select>
+                        <button v-if="hasFilters" class="clear-action" @click="clearFilters"><Icon name="x" :size="14" /> Clear</button>
+                    </div>
+                </div>
+
+                <div class="table-container">
+                    <table v-if="mode === 'feedback'">
+                        <thead><tr><th>ORDER</th><th>CUSTOMER</th><th>DELIVERED</th><th>FEEDBACK ACTIVITY</th><th>LAST CONTACT</th><th class="align-right">ACTIONS</th></tr></thead>
+                        <tbody>
+                            <tr v-for="record in rows" :key="record.id">
+                                <td><strong class="primary-cell">{{ record.order_number }}</strong><small>{{ money(record.grand_total) }}</small></td>
+                                <td><strong>{{ record.customer?.name || record.customer_name || 'Guest customer' }}</strong><small>{{ record.customer?.phone || record.customer_phone || 'No phone number' }}</small></td>
+                                <td>{{ date(record.updated_at) }}</td>
+                                <td><span class="activity-pill"><Icon name="phone-call" :size="13" /> {{ record.crm_feedback_count || 0 }} calls</span></td>
+                                <td>{{ stamp(record.crm_feedback_max_contacted_at) }}</td>
+                                <td class="align-right action-cell">
+                                    <button class="row-action" @click="openHistory(record)"><Icon name="history" :size="15" /> History</button>
+                                    <button v-if="canCreate" class="primary-action small-action" @click="openFeedback(record)"><Icon name="phone" :size="14" /> Log feedback</button>
+                                </td>
+                            </tr>
+                            <tr v-if="!loading && !rows.length"><td colspan="6" class="empty-cell"><Icon name="package-search" :size="25" /><strong>No delivered orders found</strong><span>Delivered orders will appear here for quality follow-up.</span></td></tr>
+                        </tbody>
+                    </table>
+
+                    <table v-else-if="mode === 'returns'">
+                        <thead><tr><th>REFERENCE</th><th>ORDER</th><th>CUSTOMER</th><th>TYPE</th><th>REASON</th><th>AMOUNT</th><th>DATE</th><th>STATUS</th></tr></thead>
+                        <tbody>
+                            <tr v-for="record in rows" :key="`${record.record_type}-${record.id}`">
+                                <td><strong class="primary-cell">{{ record.reference }}</strong></td>
+                                <td>{{ record.order_number }}</td>
+                                <td><strong>{{ record.customer_name }}</strong><small>{{ record.customer_phone || '—' }}</small></td>
+                                <td><span class="status-tag" :class="record.record_type">{{ statusLabel(record.record_type) }}</span></td>
+                                <td class="reason-cell">{{ record.reason || '—' }}</td>
+                                <td class="amount-cell">{{ money(record.amount) }}</td>
+                                <td>{{ date(record.event_date) }}</td>
+                                <td><span class="status-tag" :class="record.status">{{ statusLabel(record.status) }}</span></td>
+                            </tr>
+                            <tr v-if="!loading && !rows.length"><td colspan="8" class="empty-cell"><Icon name="package-search" :size="25" /><strong>No return or cancellation records</strong><span>New records will appear here when orders are returned or cancelled.</span></td></tr>
+                        </tbody>
+                    </table>
+
+                    <table v-else>
+                        <thead><tr><th>TICKET</th><th>ORDER / CUSTOMER</th><th>SUBJECT</th><th>PRIORITY</th><th>ASSIGNED TO</th><th>STATUS</th><th class="align-right">ACTION</th></tr></thead>
+                        <tbody>
+                            <tr v-for="record in rows" :key="record.id">
+                                <td><strong class="primary-cell">{{ record.ticket_number }}</strong><small>{{ date(record.created_at) }}</small></td>
+                                <td><strong>{{ record.order?.order_number || '—' }}</strong><small>{{ record.customer?.name || 'Customer' }}</small></td>
+                                <td class="reason-cell">{{ record.subject }}</td>
+                                <td><span class="status-tag" :class="record.priority">{{ statusLabel(record.priority) }}</span></td>
+                                <td>{{ record.assignee?.name || 'Unassigned' }}</td>
+                                <td><span class="status-tag" :class="record.status">{{ statusLabel(record.status) }}</span></td>
+                                <td class="align-right"><button v-if="canUpdate" class="row-action" @click="openTicketUpdate(record)"><Icon name="sliders-horizontal" :size="15" /> Manage</button><span v-else class="muted-cell">View only</span></td>
+                            </tr>
+                            <tr v-if="!loading && !rows.length"><td colspan="7" class="empty-cell"><Icon name="messages-square" :size="25" /><strong>No support tickets found</strong><span>Create a ticket when a delivered order needs customer care.</span></td></tr>
+                        </tbody>
+                    </table>
+                    <div v-if="loading" class="table-loading"><span class="spinner"></span> Loading records…</div>
+                </div>
+
+                <footer class="panel-footer">
+                    <span>Page {{ page }} of {{ lastPage }} <i>·</i> {{ total.toLocaleString() }} records</span>
+                    <div><button :disabled="page <= 1 || loading" @click="page--"><Icon name="chevron-left" :size="15" /> Previous</button><button :disabled="page >= lastPage || loading" @click="page++">Next <Icon name="chevron-right" :size="15" /></button></div>
+                </footer>
+            </section>
+        </main>
+
+        <div v-if="modal" class="modal-backdrop" @click.self="modal = false" @keydown.esc="modal = false">
+            <section class="crm-modal" role="dialog" aria-modal="true" :aria-label="mode === 'feedback' ? 'Record customer feedback' : selected ? 'Manage support ticket' : 'Create support ticket'">
+                <header class="modal-header">
+                    <div>
+                        <span class="modal-kicker">{{ mode === 'feedback' ? 'POST-DELIVERY QUALITY' : selected ? 'SUPPORT CASE MANAGEMENT' : 'CUSTOMER CARE' }}</span>
+                        <h2>{{ mode === 'feedback' ? 'Record customer feedback' : selected ? 'Manage support ticket' : 'Create support ticket' }}</h2>
+                        <p v-if="selected">{{ selected.order_number || selected.ticket_number }} <span v-if="selected.customer?.name || selected.customer_name">· {{ selected.customer?.name || selected.customer_name }}</span></p>
+                    </div>
+                    <button class="close-action" aria-label="Close dialog" @click="modal = false"><Icon name="x" :size="19" /></button>
+                </header>
+
+                <form v-if="mode === 'feedback'" @submit.prevent="saveFeedback">
+                    <div class="modal-body form-grid">
+                        <label>Call outcome<select v-model="feedbackForm.outcome"><option value="answered">Answered</option><option value="no_answer">No answer</option><option value="busy">Busy</option><option value="wrong_number">Wrong number</option><option value="callback">Callback requested</option></select></label>
+                        <label>Customer sentiment<select v-model="feedbackForm.sentiment"><option value="positive">Positive</option><option value="neutral">Neutral</option><option value="negative">Negative</option></select></label>
+                        <label>Product / service rating<select v-model.number="feedbackForm.rating"><option :value="5">5 — Excellent</option><option :value="4">4 — Good</option><option :value="3">3 — Average</option><option :value="2">2 — Poor</option><option :value="1">1 — Very poor</option></select></label>
+                        <label>Contacted at<input v-model="feedbackForm.contacted_at" type="datetime-local" required /></label>
+                        <label class="full-field">Customer feedback<textarea v-model="feedbackForm.feedback" rows="3" placeholder="What did the customer say about the product or service?" /></label>
+                        <label class="full-field">Issue / improvement notes<textarea v-model="feedbackForm.issue_notes" rows="2" placeholder="Record any quality issue or action needed." /></label>
+                        <label class="full-field">Next follow-up (optional)<input v-model="feedbackForm.next_follow_up_at" type="datetime-local" /></label>
+                    </div>
+                    <p v-if="formError" class="form-error"><Icon name="alert-circle" :size="15" /> {{ formError }}</p>
+                    <footer class="modal-footer"><button type="button" class="secondary-action" @click="modal = false">Cancel</button><button class="primary-action" :disabled="saving"><Icon name="check" :size="15" /> {{ saving ? 'Saving…' : 'Save feedback' }}</button></footer>
+                </form>
+
+                <form v-else-if="mode === 'support' && !selected" @submit.prevent="saveTicket">
+                    <div class="modal-body form-grid">
+                        <label class="full-field">Delivered sales order<select v-model="ticketForm.sales_order_id" required><option value="">Select a delivered order</option><option v-for="order in orders" :key="order.id" :value="String(order.id)">{{ order.order_number }} · {{ order.customer_name }} · {{ statusLabel(order.status) }}</option></select></label>
+                        <label class="full-field">Subject<input v-model="ticketForm.subject" required maxlength="180" placeholder="Briefly describe the customer issue" /></label>
+                        <label>Request category<select v-model="ticketForm.category"><option value="general">General</option><option value="product">Product quality</option><option value="delivery">Delivery</option><option value="payment">Payment / refund</option><option value="warranty">Warranty</option><option value="service">Service</option></select></label>
+                        <label>Priority<select v-model="ticketForm.priority"><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
+                        <label class="full-field">Description<textarea v-model="ticketForm.description" rows="4" required placeholder="Describe the request, issue and customer expectation." /></label>
+                        <label class="full-field">Assign to<select v-model="ticketForm.assigned_to"><option value="">Unassigned</option><option v-for="member in members" :key="member.id" :value="String(member.id)">{{ member.name }}</option></select></label>
+                    </div>
+                    <p v-if="formError" class="form-error"><Icon name="alert-circle" :size="15" /> {{ formError }}</p>
+                    <footer class="modal-footer"><button type="button" class="secondary-action" @click="modal = false">Cancel</button><button class="primary-action" :disabled="saving"><Icon name="plus" :size="15" /> {{ saving ? 'Creating…' : 'Create ticket' }}</button></footer>
+                </form>
+
+                <form v-else @submit.prevent="saveTicketUpdate">
+                    <div class="modal-body">
+                        <div class="ticket-summary" v-if="selected">
+                            <div><span>Ticket</span><strong>{{ selected.ticket_number }}</strong></div>
+                            <div><span>Order</span><strong>{{ selected.order?.order_number || '—' }}</strong></div>
+                            <div><span>Customer</span><strong>{{ selected.customer?.name || '—' }}</strong></div>
+                        </div>
+                        <div class="form-grid">
+                            <label>Status<select v-model="updateForm.status"><option value="open">Open</option><option value="in_progress">In progress</option><option value="waiting_customer">Waiting customer</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select></label>
+                            <label>Priority<select v-model="updateForm.priority"><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
+                            <label class="full-field">Assigned to<select v-model="updateForm.assigned_to"><option value="">Unassigned</option><option v-for="member in members" :key="member.id" :value="String(member.id)">{{ member.name }}</option></select></label>
+                            <label class="full-field">Resolution notes<textarea v-model="updateForm.resolution" rows="3" placeholder="Summarise the resolution or next step." /></label>
+                            <label class="full-field">Internal update note<textarea v-model="updateForm.note" rows="2" placeholder="Add an internal note to the ticket timeline." /></label>
+                        </div>
+                        <div v-if="ticketDetail?.updates?.length" class="ticket-timeline">
+                            <h3>Recent activity</h3>
+                            <article v-for="update in ticketDetail.updates" :key="update.id">
+                                <span class="timeline-dot"></span>
+                                <div><strong>{{ statusLabel(update.event) }}</strong><small>{{ update.user?.name || 'Staff' }} · {{ stamp(update.created_at) }}</small><p v-if="update.note">{{ update.note }}</p></div>
+                            </article>
+                        </div>
+                    </div>
+                    <p v-if="formError" class="form-error"><Icon name="alert-circle" :size="15" /> {{ formError }}</p>
+                    <footer class="modal-footer"><button type="button" class="secondary-action" @click="modal = false">Cancel</button><button class="primary-action" :disabled="saving"><Icon name="check" :size="15" /> {{ saving ? 'Updating…' : 'Save changes' }}</button></footer>
+                </form>
+            </section>
+        </div>
+
+        <div v-if="historyOpen" class="modal-backdrop history-backdrop" @click.self="historyOpen = false">
+            <section class="crm-modal history-modal" role="dialog" aria-modal="true" aria-label="Customer feedback history">
+                <header class="modal-header">
+                    <div><span class="modal-kicker">CUSTOMER EXPERIENCE TIMELINE</span><h2>{{ selected?.order_number }} · Feedback history</h2><p>{{ selected?.customer?.name || selected?.customer_name || 'Customer' }}</p></div>
+                    <button class="close-action" aria-label="Close history" @click="historyOpen = false"><Icon name="x" :size="19" /></button>
+                </header>
+                <div class="history-content">
+                    <div v-if="!history.length" class="history-empty"><Icon name="messages-square" :size="25" /><strong>No feedback recorded yet</strong><span>Use Log feedback to record the first customer follow-up.</span></div>
+                    <article v-for="item in history" :key="item.id" class="history-entry">
+                        <div class="history-entry-top"><div><strong>{{ statusLabel(item.outcome) }} · {{ statusLabel(item.sentiment) }}</strong><small>{{ stamp(item.contacted_at) }} · {{ item.caller?.name || 'Staff' }}</small></div><span class="rating-chip">{{ item.rating ? `${item.rating}/5` : 'No rating' }}</span></div>
+                        <p>{{ item.feedback || 'No feedback note.' }}</p>
+                        <small v-if="item.issue_notes" class="issue-note">Issue: {{ item.issue_notes }}</small>
+                        <small v-if="item.next_follow_up_at" class="followup-note"><Icon name="calendar-clock" :size="13" /> Next follow-up: {{ stamp(item.next_follow_up_at) }}</small>
+                    </article>
+                </div>
+            </section>
+        </div>
+
+        <Transition name="toast-slide">
+            <div v-if="toast" class="workspace-toast" :class="{ 'is-error': !!error }" role="status" aria-live="polite">
+                <Icon :name="error ? 'alert-circle' : 'circle-check'" :size="18" />
+                <span>{{ toast }}</span>
+                <button aria-label="Dismiss notification" @click="toast = ''; error = ''"><Icon name="x" :size="15" /></button>
+            </div>
+        </Transition>
+    </ErpLayout>
 </template>
 
 <style scoped>
-.crm-page{max-width:1600px;margin:0 auto;padding:26px 28px 40px;color:#172033}.crm-heading{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin-bottom:24px}.eyebrow{display:flex;align-items:center;gap:7px;color:#64748b;font-size:10px;font-weight:800;letter-spacing:.12em}.crm-heading h1{font-size:27px;letter-spacing:-.7px;margin:8px 0 5px;font-weight:800;color:#111827}.crm-heading p,.panel-top p{margin:0;color:#718096;font-size:13px}.stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:20px}.stat-card{display:flex;align-items:center;gap:13px;padding:17px 18px;border:1px solid #e8edf3;background:#fff;border-radius:13px;box-shadow:0 2px 8px #0f172a05}.stat-icon{width:39px;height:39px;border-radius:11px;background:#eef4ff;color:#315bd6;display:grid;place-items:center}.stat-card small,.stat-card strong{display:block}.stat-card small{font-size:11px;color:#788397;margin-bottom:4px}.stat-card strong{font-size:22px;color:#172033;line-height:1.1}.data-panel{background:#fff;border:1px solid #e6ebf1;border-radius:14px;overflow:hidden;box-shadow:0 5px 18px #0f172a08}.panel-top{display:flex;align-items:center;justify-content:space-between;padding:19px 20px;border-bottom:1px solid #edf0f4;gap:16px}.panel-top h2{font-size:15px;margin:0 0 4px;font-weight:750}.toolbar{display:flex;gap:9px;align-items:center}.searchbox{height:37px;width:290px;border:1px solid #e0e6ee;border-radius:8px;display:flex;align-items:center;gap:8px;padding:0 10px;color:#8792a3}.searchbox input{border:0;outline:0;width:100%;font-size:12px;color:#263244}.toolbar select,.form-grid input,.form-grid select,.form-grid textarea{border:1px solid #dfe5ed;background:#fff;border-radius:8px;padding:9px 10px;font-size:12px;color:#263244;outline:0;min-width:0}.table-wrap{position:relative;overflow-x:auto;min-height:190px}table{border-collapse:collapse;width:100%;min-width:850px;text-align:left}th{font-size:9px;letter-spacing:.09em;color:#8792a3;background:#fafbfd;font-weight:800;padding:12px 15px;border-bottom:1px solid #edf0f4;white-space:nowrap}td{padding:13px 15px;border-bottom:1px solid #f0f2f5;color:#4a5568;font-size:12px;vertical-align:middle}td b,td small{display:block}td b{color:#202b3d;font-size:12px;font-weight:700}td small{color:#8a94a5;font-size:10px;margin-top:4px}.right{text-align:right}.actions{white-space:nowrap}.primary-btn,.soft-btn,.pagination button{border:0;border-radius:8px;padding:9px 12px;font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}.primary-btn{background:#315bd6;color:#fff;box-shadow:0 2px 5px #315bd622}.primary-btn:hover{background:#254dc1}.primary-btn:disabled{opacity:.55;cursor:not-allowed}.compact{padding:7px 9px}.soft-btn,.pagination button{background:#f1f4f8;color:#475569}.soft-btn:hover,.pagination button:hover{background:#e7edf5}.tag,.count-pill{display:inline-flex;border-radius:20px;padding:5px 9px;font-size:10px;font-weight:750;background:#eef2f7;color:#526174;white-space:nowrap}.tag.return{background:#fff4e8;color:#b96a16}.tag.cancellation,.tag.urgent,.tag.negative{background:#fff0f0;color:#c04444}.tag.positive,.tag.resolved,.tag.delivered{background:#eaf8f0;color:#218454}.tag.high,.tag.in_progress{background:#eef3ff;color:#4265c9}.tag.waiting_customer{background:#fff8e7;color:#a87917}.tag.open{background:#edf4ff;color:#3e68c6}.reason{max-width:240px}.empty{text-align:center;color:#8993a2;padding:35px!important}.loading{position:absolute;inset:0;background:#ffffffc9;display:flex;align-items:center;justify-content:center;gap:9px;color:#637083;font-size:12px}.spinner{width:16px;height:16px;border:2px solid #dce4ef;border-top-color:#315bd6;border-radius:50%;animation:spin .7s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}.pagination{padding:13px 18px;display:flex;justify-content:space-between;align-items:center;color:#7b8797;font-size:11px}.pagination div{display:flex;gap:7px}.pagination button:disabled{opacity:.4;cursor:not-allowed}.modal-backdrop{position:fixed;inset:0;z-index:1000;background:#10182880;display:grid;place-items:center;padding:20px;backdrop-filter:blur(2px)}.crm-modal{width:min(650px,100%);max-height:min(90vh,850px);overflow:auto;background:#fff;border-radius:15px;box-shadow:0 25px 80px #10182840;padding:22px}.crm-modal>header{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid #edf0f4;padding-bottom:16px;margin-bottom:18px}.crm-modal h2{font-size:19px;margin:6px 0 4px;color:#172033}.crm-modal header p{margin:0;color:#8390a1;font-size:11px}.close-btn{border:0;background:#f2f4f7;border-radius:8px;width:34px;height:34px;display:grid;place-items:center;color:#667085;cursor:pointer}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.form-grid label{display:flex;flex-direction:column;gap:6px;font-size:11px;font-weight:700;color:#526174}.form-grid .full{grid-column:1/-1}.form-grid textarea{resize:vertical}.crm-modal form>footer{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid #edf0f4;margin-top:20px;padding-top:15px}.form-error,.inline-error{color:#bd3c3c;font-size:11px}.inline-error{padding:12px 18px;background:#fff5f5;display:flex;align-items:center;gap:8px}.inline-error button{margin-left:auto;border:0;background:none;color:#315bd6;font-weight:700;cursor:pointer}.history-item{padding:14px 0;border-bottom:1px solid #edf0f4}.history-item>div{display:flex;justify-content:space-between;gap:12px}.history-item b{font-size:12px}.history-item small{display:block;color:#8490a0;font-size:10px;margin-top:5px}.history-item p{font-size:12px;color:#475569;margin:10px 0}.rating{font-size:11px;font-weight:800;color:#b7791f}.toast{position:fixed;z-index:99999999999999999999;right:22px;top:22px;background:#15243a;color:#fff;border-radius:10px;padding:12px 16px;display:flex;align-items:center;gap:9px;font-size:12px;box-shadow:0 12px 35px #10182840}.toast :deep(svg){color:#6ee7a4}@media(max-width:900px){.stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.panel-top{align-items:flex-start;flex-direction:column}.toolbar{width:100%;flex-wrap:wrap}.searchbox{flex:1;min-width:220px}}@media(max-width:600px){.crm-page{padding:18px 12px 30px}.crm-heading{align-items:flex-start;flex-direction:column}.crm-heading h1{font-size:23px}.stat-grid{gap:9px}.stat-card{padding:12px}.stat-card strong{font-size:18px}.stat-card small{font-size:10px}.form-grid{grid-template-columns:1fr}.form-grid .full{grid-column:auto}.crm-modal{padding:17px}.toolbar select{flex:1}}
+.crm-workspace{max-width:1660px;margin:0 auto;padding:26px 28px 42px;color:#172033}.workspace-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:22px;margin-bottom:25px}.workspace-breadcrumb{display:flex;align-items:center;gap:7px;margin-bottom:15px;color:#8a95a5;font-size:11px}.workspace-breadcrumb span{color:#64748b}.workspace-breadcrumb strong{color:#334155;font-weight:750}.workspace-title-row{display:flex;align-items:center;gap:14px}.workspace-hero-icon{width:48px;height:48px;display:grid;place-items:center;flex:0 0 48px;border:1px solid #dce8ff;border-radius:15px;background:linear-gradient(145deg,#f1f6ff,#e8f0ff);color:#315bd6}.workspace-kicker,.panel-eyebrow,.modal-kicker{display:block;color:#64748b;font-size:9px;font-weight:850;letter-spacing:.13em;text-transform:uppercase}.workspace-title-row h1{margin:4px 0 4px;color:#142238;font-size:27px;line-height:1.2;letter-spacing:-.8px;font-weight:820}.workspace-title-row p{margin:0;color:#738094;font-size:12px;line-height:1.6;max-width:760px}.heading-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.primary-action,.secondary-action,.row-action,.clear-action{min-height:38px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 13px;border-radius:9px;font-size:11px;font-weight:750;cursor:pointer;white-space:nowrap;transition:background .16s,border-color .16s,transform .16s}.primary-action{border:1px solid #2853c7;background:linear-gradient(135deg,#3868df,#2e56c8);color:#fff;box-shadow:0 3px 9px #315bd626}.primary-action:hover{background:#244bb8;transform:translateY(-1px)}.primary-action:disabled,.secondary-action:disabled{opacity:.55;cursor:not-allowed;transform:none}.secondary-action{border:1px solid #dce3ec;background:#fff;color:#46556b}.secondary-action:hover,.row-action:hover{background:#f5f8fc;border-color:#cbd6e4}.small-action{min-height:31px;padding:0 10px;font-size:10px}.workspace-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin-bottom:20px}.stat-card{display:flex;align-items:center;gap:13px;min-width:0;padding:16px 17px;border:1px solid #e6ebf2;border-radius:13px;background:#fff;box-shadow:0 3px 12px #15233b07}.stat-icon{width:40px;height:40px;display:grid;place-items:center;flex:0 0 40px;border-radius:12px}.tone-blue{background:#eef3ff;color:#4168d4}.tone-green{background:#eaf8f0;color:#19865b}.tone-amber{background:#fff7e8;color:#b7791f}.tone-rose{background:#fff0f1;color:#c04455}.stat-copy{min-width:0}.stat-copy span,.stat-copy strong,.stat-copy small{display:block}.stat-copy span{color:#758196;font-size:10px;font-weight:650}.stat-copy strong{margin:3px 0;color:#17253a;font-size:23px;line-height:1.1;font-weight:820;font-variant-numeric:tabular-nums}.stat-copy small{color:#9aa3b1;font-size:9px}.workspace-panel{overflow:hidden;border:1px solid #e4eaf1;border-radius:15px;background:#fff;box-shadow:0 6px 22px #15233b08}.panel-heading{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:20px 21px;border-bottom:1px solid #edf0f4}.panel-heading h2{margin:5px 0 4px;color:#1b293d;font-size:15px;font-weight:800;letter-spacing:-.2px}.panel-heading p{margin:0;color:#8a95a5;font-size:10px}.panel-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.search-field{height:37px;width:275px;display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid #dfe5ed;border-radius:9px;color:#8994a4;background:#fff}.search-field:focus-within{border-color:#8aa8ed;box-shadow:0 0 0 3px #315bd614}.search-field input{width:100%;min-width:0;border:0;outline:0;color:#263449;font-size:11px;background:transparent}.search-field button{width:23px;height:23px;display:grid;place-items:center;border:0;border-radius:6px;color:#7b8797;background:#f2f5f8;cursor:pointer}.panel-tools select{height:37px;min-width:125px;padding:0 10px;border:1px solid #dfe5ed;border-radius:9px;background:#fff;color:#475569;font-size:10px;outline:0}.clear-action{min-height:35px;padding:0 10px;border:1px solid #e3e8ef;background:#f8fafc;color:#64748b}.table-container{position:relative;min-height:210px;overflow-x:auto}table{width:100%;min-width:920px;border-collapse:separate;border-spacing:0;text-align:left}thead th{padding:13px 15px;border-bottom:1px solid #e9edf3;background:#fafbfd;color:#8993a2;font-size:9px;font-weight:850;letter-spacing:.09em;white-space:nowrap}tbody td{padding:14px 15px;border-bottom:1px solid #f0f2f5;color:#526075;font-size:11px;vertical-align:middle}tbody tr:last-child td{border-bottom:0}tbody tr:hover td{background:#fbfcfe}td strong,td small{display:block}td strong{color:#263449;font-size:11px;font-weight:750}td .primary-cell{color:#315bd6}td small{margin-top:4px;color:#909aaa;font-size:9px}.align-right{text-align:right}.action-cell{white-space:nowrap}.row-action{min-height:31px;padding:0 9px;margin-right:5px;border:1px solid #e2e8f0;background:#fff;color:#506078;font-size:10px}.activity-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid #dce8ff;border-radius:30px;background:#f2f6ff;color:#4266c5;font-size:10px;font-weight:750}.status-tag{display:inline-flex;padding:5px 9px;border-radius:30px;background:#f0f3f7;color:#607086;font-size:9px;font-weight:800;white-space:nowrap}.status-tag.return,.status-tag.high,.status-tag.waiting_customer{background:#fff6e8;color:#a66b13}.status-tag.cancellation,.status-tag.urgent,.status-tag.negative{background:#fff0f1;color:#bf4352}.status-tag.positive,.status-tag.resolved,.status-tag.delivered,.status-tag.closed{background:#eaf8f0;color:#218257}.status-tag.open,.status-tag.in_progress{background:#eef3ff;color:#4164c3}.reason-cell{max-width:250px;line-height:1.5}.amount-cell{font-weight:750;color:#263449;font-variant-numeric:tabular-nums}.muted-cell{color:#a0a8b4;font-size:10px}.empty-cell{height:180px!important;text-align:center;color:#8994a4!important}.empty-cell>*{display:block;margin:0 auto 8px}.empty-cell svg{color:#a3afbf}.empty-cell strong{color:#506078;font-size:12px}.empty-cell span{font-size:10px;color:#929cab}.table-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:9px;background:#ffffffd9;color:#69778b;font-size:11px}.spinner{width:16px;height:16px;border:2px solid #dce5f0;border-top-color:#315bd6;border-radius:50%;animation:spin .7s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}.panel-footer{display:flex;align-items:center;justify-content:space-between;padding:13px 18px;border-top:1px solid #edf0f4;color:#8a95a5;font-size:10px}.panel-footer i{padding:0 4px;color:#c0c7d1}.panel-footer div{display:flex;gap:7px}.panel-footer button{height:31px;display:inline-flex;align-items:center;gap:5px;padding:0 10px;border:1px solid #e1e7ef;border-radius:8px;background:#fff;color:#526075;font-size:10px;font-weight:700;cursor:pointer}.panel-footer button:disabled{opacity:.4;cursor:not-allowed}.modal-backdrop{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:20px;background:#111c2f80;backdrop-filter:blur(5px)}.crm-modal{width:min(680px,100%);max-height:min(91vh,900px);overflow:auto;border:1px solid #e2e8f0;border-radius:17px;background:#fff;box-shadow:0 28px 90px #10182840;color:#172033}.modal-header{position:sticky;top:0;z-index:3;display:flex;align-items:flex-start;justify-content:space-between;gap:18px;padding:21px 24px 17px;border-bottom:1px solid #edf0f4;background:#ffffffed;backdrop-filter:blur(12px)}.modal-header h2{margin:6px 0 4px;color:#18263b;font-size:19px;font-weight:820;letter-spacing:-.4px}.modal-header p{margin:0;color:#8590a0;font-size:10px}.close-action{width:34px;height:34px;display:grid;place-items:center;border:1px solid #e3e8ef;border-radius:9px;background:#fff;color:#66758a;cursor:pointer}.close-action:hover{background:#f5f7fa}.modal-body{padding:21px 24px}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.form-grid label{display:flex;flex-direction:column;gap:6px;color:#536176;font-size:10px;font-weight:750}.form-grid input,.form-grid select,.form-grid textarea{width:100%;min-width:0;padding:10px 11px;border:1px solid #dfe5ed;border-radius:9px;outline:0;background:#fff;color:#263449;font:inherit;font-size:11px;font-weight:500}.form-grid input,.form-grid select{min-height:39px}.form-grid textarea{resize:vertical;line-height:1.55}.form-grid input:focus,.form-grid select:focus,.form-grid textarea:focus{border-color:#86a4eb;box-shadow:0 0 0 3px #315bd614}.full-field{grid-column:1/-1}.modal-footer{position:sticky;bottom:0;display:flex;justify-content:flex-end;gap:9px;padding:14px 24px;border-top:1px solid #edf0f4;background:#ffffffed;backdrop-filter:blur(12px)}.form-error{display:flex;align-items:flex-start;gap:7px;margin:0 24px 12px;padding:10px 12px;border:1px solid #f3d0d0;border-radius:9px;background:#fff6f6;color:#b33b43;font-size:10px;line-height:1.5}.form-error svg{flex:0 0 auto;margin-top:1px}.ticket-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-bottom:18px}.ticket-summary div{padding:11px;border:1px solid #e8edf3;border-radius:10px;background:#fafbfd}.ticket-summary span,.ticket-summary strong{display:block}.ticket-summary span{margin-bottom:5px;color:#8a95a5;font-size:9px}.ticket-summary strong{color:#263449;font-size:11px}.ticket-timeline{margin-top:21px;padding-top:17px;border-top:1px solid #edf0f4}.ticket-timeline h3{margin:0 0 12px;color:#344258;font-size:11px;font-weight:800}.ticket-timeline article{position:relative;display:flex;gap:10px;padding:0 0 13px 2px}.timeline-dot{width:8px;height:8px;flex:0 0 8px;margin-top:4px;border:2px solid #91a9e8;border-radius:50%;background:#fff}.ticket-timeline article strong,.ticket-timeline article small{display:block}.ticket-timeline article strong{color:#40516a;font-size:10px}.ticket-timeline article small{margin-top:3px;color:#929cab;font-size:9px}.ticket-timeline article p{margin:6px 0 0;color:#657287;font-size:10px;line-height:1.5}.history-modal{width:min(620px,100%)}.history-content{padding:8px 24px 22px}.history-entry{padding:15px 0;border-bottom:1px solid #edf0f4}.history-entry:last-child{border-bottom:0}.history-entry-top{display:flex;justify-content:space-between;gap:12px}.history-entry-top strong,.history-entry-top small{display:block}.history-entry-top strong{color:#2c3b51;font-size:11px}.history-entry-top small{margin-top:5px;color:#8b96a6;font-size:9px}.rating-chip{height:max-content;padding:5px 9px;border-radius:30px;background:#fff7e8;color:#a87520;font-size:9px;font-weight:800}.history-entry p{margin:11px 0;color:#59677b;font-size:11px;line-height:1.6}.issue-note,.followup-note{display:block;margin-top:6px;color:#78869a;font-size:9px;line-height:1.5}.followup-note{display:flex;align-items:center;gap:5px;color:#4266c5}.history-empty{padding:40px 10px;text-align:center;color:#96a0ae}.history-empty>*{display:block;margin:0 auto 8px}.history-empty strong{color:#536176;font-size:12px}.history-empty span{font-size:10px}.workspace-toast{position:fixed;z-index:99999999999999999999;top:22px;right:22px;width:min(430px,calc(100vw - 28px));display:flex;align-items:center;gap:10px;padding:13px 14px;border:1px solid #ccebdc;border-radius:11px;background:#f0fbf5;color:#176b4b;box-shadow:0 14px 40px #1018282b;font-size:11px;font-weight:700}.workspace-toast.is-error{border-color:#f1cccc;background:#fff5f5;color:#a83232}.workspace-toast span{flex:1}.workspace-toast button{width:25px;height:25px;display:grid;place-items:center;border:0;border-radius:7px;background:#0000000a;color:inherit;cursor:pointer}.toast-slide-enter-active,.toast-slide-leave-active{transition:opacity .18s,transform .18s}.toast-slide-enter-from,.toast-slide-leave-to{opacity:0;transform:translateY(-8px)}@media(max-width:1050px){.workspace-heading{align-items:flex-start;flex-direction:column}.workspace-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.panel-heading{align-items:flex-start;flex-direction:column}.panel-tools{width:100%}.search-field{flex:1;width:auto;min-width:220px}}@media(max-width:650px){.crm-workspace{padding:18px 12px 30px}.workspace-title-row h1{font-size:23px}.workspace-title-row p{font-size:11px}.heading-actions{width:100%}.heading-actions>*{flex:1}.workspace-stats{gap:8px}.stat-card{gap:9px;padding:12px}.stat-icon{width:34px;height:34px;flex-basis:34px}.stat-copy strong{font-size:19px}.stat-copy small{font-size:8px}.panel-heading{padding:16px 14px}.panel-tools select{flex:1;min-width:0}.search-field{min-width:100%}.panel-footer{padding:12px}.modal-backdrop{padding:10px}.crm-modal{max-height:94vh;border-radius:14px}.modal-header{padding:17px 16px 14px}.modal-body{padding:16px}.modal-footer{padding:12px 16px}.form-grid{grid-template-columns:1fr}.full-field{grid-column:auto}.ticket-summary{grid-template-columns:1fr}.history-content{padding-inline:16px}.workspace-toast{top:12px;right:12px}}
 </style>
