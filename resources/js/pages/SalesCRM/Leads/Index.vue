@@ -358,7 +358,7 @@ function openEdit(lead: Lead) {
         ...emptyForm(),
         ...lead,
         location_id: lead.location_id ?? null,
-        assigned_to: lead.assigned_to ?? null,
+        assigned_to: field === 'assigned_to' ? (value === null ? null : Number(value)) : (lead.assigned_to ?? null),
         next_follow_up_at: lead.next_follow_up_at
             ? lead.next_follow_up_at.slice(0, 16)
             : '',
@@ -423,7 +423,7 @@ function toLocalInput(value: string | null | undefined) {
 
 async function quickUpdateLead(
     lead: Lead,
-    field: 'customer_type' | 'status' | 'next_follow_up_at',
+    field: 'customer_type' | 'status' | 'next_follow_up_at' | 'assigned_to',
     eventOrValue: Event | string,
 ) {
     if (quickSaving.value) return;
@@ -436,7 +436,7 @@ async function quickUpdateLead(
                       | HTMLInputElement
                       | null
               )?.value ?? '');
-    const value = field === 'next_follow_up_at' ? rawValue || null : rawValue;
+    const value = field === 'next_follow_up_at' || field === 'assigned_to' ? rawValue || null : rawValue;
     const payload = {
         name: lead.name,
         phone: lead.phone,
@@ -478,10 +478,12 @@ async function quickUpdateLead(
             );
         notice.value =
             field === 'customer_type'
-                ? 'Customer type updated successfully.'
+                ? 'Customer segment updated successfully.'
                 : field === 'status'
-                  ? 'Pipeline updated successfully.'
-                  : 'Next follow-up updated successfully.';
+                  ? 'Sales stage updated successfully.'
+                  : field === 'assigned_to'
+                    ? 'Lead assignment updated successfully.'
+                    : 'Next follow-up updated successfully.';
         await loadLeads();
         if (detail.value?.id === lead.id) await openDetail(lead);
     } catch (e) {
@@ -828,6 +830,38 @@ function formatDate(value: string | null | undefined) {
 }
 function isOverdue(value: string | null) {
     return !!value && new Date(value).getTime() <= Date.now();
+}
+function followUpState(value: string | null, status: LeadStatus) {
+    if (!value) return 'unscheduled';
+    if (['converted', 'lost'].includes(status)) return 'closed';
+    const target = new Date(value);
+    if (Number.isNaN(target.getTime())) return 'unscheduled';
+    if (target.getTime() < Date.now()) return 'overdue';
+    const today = new Date();
+    if (target.getFullYear() === today.getFullYear() &&
+        target.getMonth() === today.getMonth() &&
+        target.getDate() === today.getDate()) return 'today';
+    return 'upcoming';
+}
+function followUpStateLabel(value: string | null, status: LeadStatus) {
+    const labels: Record<string, string> = {
+        unscheduled: 'Not scheduled',
+        overdue: 'Overdue',
+        today: 'Due today',
+        upcoming: 'Upcoming',
+        closed: 'Closed',
+    };
+    return labels[followUpState(value, status)];
+}
+function followUpStateIcon(value: string | null, status: LeadStatus) {
+    const icons: Record<string, string> = {
+        unscheduled: 'calendar-plus',
+        overdue: 'alert-circle',
+        today: 'clock-3',
+        upcoming: 'calendar-check',
+        closed: 'lock-keyhole',
+    };
+    return icons[followUpState(value, status)];
 }
 onMounted(() => {
     loadLeads();
@@ -1198,13 +1232,11 @@ onMounted(() => {
                                         <span
                                             class="crm-followup-state"
                                             :class="{
-                                                overdue: isOverdue(lead.next_follow_up_at) && !['converted', 'lost'].includes(lead.status),
-                                                scheduled: !!lead.next_follow_up_at && !isOverdue(lead.next_follow_up_at),
-                                                unscheduled: !lead.next_follow_up_at,
+                                                [followUpState(lead.next_follow_up_at, lead.status)]: true,
                                             }"
                                         >
-                                            <Icon :name="!lead.next_follow_up_at ? 'calendar-plus' : isOverdue(lead.next_follow_up_at) && !['converted', 'lost'].includes(lead.status) ? 'alert-circle' : 'calendar-check'" :size="12" />
-                                            {{ !lead.next_follow_up_at ? 'Not scheduled' : isOverdue(lead.next_follow_up_at) && !['converted', 'lost'].includes(lead.status) ? 'Overdue' : 'Scheduled' }}
+                                            <Icon :name="followUpStateIcon(lead.next_follow_up_at, lead.status)" :size="12" />
+                                            {{ followUpStateLabel(lead.next_follow_up_at, lead.status) }}
                                         </span>
                                         <input
                                             class="crm-followup-input"
@@ -1223,15 +1255,26 @@ onMounted(() => {
                                         {{
                                             lead.creator?.name || 'Unknown user'
                                         }}</span
-                                    ><small
-                                        >Assigned:
-                                        {{
-                                            lead.assignee?.name || 'Unassigned'
-                                        }}</small
-                                    ><small
-                                        >Added:
-                                        {{ formatDate(lead.created_at) }}</small
-                                    >
+                                    ><div class="crm-assignee-control">
+                                        <label :for="`lead-assignee-${lead.id}`">ASSIGNED TO</label>
+                                        <select
+                                            v-if="canManageAssignments"
+                                            :id="`lead-assignee-${lead.id}`"
+                                            class="crm-assignee-select"
+                                            :value="lead.assigned_to ?? ''"
+                                            :disabled="quickSaving || lead.status === 'converted'"
+                                            :aria-label="`Assign ${lead.name} to a team member`"
+                                            @click.stop
+                                            @change="quickUpdateLead(lead, 'assigned_to', $event)"
+                                        >
+                                            <option value="">Unassigned</option>
+                                            <option v-for="member in assignmentMembers" :key="member.id" :value="member.id">
+                                                {{ member.name }}
+                                            </option>
+                                        </select>
+                                        <span v-else class="crm-assignee-readonly">{{ lead.assignee?.name || 'Unassigned' }}</span>
+                                    </div>
+                                    <small class="crm-created-meta">Added: {{ formatDate(lead.created_at) }}</small>
                                 </td>
                                 <td>
                                     <div class="crm-actions">
@@ -6230,5 +6273,78 @@ onMounted(() => {
 @media (max-width: 760px) {
     .crm-register-kicker { font-size: 7px; }
     .crm-lead-register-table { min-width: 1040px !important; }
+}
+
+/* CRM inline controls — semantic, permission-aware and stateful */
+.crm-assignee-control {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 0;
+}
+.crm-assignee-control label {
+    color: #a0aab6;
+    font-size: 7px;
+    font-weight: 850;
+    letter-spacing: .11em;
+}
+.crm-assignee-select {
+    width: 100%;
+    max-width: 180px;
+    min-height: 29px;
+    padding: 0 23px 0 8px;
+    border: 1px solid #e2eaf0;
+    border-radius: 8px;
+    background: #f8fbfa;
+    color: #304257;
+    font-size: 9px;
+    font-weight: 750;
+    transition: border-color .16s ease, box-shadow .16s ease;
+}
+.crm-assignee-select:hover:not(:disabled) {
+    border-color: #b7ddca;
+    background: #f1faf5;
+}
+.crm-assignee-select:focus-visible {
+    outline: 0;
+    border-color: #0da77b;
+    box-shadow: 0 0 0 3px rgba(13,167,123,.11);
+}
+.crm-assignee-select:disabled {
+    cursor: not-allowed;
+    opacity: .65;
+}
+.crm-assignee-readonly {
+    color: #526176;
+    font-size: 9px;
+    font-weight: 750;
+}
+.crm-created-meta {
+    display: block;
+    margin-top: 5px;
+    color: #9aa5b2;
+    font-size: 8px;
+}
+.crm-followup-state.today {
+    color: #a66b12;
+}
+.crm-followup-state.closed {
+    color: #8793a2;
+}
+.crm-followup-editor:has(.crm-followup-state.closed) .crm-followup-input {
+    display: none;
+}
+.crm-followup-editor:has(.crm-followup-state.closed) small {
+    color: #9aa5b2;
+}
+.crm-followup-input:invalid {
+    border-color: #d45b5b;
+}
+.crm-register-field-label {
+    user-select: none;
+}
+@media (max-width: 1180px) {
+    .crm-assignee-select { max-width: 160px; }
 }
 </style>
