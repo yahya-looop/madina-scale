@@ -3,6 +3,9 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
+import ProductConfirmDialog from '@/components/products/ProductConfirmDialog.vue';
+import ProductGlobalToastStack from '@/components/products/ProductGlobalToastStack.vue';
+import { useProductToasts } from '@/composables/useProductToasts';
 
 interface Props {
     userName?: string;
@@ -136,8 +139,8 @@ const leads = ref<Lead[]>([]),
     page = ref(1),
     lastPage = ref(1),
     total = ref(0),
-    notice = ref(''),
     error = ref('');
+const { toasts, notify, dismissToast } = useProductToasts();
 const stats = ref({ total: 0, new: 0, follow_up_due: 0, converted: 0 });
 const statusCounts = ref<Record<LeadStatus, number>>({ new: 0, contacting: 0, qualified: 0, interested: 0, follow_up: 0, converted: 0, lost: 0 });
 const pipelineStages = computed(() => [
@@ -331,6 +334,7 @@ async function loadLeads() {
         if (p.status_counts) statusCounts.value = { ...statusCounts.value, ...p.status_counts };
     } catch (e) {
         error.value = e instanceof Error ? e.message : 'Could not load leads.';
+        notify('error', error.value, 'Could not load leads');
         leads.value = [];
     } finally {
         loading.value = false;
@@ -377,7 +381,6 @@ function openEdit(lead: Lead) {
 async function saveLead() {
     saving.value = true;
     error.value = '';
-    notice.value = '';
     try {
         const r = await fetch(
             editing.value
@@ -403,12 +406,11 @@ async function saveLead() {
         );
         if (!r.ok) throw new Error(await readError(r, 'Could not save lead.'));
         formOpen.value = false;
-        notice.value = editing.value
-            ? 'Lead updated successfully.'
-            : 'Lead created successfully.';
+        notify('success', editing.value ? 'Lead updated successfully.' : 'Lead created successfully.', 'Lead saved');
         await loadLeads();
     } catch (e) {
         error.value = e instanceof Error ? e.message : 'Could not save lead.';
+        notify('error', error.value, 'Lead could not be saved');
     } finally {
         saving.value = false;
     }
@@ -464,7 +466,6 @@ async function quickUpdateLead(
     };
     quickSaving.value = true;
     error.value = '';
-    notice.value = '';
     try {
         const response = await fetch(`/api/v1/backend/leads/${lead.id}`, {
             method: 'PUT',
@@ -476,18 +477,17 @@ async function quickUpdateLead(
             throw new Error(
                 await readError(response, 'Could not update lead.'),
             );
-        notice.value =
-            field === 'customer_type'
-                ? 'Customer segment updated successfully.'
-                : field === 'status'
-                  ? 'Sales stage updated successfully.'
-                  : field === 'assigned_to'
-                    ? 'Lead assignment updated successfully.'
-                    : 'Next follow-up updated successfully.';
+        notify('success',
+            field === 'customer_type' ? 'Customer segment updated successfully.'
+                : field === 'status' ? 'Sales stage updated successfully.'
+                    : field === 'assigned_to' ? 'Lead assignment updated successfully.'
+                        : 'Next follow-up updated successfully.',
+            'Lead updated');
         await loadLeads();
         if (detail.value?.id === lead.id) await openDetail(lead);
     } catch (e) {
         error.value = e instanceof Error ? e.message : 'Could not update lead.';
+        notify('error', error.value, 'Lead update failed');
         await loadLeads();
         if (detail.value?.id === lead.id) await openDetail(lead);
     } finally {
@@ -532,7 +532,6 @@ async function saveAssignment() {
         return;
     assignmentSaving.value = true;
     error.value = '';
-    notice.value = '';
     try {
         const r = await fetch(
             `/api/v1/backend/leads/${detail.value.id}/assignment`,
@@ -557,10 +556,11 @@ async function saveAssignment() {
         assignmentTarget.value = null;
         assignmentReason.value = '';
         assignmentLocationId.value = null;
-        notice.value = 'Lead owner updated successfully.';
+        notify('success', 'Lead owner updated successfully.', 'Assignment updated');
         await loadLeads();
     } catch (e) {
         error.value = e instanceof Error ? e.message : 'Could not assign lead.';
+        notify('error', error.value, 'Assignment failed');
     } finally {
         assignmentSaving.value = false;
     }
@@ -616,8 +616,19 @@ async function loadOrderOptions() {
     } catch (e) {
         error.value =
             e instanceof Error ? e.message : 'Could not load order options.';
+        notify('error', error.value, 'Order options unavailable');
     } finally {
         orderOptionsLoading.value = false;
+    }
+}
+
+async function handleOrderLocationChange() {
+    error.value = '';
+    try {
+        await loadOrderVariants();
+    } catch (e) {
+        error.value = e instanceof Error ? e.message : 'Could not load products for this location.';
+        notify('error', error.value, 'Products could not be loaded');
     }
 }
 
@@ -642,6 +653,7 @@ function addOrderLine() {
     const available = Number(v.available);
     if (orderQuantity.value > available) {
         error.value = `Only ${available} unit(s) are available for ${v.name}.`;
+        notify('warning', error.value, 'Insufficient stock');
         return;
     }
     const existing = orderCart.value.find(
@@ -650,6 +662,7 @@ function addOrderLine() {
     if (existing) {
         if (existing.quantity + orderQuantity.value > available) {
             error.value = `Available quantity exceeded for ${v.name}.`;
+            notify('warning', error.value, 'Quantity exceeds availability');
             return;
         }
         existing.quantity += orderQuantity.value;
@@ -707,13 +720,14 @@ async function submitConversionOrder() {
         const payload = await r.json();
         detail.value = payload.data;
         orderModalOpen.value = false;
-        notice.value = `Order ${payload.order?.order_number || ''} created and customer conversion completed.`;
+        notify('success', `Order ${payload.order?.order_number || ''} created and customer conversion completed.`, 'Lead converted');
         await loadLeads();
     } catch (e) {
         error.value =
             e instanceof Error
                 ? e.message
                 : 'Order failed. The lead remains unchanged.';
+        notify('error', error.value, 'Order could not be created');
     } finally {
         orderSubmitting.value = false;
     }
@@ -741,6 +755,7 @@ async function openDetail(lead: Lead) {
     } catch (e) {
         error.value =
             e instanceof Error ? e.message : 'Could not load lead details.';
+        notify('error', error.value, 'Lead details unavailable');
     }
 }
 function openActivity() {
@@ -777,10 +792,11 @@ async function saveActivity() {
         activityOpen.value = false;
         await openDetail(detail.value);
         await loadLeads();
-        notice.value = 'Activity recorded successfully.';
+        notify('success', 'Activity recorded successfully.', 'Activity saved');
     } catch (e) {
         error.value =
             e instanceof Error ? e.message : 'Could not record activity.';
+        notify('error', error.value, 'Activity could not be saved');
     } finally {
         activitySaving.value = false;
     }
@@ -806,11 +822,12 @@ async function confirmArchiveLead() {
         if (detail.value?.id === lead.id) detail.value = null;
         archiveConfirmOpen.value = false;
         archiveTarget.value = null;
-        notice.value = `Lead ${lead.name} archived successfully.`;
+        notify('success', `Lead ${lead.name} archived successfully.`, 'Lead archived');
         await loadLeads();
     } catch (e) {
         error.value =
             e instanceof Error ? e.message : 'Could not archive lead.';
+        notify('error', error.value, 'Lead could not be archived');
     } finally {
         archiveSaving.value = false;
     }
@@ -1324,20 +1341,20 @@ onMounted(() => {
                 </footer>
             </section>
         </main>
-        <div v-if="formOpen" class="crm-overlay" @click.self="formOpen = false">
-            <section class="crm-modal">
+        <Teleport to="body"><Teleport to="body"><div v-if="formOpen" class="crm-overlay" @click.self="formOpen = false">
+            <section class="crm-modal" role="dialog" aria-modal="true" aria-labelledby="crm-lead-form-title">
                 <header>
                     <div>
                         <div class="eyebrow">
                             {{ editing ? 'UPDATE PROSPECT' : 'NEW PROSPECT' }}
                         </div>
-                        <h2>{{ editing ? 'Edit lead' : 'Add lead' }}</h2>
+                        <h2 id="crm-lead-form-title">{{ editing ? 'Edit lead' : 'Add lead' }}</h2>
                         <p>
                             Capture the contact first; enrich the profile as the
                             conversation progresses.
                         </p>
                     </div>
-                    <button class="crm-close" @click="formOpen = false">
+                    <button type="button" class="crm-close" aria-label="Close lead form" @click="formOpen = false">
                         ×
                     </button>
                 </header>
@@ -1521,13 +1538,13 @@ onMounted(() => {
                     </footer>
                 </form>
             </section>
-        </div>
-        <div v-if="detail" class="crm-overlay" @click.self="detail = null">
-            <section class="crm-modal detail-modal detail-modal-premium">
+        </div></Teleport></Teleport>
+        <Teleport to="body"><div v-if="detail" class="crm-overlay" @click.self="detail = null">
+            <section class="crm-modal detail-modal detail-modal-premium" role="dialog" aria-modal="true" aria-labelledby="crm-lead-detail-title">
                 <header>
                     <div>
                         <div class="eyebrow">{{ detail.lead_code }}</div>
-                        <h2>{{ detail.name }}</h2>
+                        <h2 id="crm-lead-detail-title">{{ detail.name }}</h2>
                         <p>
                             {{ detail.phone }}
                             <span v-if="detail.email"
@@ -1535,9 +1552,10 @@ onMounted(() => {
                             >
                         </p>
                     </div>
-                    <button class="crm-close" @click="detail = null">×</button>
+                    <button type="button" class="crm-close" aria-label="Close lead details" @click="detail = null"><Icon name="x" :size="18" /></button>
                 </header>
-                <div class="crm-detail-hero">
+                <div class="crm-detail-scroll">
+<div class="crm-detail-hero">
                     <div class="crm-detail-avatar">
                         <Icon name="user" :size="25" />
                     </div>
@@ -1615,7 +1633,7 @@ onMounted(() => {
                     class="crm-convert-action"
                 >
                     <div class="crm-convert-mark">
-                        <Icon name="user-round-check" :size="21" />
+                        <Icon name="user-check" :size="22" />
                     </div>
                     <div class="crm-convert-copy">
                         <span class="crm-convert-eyebrow">QUALIFIED LEAD</span
@@ -1857,24 +1875,7 @@ onMounted(() => {
                         <p>{{ detail.notes }}</p>
                     </div>
                 </div>
-                <div class="crm-detail-actions">
-                    <button
-                        v-if="detail.status !== 'converted'"
-                        class="crm-secondary"
-                        @click="
-                            openEdit(detail!);
-                            detail = null;
-                        "
-                    >
-                        <Icon name="pencil" :size="15" /> Edit lead</button
-                    ><button
-                        v-if="detail.status !== 'converted'"
-                        class="crm-primary"
-                        @click="openActivity"
-                    >
-                        <Icon name="phone-call" :size="15" /> Log interaction
-                    </button>
-                </div>
+                
                 <div
                     v-if="detail.assignment_history?.length"
                     class="crm-timeline crm-assignment-history"
@@ -1975,21 +1976,40 @@ onMounted(() => {
                     <strong>{{ detail.converted_order.order_number }}</strong> ·
                     {{ detail.converted_order.status }}
                 </div>
-            </section>
-        </div>
-        <div
+            </div>
+<div class="crm-detail-actions">
+                    <button
+                        v-if="detail.status !== 'converted'"
+                        class="crm-secondary"
+                        @click="
+                            openEdit(detail!);
+                            detail = null;
+                        "
+                    >
+                        <Icon name="pencil" :size="15" /> Edit lead</button
+                    ><button
+                        v-if="detail.status !== 'converted'"
+                        class="crm-primary"
+                        @click="openActivity"
+                    >
+                        <Icon name="phone-call" :size="15" /> Log interaction
+                    </button>
+                </div>
+</section>
+        </div></Teleport>
+        <Teleport to="body"><div
             v-if="activityOpen"
             class="crm-overlay nested"
             @click.self="activityOpen = false"
         >
-            <section class="crm-modal activity-modal">
+            <section class="crm-modal activity-modal" role="dialog" aria-modal="true" aria-labelledby="crm-activity-title">
                 <header>
                     <div>
                         <div class="eyebrow">ACTIVITY LOG</div>
-                        <h2>Record interaction</h2>
+                        <h2 id="crm-activity-title">Record interaction</h2>
                         <p>Every interaction is saved to the lead timeline.</p>
                     </div>
-                    <button class="crm-close" @click="activityOpen = false">
+                    <button type="button" class="crm-close" aria-label="Close activity form" @click="activityOpen = false">
                         ×
                     </button>
                 </header>
@@ -2071,19 +2091,20 @@ onMounted(() => {
                     </footer>
                 </form>
             </section>
-        </div>
-        <div
+        </div></Teleport>
+        <Teleport to="body"><div
             v-if="convertConfirmOpen && detail"
             class="crm-convert-confirm-backdrop"
             role="presentation"
-            @click.self="convertConfirmOpen = false"
-            @keydown.esc="convertConfirmOpen = false"
+            @click.self="!saving && (convertConfirmOpen = false)"
+            @keydown.esc="!saving && (convertConfirmOpen = false)"
         >
             <section
                 class="crm-convert-confirm"
-                role="dialog"
+                role="alertdialog"
                 aria-modal="true"
                 aria-labelledby="crm-convert-confirm-title"
+                aria-describedby="crm-convert-confirm-description"
             >
                 <button
                     class="crm-convert-confirm-close"
@@ -2101,7 +2122,7 @@ onMounted(() => {
                 <h3 id="crm-convert-confirm-title">
                     Convert {{ detail.name }} to a customer?
                 </h3>
-                <p>
+                <p id="crm-convert-confirm-description">
                     A customer record is created only after an order succeeds.
                     Choose a location and at least one product in the next step;
                     prices and stock are verified by the server.
@@ -2140,68 +2161,8 @@ onMounted(() => {
                     </button>
                 </div>
             </section>
-        </div>
-        <div
-            v-if="archiveConfirmOpen && archiveTarget"
-            class="crm-archive-confirm-backdrop"
-            role="presentation"
-            @click.self="!archiveSaving && (archiveConfirmOpen = false)"
-            @keydown.esc="!archiveSaving && (archiveConfirmOpen = false)"
-        >
-            <section
-                class="crm-archive-confirm"
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="crm-archive-confirm-title"
-            >
-                <button
-                    class="crm-convert-confirm-close"
-                    type="button"
-                    aria-label="Close confirmation"
-                    :disabled="archiveSaving"
-                    @click="archiveConfirmOpen = false"
-                >
-                    <Icon name="x" :size="18" />
-                </button>
-                <div class="crm-archive-icon">
-                    <Icon name="archive" :size="24" />
-                </div>
-                <span class="crm-archive-kicker">LEAD ARCHIVE</span>
-                <h3 id="crm-archive-confirm-title">
-                    Archive {{ archiveTarget.name }}?
-                </h3>
-                <p>
-                    This lead will be removed from the active lead register.
-                    Its existing activity history will remain available in the
-                    system according to the lead archive rules.
-                </p>
-                <div class="crm-archive-summary">
-                    <span><Icon name="user-round" :size="15" /> {{ archiveTarget.name }}</span>
-                    <span><Icon name="phone" :size="15" /> {{ archiveTarget.phone }}</span>
-                    <span><Icon name="hash" :size="15" /> {{ archiveTarget.lead_code }}</span>
-                </div>
-                <div class="crm-confirm-actions">
-                    <button
-                        type="button"
-                        class="crm-confirm-cancel"
-                        :disabled="archiveSaving"
-                        @click="archiveConfirmOpen = false"
-                    >
-                        Keep lead
-                    </button>
-                    <button
-                        type="button"
-                        class="crm-archive-primary"
-                        :disabled="archiveSaving"
-                        @click="confirmArchiveLead"
-                    >
-                        <Icon :name="archiveSaving ? 'loader-circle' : 'archive'" :size="16" />
-                        {{ archiveSaving ? 'Archiving…' : 'Archive lead' }}
-                    </button>
-                </div>
-            </section>
-        </div>
-        <div
+        </div></Teleport>
+        <Teleport to="body"><div
             v-if="orderModalOpen && detail"
             class="crm-order-backdrop"
             role="presentation"
@@ -2241,11 +2202,7 @@ onMounted(() => {
                                 :disabled="
                                     orderOptionsLoading || orderSubmitting
                                 "
-                                @change="
-                                    loadOrderVariants().catch(
-                                        (e) => (error = e.message),
-                                    )
-                                "
+                                @change="handleOrderLocationChange"
                             >
                                 <option :value="null" disabled>
                                     Select location
@@ -2409,14 +2366,17 @@ onMounted(() => {
                     </button>
                 </footer>
             </section>
-        </div>
-        <Transition name="crm-toast">
-            <div v-if="notice || error" class="crm-global-toast" :class="error ? 'is-error' : 'is-success'" role="status" aria-live="polite">
-                <Icon :name="error ? 'alert-circle' : 'circle-check'" :size="18" />
-                <span>{{ error || notice }}</span>
-                <button type="button" aria-label="Dismiss notification" @click="notice = ''; error = ''">×</button>
-            </div>
-        </Transition>
+        </div></Teleport>
+        <ProductGlobalToastStack :items="toasts" @dismiss="dismissToast" />
+        <ProductConfirmDialog
+            :open="archiveConfirmOpen && !!archiveTarget"
+            title="Archive this lead?"
+            :message="archiveTarget ? `Archive ${archiveTarget.name}? Its activity history will remain available according to the lead archive rules.` : 'This lead will be removed from the active register.'"
+            confirm-label="Archive lead"
+            :busy="archiveSaving"
+            @cancel="archiveConfirmOpen = false"
+            @confirm="confirmArchiveLead"
+        />
     </ErpLayout>
 </template>
 
@@ -2847,7 +2807,7 @@ onMounted(() => {
 .crm-overlay {
     position: fixed;
     inset: 0;
-    z-index: 80;
+    z-index: 1000;
     background: #0f172a80;
     backdrop-filter: blur(5px);
     display: flex;
@@ -4027,12 +3987,31 @@ onMounted(() => {
     border-radius: 12px;
 }
 .crm-converted-copy,
-.crm-convert-action > div {
+.crm-convert-action > .crm-convert-copy {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
+}
+.crm-convert-action > .crm-convert-mark {
+    width: 52px;
+    height: 52px;
+    min-width: 52px;
+    flex: 0 0 52px;
+    display: grid;
+    place-items: center;
+    align-self: center;
+    border: 1px solid #bdebd7;
+    border-radius: 15px;
+    color: #047857;
+    background: linear-gradient(145deg, #ecfdf5, #d9fbe9);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 90%), 0 5px 14px rgb(5 150 105 / 8%);
+}
+.crm-convert-action > .crm-convert-mark :deep(svg) {
+    display: block;
+    width: 24px;
+    height: 24px;
 }
 .crm-converted-copy strong,
 .crm-convert-action strong {
@@ -4191,7 +4170,7 @@ onMounted(() => {
 .crm-convert-confirm-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 1200;
+    z-index: 2000;
     display: grid;
     place-items: center;
     padding: 20px;
@@ -4591,7 +4570,7 @@ onMounted(() => {
 .crm-order-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 1300;
+    z-index: 1000;
     display: grid;
     place-items: center;
     padding: 18px;
@@ -4975,38 +4954,7 @@ onMounted(() => {
 }
 </style>
 
-<style scoped>
-.crm-global-toast {
-    position: fixed;
-    z-index: 99999999999999999999;
-    top: 22px;
-    right: 22px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: min(420px, calc(100vw - 28px));
-    padding: 13px 14px;
-    border: 1px solid #ccebdc;
-    border-radius: 12px;
-    color: #176b4b;
-    background: #f0fbf5;
-    box-shadow: 0 14px 40px rgba(15, 23, 42, .17);
-    font-size: 12px;
-    font-weight: 650;
-}
-.crm-global-toast.is-error {
-    border-color: #f2caca;
-    color: #a83232;
-    background: #fff5f5;
-}
-.crm-global-toast span { flex: 1; }
-.crm-global-toast button {
-    width: 25px; height: 25px; border: 0; border-radius: 7px;
-    color: inherit; background: rgba(15,23,42,.06); cursor: pointer;
-}
-.crm-toast-enter-active,.crm-toast-leave-active { transition: opacity .18s ease, transform .18s ease; }
-.crm-toast-enter-from,.crm-toast-leave-to { opacity: 0; transform: translateY(-8px); }
-</style>
+
 
 
 <style scoped>
@@ -5045,99 +4993,6 @@ onMounted(() => {
     border-color: #83a5eb;
     box-shadow: 0 0 0 3px rgba(49,91,214,.10);
 }
-.crm-archive-confirm-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 2000;
-    display: grid;
-    place-items: center;
-    padding: 20px;
-    background: rgba(15,23,42,.58);
-    backdrop-filter: blur(7px);
-}
-.crm-archive-confirm {
-    position: relative;
-    width: min(100%, 500px);
-    padding: 29px;
-    border: 1px solid #e2e8f0;
-    border-radius: 22px;
-    background: #fff;
-    box-shadow: 0 30px 100px rgba(15,23,42,.34);
-    animation: crm-confirm-in .18s ease-out;
-}
-.crm-archive-icon {
-    width: 54px;
-    height: 54px;
-    display: grid;
-    place-items: center;
-    margin-bottom: 17px;
-    border: 1px solid #f4d7b0;
-    border-radius: 17px;
-    color: #b66b1b;
-    background: #fff7ed;
-}
-.crm-archive-kicker {
-    color: #b66b1b;
-    font-size: 10px;
-    font-weight: 850;
-    letter-spacing: .14em;
-}
-.crm-archive-confirm h3 {
-    margin: 8px 36px 10px 0;
-    color: #17263b;
-    font-size: 21px;
-    line-height: 1.3;
-    letter-spacing: -.025em;
-}
-.crm-archive-confirm > p {
-    margin: 0;
-    color: #64748b;
-    font-size: 12px;
-    line-height: 1.7;
-}
-.crm-archive-summary {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-top: 18px;
-    padding: 14px;
-    border: 1px solid #e8edf3;
-    border-radius: 13px;
-    background: #f8fafc;
-}
-.crm-archive-summary span {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    color: #40516a;
-    font-size: 11px;
-}
-.crm-archive-summary svg { color: #b66b1b; }
-.crm-archive-primary {
-    min-height: 43px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 0 14px;
-    border: 1px solid #b45309;
-    border-radius: 11px;
-    color: #fff;
-    background: #b45309;
-    box-shadow: 0 5px 14px rgba(180,83,9,.18);
-    font-size: 12px;
-    font-weight: 750;
-    cursor: pointer;
-}
-.crm-archive-primary:disabled { opacity: .6; cursor: wait; }
-@media (max-width: 680px) {
-    .crm-modal > header,
-    .crm-modal form > footer { padding-inline: 17px; }
-    .crm-archive-confirm { padding: 24px 20px; }
-    .crm-archive-confirm .crm-confirm-actions { flex-direction: column-reverse; }
-    .crm-archive-confirm .crm-confirm-actions button { width: 100%; }
-}
-
 /* Lead Management — modern pipeline workspace */
 .crm-page.order-master-page { max-width: 1680px; margin-inline: auto; }
 .crm-heading { align-items: center; gap: 24px; margin-bottom: 22px; }
@@ -6447,5 +6302,492 @@ onMounted(() => {
 }
 @media (max-width: 760px) {
     .crm-lead-register-table { min-width: 1120px !important; }
+}
+
+/* Lead Management dialogs follow the shared Sales / Product / Inventory modal system. */
+.crm-overlay {
+    z-index: 1000 !important;
+    padding: clamp(12px, 2.5vw, 28px);
+    background: rgba(7, 16, 31, .62);
+    backdrop-filter: blur(8px) saturate(115%);
+}
+.crm-modal,
+.crm-order-modal {
+    border: 1px solid #e3eaf0;
+    border-radius: 20px;
+    box-shadow: 0 30px 100px rgba(2, 8, 23, .28);
+}
+.crm-modal.detail-modal {
+    display: block !important;
+    overflow: auto !important;
+}
+.crm-modal.detail-modal > header {
+    position: sticky !important;
+}
+.crm-modal > header,
+.crm-order-header {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: rgba(255,255,255,.96);
+    backdrop-filter: blur(12px);
+}
+.crm-modal form > footer,
+.crm-order-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    background: rgba(255,255,255,.97);
+    backdrop-filter: blur(12px);
+}
+.crm-convert-confirm-backdrop {
+    z-index: 2000 !important;
+    background: rgba(7, 16, 31, .64);
+    backdrop-filter: blur(9px) saturate(120%);
+}
+.crm-convert-confirm {
+    border: 1px solid #e4eaf0;
+    border-radius: 20px;
+    box-shadow: 0 30px 100px rgba(2, 8, 23, .35);
+}
+.crm-order-backdrop {
+    z-index: 1000 !important;
+    background: rgba(7, 16, 31, .62);
+    backdrop-filter: blur(8px) saturate(115%);
+}
+.crm-order-modal {
+    max-height: min(90vh, 900px);
+    overflow: auto;
+}
+.crm-order-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    border-top: 1px solid #edf1f6;
+}
+.crm-modal input:focus-visible,
+.crm-modal select:focus-visible,
+.crm-modal textarea:focus-visible,
+.crm-order-modal input:focus-visible,
+.crm-order-modal select:focus-visible,
+.crm-order-modal textarea:focus-visible {
+    outline: 0;
+    border-color: #0f9f6e;
+    box-shadow: 0 0 0 3px rgba(15, 159, 110, .12);
+}
+@media (max-width: 640px) {
+    .crm-overlay { align-items: flex-end; padding: 8px; }
+    .crm-modal { width: 100%; max-height: 94dvh; border-radius: 18px 18px 12px 12px; }
+    .crm-order-backdrop { align-items: flex-end; padding: 8px; }
+    .crm-order-modal { max-height: 94dvh; border-radius: 18px 18px 12px 12px; }
+    .crm-convert-confirm { padding: 22px; border-radius: 18px; }
+}
+
+/* Sales CRM modal system aligned with Sales Order / Inventory dialogs */
+.crm-overlay,
+.crm-order-backdrop,
+.crm-convert-confirm-backdrop {
+    position: fixed !important;
+    inset: 0 !important;
+    display: grid !important;
+    place-items: center !important;
+    padding: clamp(14px, 2.4vw, 34px) !important;
+    background: rgb(9 18 32 / 62%) !important;
+    -webkit-backdrop-filter: blur(10px) saturate(125%) !important;
+    backdrop-filter: blur(10px) saturate(125%) !important;
+    isolation: isolate;
+}
+.crm-overlay { z-index: 1000 !important; }
+.crm-overlay.nested { z-index: 1200 !important; }
+.crm-order-backdrop { z-index: 1100 !important; }
+.crm-convert-confirm-backdrop { z-index: 2000 !important; }
+.crm-modal,
+.crm-order-modal {
+    display: flex !important;
+    flex-direction: column !important;
+    width: min(920px, 100%) !important;
+    max-height: min(92dvh, 980px) !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+    border: 1px solid rgb(226 232 240 / 88%) !important;
+    border-radius: 22px !important;
+    background: #fff !important;
+    color: #182230 !important;
+    box-shadow: 0 36px 100px rgb(2 8 23 / 28%), 0 8px 24px rgb(2 8 23 / 10%), 0 0 0 1px rgb(255 255 255 / 34%) !important;
+}
+.crm-modal > header,
+.crm-order-header {
+    position: sticky !important;
+    top: 0;
+    z-index: 5 !important;
+    display: flex !important;
+    align-items: flex-start !important;
+    justify-content: space-between !important;
+    gap: 16px !important;
+    padding: 22px 24px !important;
+    border-bottom: 1px solid #e8edf4 !important;
+    background: linear-gradient(125deg, #f7f9ff, #fff 68%) !important;
+}
+.crm-modal > header h2,
+.crm-order-header h3 {
+    margin: 5px 0 0 !important;
+    color: #182230 !important;
+    font-size: 22px !important;
+    font-weight: 780 !important;
+    letter-spacing: -.035em !important;
+}
+.crm-modal > header p,
+.crm-order-header p {
+    margin: 5px 0 0 !important;
+    color: #788397 !important;
+    font-size: 12px !important;
+}
+.crm-modal .eyebrow,
+.crm-modal .modal-kicker,
+.crm-order-kicker {
+    color: #5271bd !important;
+    font-size: 9px !important;
+    font-weight: 850 !important;
+    letter-spacing: .14em !important;
+}
+.crm-modal > form,
+.crm-modal > .crm-modal-content,
+.crm-modal > .crm-detail-content {
+    min-height: 0;
+    overflow: auto;
+    flex: 1 1 auto;
+}
+.crm-modal .crm-form-grid,
+.crm-modal .crm-detail-body,
+.crm-modal .crm-detail-summary,
+.crm-order-modal .crm-order-body {
+    padding: 22px 24px !important;
+}
+.crm-modal label {
+    color: #344054;
+    font-size: 12px;
+    font-weight: 650;
+}
+.crm-modal input,
+.crm-modal select,
+.crm-modal textarea,
+.crm-order-modal input,
+.crm-order-modal select,
+.crm-order-modal textarea {
+    min-height: 42px;
+    border: 1px solid #dfe5ef !important;
+    border-radius: 10px !important;
+    background: #fff !important;
+    color: #263449 !important;
+    font: inherit;
+    font-size: 12px !important;
+    outline: 0;
+    transition: border-color .15s ease, box-shadow .15s ease;
+}
+.crm-modal input:focus,
+.crm-modal select:focus,
+.crm-modal textarea:focus,
+.crm-order-modal input:focus,
+.crm-order-modal select:focus,
+.crm-order-modal textarea:focus {
+    border-color: #86a4eb !important;
+    box-shadow: 0 0 0 3px #315bd614 !important;
+}
+.crm-modal > footer,
+.crm-order-modal > footer {
+    position: sticky !important;
+    bottom: 0;
+    z-index: 5;
+    display: flex !important;
+    justify-content: flex-end !important;
+    gap: 9px !important;
+    padding: 14px 24px !important;
+    border-top: 1px solid #e8edf4 !important;
+    background: rgb(255 255 255 / 96%) !important;
+    backdrop-filter: blur(12px);
+}
+.crm-close,
+.crm-order-close {
+    display: grid !important;
+    place-items: center !important;
+    width: 36px !important;
+    height: 36px !important;
+    border: 1px solid #dfe5ef !important;
+    border-radius: 10px !important;
+    background: #fff !important;
+    color: #66758a !important;
+}
+.crm-convert-confirm {
+    width: min(480px, 100%) !important;
+    border: 1px solid #e2e8f0 !important;
+    border-radius: 20px !important;
+    background: #fff !important;
+    box-shadow: 0 30px 100px #02081750 !important;
+}
+.crm-overlay .crm-modal,
+.crm-order-backdrop .crm-order-modal {
+    animation: crm-dialog-enter .18s ease-out both;
+}
+@keyframes crm-dialog-enter {
+    from { opacity: 0; transform: translateY(8px) scale(.99); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (max-width: 700px) {
+    .crm-overlay,
+    .crm-order-backdrop,
+    .crm-convert-confirm-backdrop {
+        align-items: end !important;
+        padding: 8px !important;
+    }
+    .crm-modal,
+    .crm-order-modal {
+        width: 100% !important;
+        max-height: 94dvh !important;
+        border-radius: 18px 18px 12px 12px !important;
+    }
+    .crm-modal > header,
+    .crm-order-header { padding: 17px 16px !important; }
+    .crm-modal .crm-form-grid,
+    .crm-modal .crm-detail-body,
+    .crm-modal .crm-detail-summary,
+    .crm-order-modal .crm-order-body { padding: 16px !important; }
+    .crm-modal > footer,
+    .crm-order-modal > footer { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)) !important; }
+}
+
+/* Lead detail workspace: Order/Inventory-grade modal shell and information hierarchy */
+.crm-modal.detail-modal.detail-modal-premium {
+    display: flex !important;
+    flex-direction: column !important;
+    width: min(1160px, 100%) !important;
+    max-width: 1160px !important;
+    max-height: min(92dvh, 1040px) !important;
+    overflow: hidden !important;
+    border-radius: 22px !important;
+    background: #fff !important;
+}
+.crm-modal.detail-modal.detail-modal-premium > header {
+    position: relative !important;
+    flex: 0 0 auto;
+    padding: 20px 26px !important;
+    background: linear-gradient(125deg, #f7f9ff 0%, #fff 72%) !important;
+}
+.crm-modal.detail-modal.detail-modal-premium > header .eyebrow {
+    color: #5271bd !important;
+}
+.crm-modal.detail-modal.detail-modal-premium > header h2 {
+    font-size: 23px !important;
+    letter-spacing: -.04em !important;
+}
+.crm-modal.detail-modal .crm-detail-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    background: #fff;
+}
+.crm-modal.detail-modal .crm-detail-hero {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 20px 26px !important;
+    background: #fff !important;
+    border-bottom: 1px solid #edf1f5 !important;
+}
+.crm-modal.detail-modal .crm-detail-avatar {
+    width: 54px !important;
+    height: 54px !important;
+    flex: 0 0 54px !important;
+    border-radius: 15px !important;
+    background: #ecfdf5 !important;
+    border: 1px solid #c9f0df !important;
+    box-shadow: none !important;
+}
+.crm-modal.detail-modal .crm-detail-summary {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    align-items: stretch;
+    gap: 12px !important;
+    padding: 20px 26px !important;
+}
+.crm-modal.detail-modal .crm-detail-summary > div {
+    min-width: 0;
+    padding: 15px !important;
+    border: 1px solid #e6ebf2 !important;
+    border-radius: 14px !important;
+    background: #fff !important;
+    box-shadow: 0 3px 10px rgb(15 23 42 / 3%) !important;
+}
+.crm-modal.detail-modal .crm-detail-summary > div small {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 9px;
+    color: #64748b !important;
+    font-size: 10px !important;
+    font-weight: 750 !important;
+    letter-spacing: .025em;
+}
+.crm-modal.detail-modal .crm-detail-summary > div strong {
+    color: #243247;
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+.crm-modal.detail-modal .crm-assignment-panel {
+    grid-column: span 2;
+    padding: 16px !important;
+    border: 1px solid #dfe8f1 !important;
+    border-radius: 14px !important;
+    background: #fbfcfe !important;
+}
+.crm-modal.detail-modal .crm-detail-context,
+.crm-modal.detail-modal .crm-assignment-history {
+    margin: 0 26px 16px !important;
+    padding: 16px 18px !important;
+    border: 1px solid #e6ebf2 !important;
+    border-radius: 14px !important;
+    background: #fff !important;
+}
+.crm-modal.detail-modal .crm-timeline {
+    margin: 0 26px 16px;
+    padding: 16px 18px 18px !important;
+    border: 1px solid #e6ebf2;
+    border-radius: 14px;
+    background: #fff;
+}
+.crm-modal.detail-modal .crm-timeline h3 {
+    margin: 0 0 14px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #edf1f5;
+    font-size: 14px;
+}
+.crm-modal.detail-modal .crm-detail-actions {
+    position: relative !important;
+    flex: 0 0 auto;
+    display: flex !important;
+    justify-content: flex-end !important;
+    align-items: center;
+    gap: 9px !important;
+    margin: 0 !important;
+    padding: 14px 26px !important;
+    border-top: 1px solid #e8edf4 !important;
+    background: rgb(255 255 255 / 97%) !important;
+    box-shadow: 0 -8px 22px rgb(15 23 42 / 3%);
+}
+.crm-modal.detail-modal .crm-detail-actions button {
+    min-height: 42px !important;
+    border-radius: 11px !important;
+    padding: 0 16px !important;
+}
+.crm-modal.detail-modal .crm-convert-action,
+.crm-modal.detail-modal .crm-converted-banner {
+    margin: 18px 26px 0 !important;
+    border-radius: 15px !important;
+}
+.crm-modal.detail-modal .crm-linked {
+    margin: 0 26px 16px;
+    padding: 12px 15px;
+    border: 1px solid #e6ebf2;
+    border-radius: 12px;
+    color: #64748b;
+    font-size: 12px;
+}
+.crm-modal.detail-modal .crm-linked strong { color: #243247; }
+@media (max-width: 760px) {
+    .crm-modal.detail-modal.detail-modal-premium {
+        width: 100% !important;
+        max-height: 94dvh !important;
+        border-radius: 18px 18px 12px 12px !important;
+    }
+    .crm-modal.detail-modal .crm-detail-summary {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        padding: 16px !important;
+        gap: 9px !important;
+    }
+    .crm-modal.detail-modal .crm-detail-hero,
+    .crm-modal.detail-modal.detail-modal-premium > header {
+        padding: 16px !important;
+    }
+    .crm-modal.detail-modal .crm-detail-context,
+    .crm-modal.detail-modal .crm-assignment-history,
+    .crm-modal.detail-modal .crm-timeline {
+        margin-inline: 16px !important;
+    }
+    .crm-modal.detail-modal .crm-detail-actions {
+        padding: 12px 16px calc(12px + env(safe-area-inset-bottom)) !important;
+    }
+}
+@media (max-width: 460px) {
+    .crm-modal.detail-modal .crm-detail-summary {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+    .crm-modal.detail-modal .crm-assignment-panel { grid-column: auto; }
+    .crm-modal.detail-modal .crm-detail-actions button { flex: 1 1 0; }
+}
+
+/* Conversion readiness card: fixed icon rail, readable copy and action */
+.crm-modal.detail-modal .crm-convert-action {
+    display: grid !important;
+    grid-template-columns: 52px minmax(0, 1fr) auto !important;
+    align-items: center !important;
+    gap: 16px !important;
+    padding: 18px 20px !important;
+    margin: 18px 26px 0 !important;
+    border: 1px solid #d8e9e2 !important;
+    border-radius: 16px !important;
+    background: linear-gradient(115deg, #f5fcf8 0%, #fff 58%, #f8fbff 100%) !important;
+    box-shadow: 0 5px 18px rgb(15 23 42 / 4%) !important;
+}
+.crm-modal.detail-modal .crm-convert-action > .crm-convert-mark {
+    width: 52px !important;
+    height: 52px !important;
+    min-width: 52px !important;
+    flex: none !important;
+}
+.crm-modal.detail-modal .crm-convert-action > .crm-convert-copy {
+    display: flex !important;
+    flex-direction: column !important;
+    flex: initial !important;
+    min-width: 0 !important;
+    gap: 5px !important;
+}
+.crm-modal.detail-modal .crm-convert-action .crm-convert-eyebrow {
+    color: #0f8a68 !important;
+    font-size: 10px !important;
+    font-weight: 800 !important;
+    letter-spacing: .12em !important;
+}
+.crm-modal.detail-modal .crm-convert-action .crm-convert-copy strong {
+    color: #1e293b !important;
+    font-size: 15px !important;
+    line-height: 1.35 !important;
+}
+.crm-modal.detail-modal .crm-convert-action .crm-convert-copy > span:last-child {
+    color: #66758a !important;
+    font-size: 12px !important;
+    line-height: 1.65 !important;
+}
+.crm-modal.detail-modal .crm-convert-action .crm-convert-cta {
+    min-height: 44px !important;
+    white-space: nowrap;
+}
+@media (max-width: 760px) {
+    .crm-modal.detail-modal .crm-convert-action {
+        grid-template-columns: 44px minmax(0, 1fr) !important;
+        gap: 12px !important;
+        margin-inline: 16px !important;
+        padding: 14px !important;
+    }
+    .crm-modal.detail-modal .crm-convert-action > .crm-convert-mark {
+        width: 44px !important;
+        height: 44px !important;
+        min-width: 44px !important;
+    }
+    .crm-modal.detail-modal .crm-convert-action .crm-convert-cta {
+        grid-column: 1 / -1;
+        width: 100%;
+    }
 }
 </style>
