@@ -1255,26 +1255,14 @@ onMounted(() => {
                                         {{
                                             lead.creator?.name || 'Unknown user'
                                         }}</span
-                                    ><div class="crm-assignee-control">
-                                        <label :for="`lead-assignee-${lead.id}`">ASSIGNED TO</label>
-                                        <select
-                                            v-if="canManageAssignments"
-                                            :id="`lead-assignee-${lead.id}`"
-                                            class="crm-assignee-select"
-                                            :value="lead.assigned_to ?? ''"
-                                            :disabled="quickSaving || lead.status === 'converted'"
-                                            :aria-label="`Assign ${lead.name} to a team member`"
-                                            @click.stop
-                                            @change="quickUpdateLead(lead, 'assigned_to', $event)"
-                                        >
-                                            <option value="">Unassigned</option>
-                                            <option v-for="member in assignmentMembers" :key="member.id" :value="member.id">
-                                                {{ member.name }}
-                                            </option>
-                                        </select>
-                                        <span v-else class="crm-assignee-readonly">{{ lead.assignee?.name || 'Unassigned' }}</span>
+                                    ><div class="crm-assignee-control" aria-label="Lead ownership information">
+                                        <span class="crm-owner-label">ASSIGNED TO</span>
+                                        <span class="crm-assignee-readonly" :class="{ 'is-unassigned': !lead.assignee?.name }">
+                                            <Icon :name="lead.assignee?.name ? 'user-round-check' : 'user-round-plus'" :size="12" />
+                                            {{ lead.assignee?.name || 'Unassigned' }}
+                                        </span>
                                     </div>
-                                    <small class="crm-created-meta">Added: {{ formatDate(lead.created_at) }}</small>
+                                    <small class="crm-created-meta">Created {{ formatDate(lead.created_at) }}</small>
                                 </td>
                                 <td>
                                     <div class="crm-actions">
@@ -6346,5 +6334,118 @@ onMounted(() => {
 }
 @media (max-width: 1180px) {
     .crm-assignee-select { max-width: 160px; }
+}
+
+/* Final register column sizing and non-editable ownership display */
+.crm-lead-register-table {
+    width: 100%;
+    min-width: 1120px !important;
+    table-layout: fixed;
+}
+.crm-lead-register-table th:nth-child(1),
+.crm-lead-register-table td:nth-child(1) { width: 23% !important; }
+.crm-lead-register-table th:nth-child(2),
+.crm-lead-register-table td:nth-child(2) { width: 8% !important; }
+.crm-lead-register-table th:nth-child(3),
+.crm-lead-register-table td:nth-child(3) { width: 12% !important; }
+.crm-lead-register-table th:nth-child(4),
+.crm-lead-register-table td:nth-child(4) { width: 13% !important; }
+.crm-lead-register-table th:nth-child(5),
+.crm-lead-register-table td:nth-child(5) { width: 14% !important; }
+.crm-lead-register-table th:nth-child(6),
+.crm-lead-register-table td:nth-child(6) { width: 19% !important; }
+.crm-lead-register-table th:nth-child(7),
+.crm-lead-register-table td:nth-child(7) { width: 11% !important; }
+.crm-lead-register-table td:nth-child(6) {
+    overflow: hidden;
+}
+.crm-assignee-control {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+}
+.crm-owner-label {
+    color: #9aa6b4;
+    font-size: 7px;
+    font-weight: 850;
+    letter-spacing: .11em;
+    line-height: 1;
+}
+.crm-assignee-readonly {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    min-width: 0;
+    padding: 5px 8px;
+    border: 1px solid #e4ece8;
+    border-radius: 8px;
+    background: #f7fbf9;
+    color: #40566a;
+    font-size: 9px;
+    font-weight: 750;
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.crm-assignee-readonly.is-unassigned {
+    border-style: dashed;
+    background: #fafbfc;
+    color: #8995a3;
+}
+.crm-created-meta {
+    display: block;
+    margin-top: 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.crm-lead-register-table td:nth-child(7) {
+    padding-inline: 8px !important;
+    overflow: hidden;
+}
+.crm-lead-register-table .crm-actions {
+    display: flex !important;
+    align-items: center;
+    justify-content: center !important;
+    flex-wrap: nowrap;
+    gap: 5px;
+    width: 100%;
+    min-width: 0;
+}
+.crm-lead-register-table .crm-actions button {
+    display: inline-flex;
+    flex: 0 0 30px !important;
+    align-items: center;
+    justify-content: center;
+    width: 30px !important;
+    min-width: 30px;
+    max-width: 30px;
+    height: 31px;
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    border: 1px solid #e4eaf0;
+    border-radius: 9px;
+    background: #fff;
+    line-height: 1;
+}
+.crm-lead-register-table .crm-actions button:hover {
+    transform: translateY(-1px);
+    border-color: #b7dfcb;
+    background: #effaf4;
+}
+.crm-lead-register-table .crm-actions button:focus-visible {
+    outline: 2px solid #0da77b;
+    outline-offset: 2px;
+}
+@media (max-width: 1180px) {
+    .crm-lead-register-table { min-width: 1120px !important; }
+}
+@media (max-width: 760px) {
+    .crm-lead-register-table { min-width: 1120px !important; }
 }
 </style>
