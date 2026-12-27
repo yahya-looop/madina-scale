@@ -39,6 +39,9 @@ class MenuRegistrySeeder extends Seeder
             ['label' => 'Sales CRM', 'icon' => 'list-check', 'module' => 'crm', 'children' => [
                 ['label' => 'Lead Management', 'route' => '/backend/sales-crm/leads', 'icon' => 'user-plus', 'permission' => 'system.crm.leads.view', 'module' => 'crm'],
                 ['label' => 'Order Journey Monitor', 'route' => '/backend/sales-crm/order-journey', 'icon' => 'route', 'permission' => 'system.orders.view', 'module' => 'orders'],
+                ['label' => 'Delivered Orders & Feedback', 'route' => '/backend/sales-crm/feedback', 'icon' => 'message-square-heart', 'permission' => 'system.crm.feedback.view', 'module' => 'crm'],
+                ['label' => 'Returns & Cancellations', 'route' => '/backend/sales-crm/returns-cancellations', 'icon' => 'package-x', 'permission' => 'system.crm.returns.view', 'module' => 'crm'],
+                ['label' => 'Customer Support', 'route' => '/backend/sales-crm/support', 'icon' => 'headset', 'permission' => 'system.crm.support.view', 'module' => 'crm'],
             ]],
             ['label' => 'B2B & Wholesale', 'route' => '/backend/b2b', 'icon' => 'building-factory', 'permission' => 'system.b2b.view', 'module' => 'b2b'],
             ['label' => 'Pricing & Promotions', 'route' => '/backend/pricing', 'icon' => 'tags-off', 'permission' => 'system.pricing.view', 'module' => 'pricing'],
