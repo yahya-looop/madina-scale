@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
@@ -224,10 +224,27 @@ function headers() {
         ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}),
     };
 }
+let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+
+function dismissNotice() {
+    if (noticeTimer) clearTimeout(noticeTimer);
+    noticeTimer = undefined;
+    notice.value = '';
+}
+
 function notify(message: string, type: 'success' | 'error' = 'success') {
+    if (noticeTimer) clearTimeout(noticeTimer);
     notice.value = message;
     noticeType.value = type;
+    noticeTimer = setTimeout(() => {
+        notice.value = '';
+        noticeTimer = undefined;
+    }, 4800);
 }
+
+onBeforeUnmount(() => {
+    if (noticeTimer) clearTimeout(noticeTimer);
+});
 async function requestError(r: Response, fallback: string) {
     const p = (await r.json().catch(() => ({}))) as Api<unknown>;
     errors.value = Object.fromEntries(
@@ -778,19 +795,6 @@ onMounted(() => {
                     </button>
                 </div>
             </header>
-            <div v-if="notice" class="notice" :class="noticeType" role="status">
-                <Icon
-                    :name="
-                        noticeType === 'success'
-                            ? 'check-circle'
-                            : 'alert-circle'
-                    "
-                    :size="16"
-                />{{ notice
-                }}<button @click="notice = ''" aria-label="Dismiss">
-                    <Icon name="x" :size="14" />
-                </button>
-            </div>
             <nav class="tabs">
                 <button
                     :class="{ active: tab === 'accounts' }"
@@ -1412,12 +1416,26 @@ onMounted(() => {
                 </footer>
             </section>
         </main>
-        <div v-if="formOpen" class="overlay" @click.self="formOpen = false">
-            <section class="modal wide">
+        <Teleport to="body">
+        <div
+            v-if="formOpen"
+            class="b2b-overlay"
+            role="presentation"
+            @click.self="formOpen = false"
+            @keydown.esc="formOpen = false"
+        >
+            <section
+                class="modal wide b2b-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="b2b-account-form-title"
+                tabindex="-1"
+            >
                 <header class="modal-head">
+                    <span class="b2b-modal-heading-icon"><Icon name="building-2" :size="21" /></span>
                     <div>
                         <span class="eyebrow">BUSINESS PROFILE</span>
-                        <h2>
+                        <h2 id="b2b-account-form-title">
                             {{
                                 editing
                                     ? 'Edit business account'
@@ -1429,7 +1447,7 @@ onMounted(() => {
                             delivery preferences.
                         </p>
                     </div>
-                    <button class="icon-btn" @click="formOpen = false">
+                    <button class="icon-btn" type="button" @click="formOpen = false">
                         <Icon name="x" :size="18" />
                     </button>
                 </header>
@@ -1682,18 +1700,31 @@ onMounted(() => {
                 </form>
             </section>
         </div>
-        <div v-if="quoteOpen" class="overlay" @click.self="quoteOpen = false">
-            <section class="modal wide">
+        <div
+            v-if="quoteOpen"
+            class="b2b-overlay"
+            role="presentation"
+            @click.self="quoteOpen = false"
+            @keydown.esc="quoteOpen = false"
+        >
+            <section
+                class="modal wide b2b-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="b2b-quote-form-title"
+                tabindex="-1"
+            >
                 <header class="modal-head">
+                    <span class="b2b-modal-heading-icon"><Icon name="file-text" :size="21" /></span>
                     <div>
                         <span class="eyebrow">COMMERCIAL DOCUMENT</span>
-                        <h2>{{ revisionQuoteId ? "Create quotation revision" : "Create quotation" }}</h2>
+                        <h2 id="b2b-quote-form-title">{{ revisionQuoteId ? "Create quotation revision" : "Create quotation" }}</h2>
                         <p>
                             Build a priced proposal for a business account. The
                             quote is saved as a draft.
                         </p>
                     </div>
-                    <button class="icon-btn" @click="quoteOpen = false">
+                    <button class="icon-btn" type="button" @click="quoteOpen = false">
                         <Icon name="x" :size="18" />
                     </button>
                 </header>
@@ -1897,22 +1928,35 @@ onMounted(() => {
                 </form>
             </section>
         </div>
-        <div v-if="detail" class="overlay" @click.self="detail = null">
-            <section class="modal">
+        <div
+            v-if="detail"
+            class="b2b-overlay"
+            role="presentation"
+            @click.self="detail = null"
+            @keydown.esc="detail = null"
+        >
+            <section
+                class="modal b2b-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="b2b-account-detail-title"
+                tabindex="-1"
+            >
                 <header class="modal-head">
+                    <span class="b2b-modal-heading-icon"><Icon name="building-2" :size="21" /></span>
                     <div>
                         <span class="eyebrow">{{ detail.account_code }}</span>
-                        <h2>{{ detail.company_name }}</h2>
+                        <h2 id="b2b-account-detail-title">{{ detail.company_name }}</h2>
                         <p>
                             {{ pretty(detail.business_type) }} ·
                             {{ pretty(detail.tier) }} tier
                         </p>
                     </div>
-                    <button class="icon-btn" @click="detail = null">
+                    <button class="icon-btn" type="button" @click="detail = null">
                         <Icon name="x" :size="18" />
                     </button>
                 </header>
-                <div class="detail-grid">
+                <section class="detail-grid" aria-label="Business account information">
                     <div>
                         <span>Status</span
                         ><strong
@@ -1980,6 +2024,30 @@ onMounted(() => {
                         <span>Tax / BIN</span
                         ><strong>{{ detail.tax_id || '—' }}</strong>
                     </div>
+                    <div>
+                        <span>Legal business name</span>
+                        <strong>{{ detail.legal_name || 'Not provided' }}</strong>
+                    </div>
+                    <div>
+                        <span>Registration number</span>
+                        <strong>{{ detail.registration_number || 'Not provided' }}</strong>
+                    </div>
+                    <div>
+                        <span>Contact phone</span>
+                        <strong>{{ detail.phone || 'Not provided' }}</strong>
+                    </div>
+                    <div>
+                        <span>Contact email</span>
+                        <strong>{{ detail.email || 'Not provided' }}</strong>
+                    </div>
+                    <div>
+                        <span>Quotation count</span>
+                        <strong>{{ detail.quotes_count ?? detail.quotes?.length ?? 0 }}</strong>
+                    </div>
+                    <div>
+                        <span>Total quoted value</span>
+                        <strong>{{ money(detail.quoted_value ?? 0) }}</strong>
+                    </div>
                     <div class="span2">
                         <span>Billing address</span
                         ><strong>{{
@@ -2025,7 +2093,7 @@ onMounted(() => {
                         </div>
                         <p v-else>No quotations created yet.</p>
                     </div>
-                </div>
+                </section>
                 <footer class="modal-foot">
                     <button class="btn ghost" @click="detail = null">
                         Close</button
@@ -2043,19 +2111,28 @@ onMounted(() => {
         </div>
         <div
             v-if="quoteDetail"
-            class="overlay"
+            class="b2b-overlay"
+            role="presentation"
             @click.self="quoteDetail = null"
+            @keydown.esc="quoteDetail = null"
         >
-            <section class="modal">
+            <section
+                class="modal b2b-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="b2b-quote-detail-title"
+                tabindex="-1"
+            >
                 <header class="modal-head">
+                    <span class="b2b-modal-heading-icon"><Icon name="file-text" :size="21" /></span>
                     <div>
                         <span class="eyebrow">{{
                             quoteDetail.quote_number
                         }}</span>
-                        <h2>Quotation details</h2>
+                        <h2 id="b2b-quote-detail-title">Quotation details</h2>
                         <p>{{ quoteDetail.account?.company_name }}</p>
                     </div>
-                    <button class="icon-btn" @click="quoteDetail = null">
+                    <button class="icon-btn" type="button" @click="quoteDetail = null">
                         <Icon name="x" :size="18" />
                     </button>
                 </header>
@@ -2171,14 +2248,22 @@ onMounted(() => {
         </div>
         <div
             v-if="deleteTarget"
-            class="overlay"
+            class="b2b-overlay"
+            role="presentation"
             @click.self="deleteTarget = null"
+            @keydown.esc="deleteTarget = null"
         >
-            <section class="modal confirm">
+            <section
+                class="modal confirm b2b-dialog b2b-confirm-dialog"
+                role="alertdialog"
+                aria-modal="true"
+                aria-labelledby="b2b-delete-title"
+                tabindex="-1"
+            >
                 <div class="confirm-icon">
                     <Icon name="alert-triangle" :size="24" />
                 </div>
-                <h2>Delete business account?</h2>
+                <h2 id="b2b-delete-title">Delete business account?</h2>
                 <p>
                     You're about to delete
                     <strong>{{ deleteTarget.company_name }}</strong
@@ -2194,6 +2279,30 @@ onMounted(() => {
                 </footer>
             </section>
         </div>
+        </Teleport>
+
+        <Teleport to="body">
+            <Transition name="b2b-toast">
+                <div
+                    v-if="notice"
+                    class="b2b-toast"
+                    :class="noticeType"
+                    :role="noticeType === 'error' ? 'alert' : 'status'"
+                    aria-live="polite"
+                >
+                    <span class="b2b-toast-icon">
+                        <Icon
+                            :name="noticeType === 'success' ? 'check-circle' : 'alert-circle'"
+                            :size="19"
+                        />
+                    </span>
+                    <span class="b2b-toast-message">{{ notice }}</span>
+                    <button type="button" aria-label="Dismiss notification" @click="dismissNotice">
+                        <Icon name="x" :size="15" />
+                    </button>
+                </div>
+            </Transition>
+        </Teleport>
     </ErpLayout>
 </template>
 
@@ -3123,6 +3232,12 @@ td strong {
         justify-content: flex-end;
     }
 }
+@media (min-width: 701px) and (max-width: 980px) {
+    .b2b-dialog .detail-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+    }
+}
 @media (max-width: 700px) {
     :global(.erp-content:has(.b2b-page)) {
         padding: 12px !important;
@@ -3216,4 +3331,331 @@ td strong {
         font-size: 12px;
     }
 }
+
+/* B2B modal system — aligned with Sales / Products / Customers / Inventory */
+.b2b-overlay {
+    position: fixed;
+    z-index: 1000;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 22px;
+    overflow-y: auto;
+    background: rgb(10 20 34 / 54%);
+    backdrop-filter: blur(7px);
+    -webkit-backdrop-filter: blur(7px);
+}
+.b2b-dialog.modal {
+    display: flex;
+    flex-direction: column;
+    width: min(760px, 100%);
+    max-height: min(92dvh, 920px);
+    min-height: 0;
+    overflow: hidden;
+    padding: 0;
+    border: 1px solid #e3eaf0;
+    border-radius: 20px;
+    background: #fff;
+    box-shadow: 0 30px 90px rgb(8 24 40 / 28%), 0 4px 14px rgb(8 24 40 / 8%);
+    color: #243247;
+}
+.b2b-dialog.modal.wide {
+    width: min(1000px, 100%);
+}
+.b2b-dialog .modal-head {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 14px;
+    margin: 0;
+    padding: 21px 24px;
+    border-bottom: 1px solid #e9eef3;
+    background: linear-gradient(115deg, #f7fbf9 0%, #fff 66%);
+}
+.b2b-modal-heading-icon {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    flex: 0 0 44px;
+    border: 1px solid #cceee1;
+    border-radius: 13px;
+    background: #ecfaf4;
+    color: #078b68;
+}
+.b2b-dialog .modal-head > div {
+    flex: 1;
+    min-width: 0;
+}
+.b2b-dialog .modal-head h2 {
+    margin: 4px 0 3px;
+    color: #172536;
+    font-size: 21px;
+    font-weight: 760;
+    letter-spacing: -.035em;
+    line-height: 1.25;
+}
+.b2b-dialog .modal-head p {
+    margin: 0;
+    color: #8290a0;
+    font-size: 12px;
+    line-height: 1.55;
+}
+.b2b-dialog .eyebrow {
+    color: #078b68;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 1.15px;
+}
+.b2b-dialog .icon-btn {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+    border: 1px solid #e3e9ee;
+    border-radius: 11px;
+    background: #fff;
+    color: #667487;
+    transition: .18s ease;
+}
+.b2b-dialog .icon-btn:hover {
+    border-color: #b8e5d5;
+    background: #f0fbf6;
+    color: #078b68;
+}
+.b2b-dialog > form {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 21px 24px 0;
+}
+.b2b-dialog > form .modal-foot {
+    position: sticky;
+    z-index: 1;
+    bottom: 0;
+    flex: 0 0 auto;
+    margin: 20px -24px 0;
+    padding: 15px 24px calc(15px + env(safe-area-inset-bottom));
+    border-top: 1px solid #e9eef3;
+    background: rgb(255 255 255 / 96%);
+    backdrop-filter: blur(12px);
+}
+.b2b-dialog:not(:has(> form)) {
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
+.b2b-dialog:not(:has(> form)) .modal-head {
+    position: relative;
+    top: auto;
+}
+.b2b-dialog .detail-grid {
+    display: grid;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    padding: 22px 24px;
+    align-content: start;
+}
+.b2b-dialog .detail-grid > div {
+    padding: 14px 15px;
+    border: 1px solid #e9eef2;
+    border-radius: 13px;
+    background: #fbfcfd;
+}
+.b2b-dialog .detail-grid > div > span {
+    color: #8491a0;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .035em;
+    text-transform: uppercase;
+}
+.b2b-dialog .detail-grid > div > strong {
+    color: #26364a;
+    font-size: 12px;
+    line-height: 1.55;
+}
+.b2b-dialog .modal-foot {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    flex: 0 0 auto;
+    justify-content: flex-end;
+    gap: 9px;
+    margin: 0;
+    padding: 15px 24px calc(15px + env(safe-area-inset-bottom));
+    border-top: 1px solid #e9eef3;
+    background: rgb(255 255 255 / 96%);
+    backdrop-filter: blur(12px);
+}
+.b2b-dialog .btn {
+    min-height: 40px;
+    border-radius: 10px;
+    font-weight: 700;
+    transition: .18s ease;
+}
+.b2b-dialog .btn.primary {
+    background: linear-gradient(135deg, #078b68, #0ca77a);
+    box-shadow: 0 6px 16px rgb(8 145 105 / 16%);
+}
+.b2b-dialog .btn.primary:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 9px 20px rgb(8 145 105 / 22%);
+}
+.b2b-dialog .field input,
+.b2b-dialog .field select,
+.b2b-dialog .field textarea {
+    min-height: 41px;
+    border: 1px solid #dfe7ed;
+    border-radius: 10px;
+    background: #fff;
+    transition: border-color .16s ease, box-shadow .16s ease;
+}
+.b2b-dialog .field input:focus,
+.b2b-dialog .field select:focus,
+.b2b-dialog .field textarea:focus {
+    border-color: #31a987;
+    box-shadow: 0 0 0 3px rgb(16 163 127 / 12%);
+}
+.b2b-dialog .section-label {
+    color: #647487;
+}
+.b2b-dialog .quote-line {
+    border-radius: 12px;
+    border-color: #e7edf1;
+    background: #f8fafb;
+}
+.b2b-dialog .quote-total {
+    border-color: #cceee1;
+    border-radius: 13px;
+    background: #effaf5;
+}
+.b2b-confirm-dialog {
+    width: min(470px, 100%) !important;
+    padding: 27px !important;
+    text-align: center;
+}
+.b2b-confirm-dialog .confirm-icon {
+    width: 54px;
+    height: 54px;
+    margin: 0 auto 14px;
+    border: 1px solid #f4dfb7;
+    border-radius: 16px;
+    background: #fff8e9;
+    color: #b7791f;
+}
+.b2b-confirm-dialog h2 {
+    margin: 0 0 8px;
+    color: #1d2b3c;
+    font-size: 20px;
+    letter-spacing: -.03em;
+}
+.b2b-confirm-dialog > p {
+    margin: 0;
+    color: #788697;
+    font-size: 12px;
+    line-height: 1.65;
+}
+.b2b-confirm-dialog .modal-foot {
+    justify-content: center;
+    margin: 20px -27px -27px;
+    padding: 15px 20px 22px;
+}
+.b2b-toast {
+    position: fixed;
+    z-index: 999999999;
+    top: max(18px, env(safe-area-inset-top));
+    right: max(18px, env(safe-area-inset-right));
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: min(410px, calc(100vw - 32px));
+    min-height: 62px;
+    padding: 12px 13px;
+    border: 1px solid #dce8e2;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 18px 50px rgb(15 35 28 / 17%), 0 3px 10px rgb(15 35 28 / 7%);
+    color: #26364a;
+}
+.b2b-toast.success { border-left: 4px solid #0a9b70; }
+.b2b-toast.error { border-left: 4px solid #dc5656; }
+.b2b-toast-icon {
+    display: grid;
+    place-items: center;
+    width: 35px;
+    height: 35px;
+    flex: 0 0 35px;
+    border-radius: 11px;
+    background: #eaf9f2;
+    color: #078b68;
+}
+.b2b-toast.error .b2b-toast-icon {
+    background: #fff0ef;
+    color: #c34444;
+}
+.b2b-toast-message {
+    flex: 1;
+    color: #334155;
+    font-size: 12px;
+    font-weight: 650;
+    line-height: 1.5;
+}
+.b2b-toast > button {
+    display: grid;
+    place-items: center;
+    width: 29px;
+    height: 29px;
+    flex: 0 0 29px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #8995a4;
+    cursor: pointer;
+}
+.b2b-toast > button:hover { background: #f1f5f4; color: #344256; }
+.b2b-toast-enter-active,
+.b2b-toast-leave-active { transition: opacity .2s ease, transform .2s ease; }
+.b2b-toast-enter-from,
+.b2b-toast-leave-to { opacity: 0; transform: translate3d(18px, -8px, 0); }
+.b2b-toast-leave-active { position: fixed; }
+@media (max-width: 700px) {
+    .b2b-overlay { align-items: flex-end; padding: 8px; }
+    .b2b-dialog.modal,
+    .b2b-dialog.modal.wide {
+        width: 100%;
+        max-height: 94dvh;
+        border-radius: 18px 18px 12px 12px;
+    }
+    .b2b-dialog .modal-head { padding: 16px; }
+    .b2b-modal-heading-icon { width: 39px; height: 39px; flex-basis: 39px; }
+    .b2b-dialog > form { padding: 16px 16px 0; }
+    .b2b-dialog > form .modal-foot {
+        margin-right: -16px;
+        margin-left: -16px;
+        padding-right: 16px;
+        padding-left: 16px;
+    }
+    .b2b-dialog .detail-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+        padding: 16px;
+        -webkit-overflow-scrolling: touch;
+    }
+    .b2b-dialog .detail-grid > div.span2 { grid-column: auto; }
+    .b2b-dialog .modal-foot { padding-right: 16px; padding-left: 16px; }
+    .b2b-confirm-dialog { padding: 22px !important; }
+    .b2b-confirm-dialog .modal-foot { margin: 18px -22px -22px; }
+    .b2b-toast { top: 12px; right: 12px; width: calc(100vw - 24px); }
+}
+
 </style>
