@@ -142,6 +142,15 @@ class MenuRegistrySeeder extends Seeder
                 'is_system' => true,
             ])->save();
 
+            if ($parentKey === 'procurement') {
+                $overviewKey = 'procurement.procurement.procurement-overview';
+                MenuItem::query()
+                    ->where('parent_id', $parent->id)
+                    ->where('is_system', true)
+                    ->where('key', '!=', $overviewKey)
+                    ->delete();
+            }
+
             foreach ($definition['children'] ?? [] as $childIndex => $child) {
                 $childKey = $parentKey.'.'.str_replace('-', '.', $child['module']).'.'.strtolower(str_replace([' ', '&'], ['-', 'and'], $child['label']));
                 $item = MenuItem::query()->firstOrNew(['key' => $childKey]);

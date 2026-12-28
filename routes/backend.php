@@ -498,6 +498,80 @@ Route::prefix('backend')->middleware('auth')->group(function () {
         ]);
     })->name('procurement.index');
 
+    Route::get('/procurement/suppliers', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.procurement.view'), 403);
+
+        return Inertia::render('Procurement/Index', [
+            'userName' => $user->name,
+            'userEmail' => $user->email,
+            'initialTab' => 'suppliers',
+            'initialAction' => request()->query('action') === 'create-supplier' ? 'create-supplier' : null,
+        ]);
+    })->name('procurement.suppliers');
+
+    Route::get('/procurement/requisitions', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.procurement.view'), 403);
+
+        return Inertia::render('Procurement/Index', [
+            'userName' => $user->name,
+            'userEmail' => $user->email,
+            'initialTab' => 'requisitions',
+            'initialAction' => request()->query('action') === 'create-requisition' ? 'create-requisition' : null,
+        ]);
+    })->name('procurement.requisitions');
+
+    Route::get('/procurement/purchase-orders', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.procurement.view'), 403);
+
+        return Inertia::render('Procurement/Index', [
+            'userName' => $user->name,
+            'userEmail' => $user->email,
+            'initialTab' => 'orders',
+            'initialAction' => request()->query('action') === 'create-order' ? 'create-order' : null,
+        ]);
+    })->name('procurement.purchase-orders');
+
+    Route::get('/procurement/goods-receipts', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.procurement.view'), 403);
+        return Inertia::render('Procurement/Index', ['userName' => $user->name, 'userEmail' => $user->email, 'initialTab' => 'receipts']);
+    })->name('procurement.goods-receipts');
+
+    Route::get('/procurement/supplier-invoices', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.procurement.view'), 403);
+        return Inertia::render('Procurement/Index', ['userName' => $user->name, 'userEmail' => $user->email, 'initialTab' => 'invoices']);
+    })->name('procurement.supplier-invoices');
+
+    Route::get('/procurement/payments', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.procurement.view'), 403);
+        return Inertia::render('Procurement/Index', ['userName' => $user->name, 'userEmail' => $user->email, 'initialTab' => 'payments']);
+    })->name('procurement.payments');
+
+    Route::get('/procurement/returns', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.procurement.view'), 403);
+        return Inertia::render('Procurement/Index', ['userName' => $user->name, 'userEmail' => $user->email, 'initialTab' => 'returns']);
+    })->name('procurement.returns');
+
+    Route::get('/procurement/grni-reconciliation', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.procurement.view'), 403);
+        return Inertia::render('Procurement/Index', ['userName' => $user->name, 'userEmail' => $user->email, 'initialTab' => 'grni']);
+    })->name('procurement.grni-reconciliation');
+
     /*
     |--------------------------------------------------------------------------
     | Sales Tax Rates Pages

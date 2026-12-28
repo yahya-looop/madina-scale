@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import Swal from 'sweetalert2';
 import { Head } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
 
+type ProcurementTab = 'suppliers' | 'requisitions' | 'orders' | 'receipts' | 'invoices' | 'payments' | 'returns' | 'grni';
 interface Props {
     userName?: string;
     userEmail?: string;
+    initialTab?: ProcurementTab;
 }
 interface Supplier {
     id: number;
@@ -230,21 +233,11 @@ interface Overview {
 const props = withDefaults(defineProps<Props>(), {
     userName: '',
     userEmail: '',
+    initialTab: 'suppliers',
 });
 const loading = ref(false),
-    saving = ref(false),
-    error = ref(''),
-    success = ref('');
-const tab = ref<
-    | 'suppliers'
-    | 'requisitions'
-    | 'orders'
-    | 'receipts'
-    | 'invoices'
-    | 'payments'
-    | 'returns'
-    | 'grni'
->('suppliers');
+    saving = ref(false);
+const tab = ref<ProcurementTab>(props.initialTab);
 const data = ref<Overview | null>(null);
 const registerSearch = ref('');
 const registerStatus = ref('all');
@@ -264,6 +257,16 @@ const filteredInvoices = computed(() => (data.value?.invoices ?? []).filter(matc
 const filteredPayments = computed(() => (data.value?.payments ?? []).filter(matchesRegisterRow));
 const filteredReturns = computed(() => (data.value?.returns ?? []).filter(matchesRegisterRow));
 const filteredGrni = computed(() => (data.value?.grni_reconciliation ?? []).filter(matchesRegisterRow));
+const recordPreview = ref<{ title: string; entries: { label: string; value: string }[] } | null>(null);
+function previewRecord(title: string, record: unknown): void {
+    const entries = Object.entries((record ?? {}) as Record<string, unknown>)
+        .filter(([key, value]) => !['id', 'created_at', 'updated_at'].includes(key) && value !== null && value !== undefined && typeof value !== 'object')
+        .map(([key, value]) => ({
+            label: key.replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase()),
+            value: String(value),
+        }));
+    recordPreview.value = { title, entries };
+}
 const matchingRecordCount = computed(() => ({
     suppliers: filteredSuppliers.value.length,
     requisitions: filteredRequisitions.value.length,
@@ -423,6 +426,42 @@ const csrf = () =>
             .find((v) => v.startsWith('XSRF-TOKEN='))
             ?.split('=')[1] ?? '',
     );
+const procurementToast = Swal.mixin({
+    toast: true,
+    position: 'top-end',
+    showConfirmButton: false,
+    timer: 3600,
+    timerProgressBar: true,
+    heightAuto: false,
+    customClass: { popup: 'madina-procurement-toast' },
+});
+function notify(message: string, icon: 'success' | 'error' | 'warning' | 'info' = 'success'): void {
+    void procurementToast.fire({
+        icon,
+        title: icon === 'success' ? 'Success' : icon === 'warning' ? 'Attention' : icon === 'info' ? 'Information' : 'Action failed',
+        text: message,
+    });
+}
+async function confirmProcurement(title: string, text: string, confirmText = 'Confirm'): Promise<boolean> {
+    const result = await Swal.fire({
+        title, text, icon: 'warning', showCancelButton: true,
+        confirmButtonText: confirmText, cancelButtonText: 'Cancel',
+        reverseButtons: true, focusCancel: true, heightAuto: false,
+        customClass: { popup: 'madina-procurement-dialog', confirmButton: 'madina-procurement-confirm', cancelButton: 'madina-procurement-cancel' },
+    });
+    return result.isConfirmed;
+}
+async function askProcurementReason(title: string): Promise<string | null> {
+    const result = await Swal.fire({
+        title, input: 'textarea', inputLabel: 'Reason', inputPlaceholder: 'Enter a clear reason…',
+        inputAttributes: { 'aria-label': 'Reason' },
+        inputValidator: value => !String(value ?? '').trim() ? 'A reason is required.' : undefined,
+        showCancelButton: true, confirmButtonText: 'Submit reason', cancelButtonText: 'Cancel',
+        reverseButtons: true, heightAuto: false,
+        customClass: { popup: 'madina-procurement-dialog', confirmButton: 'madina-procurement-confirm', cancelButton: 'madina-procurement-cancel' },
+    });
+    return result.isConfirmed ? String(result.value).trim() : null;
+}
 async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
     const response = await fetch(url, {
         credentials: 'same-origin',
@@ -446,14 +485,12 @@ async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
 }
 async function load(): Promise<void> {
     loading.value = true;
-    error.value = '';
     try {
         data.value = await api<Overview>(
             '/api/v1/backend/procurement/overview',
         );
     } catch (e) {
-        error.value =
-            e instanceof Error ? e.message : 'Unable to load procurement data.';
+        notify(e instanceof Error ? e.message : 'Unable to load procurement data.', 'error');
     } finally {
         loading.value = false;
     }
@@ -466,18 +503,13 @@ async function submit(
     method: 'POST' | 'PUT' = 'POST',
 ): Promise<void> {
     saving.value = true;
-    error.value = '';
-    success.value = '';
     try {
         await api(url, { method, body: JSON.stringify(body) });
         close();
-        success.value = message;
+        notify(message, 'success');
         await load();
     } catch (e) {
-        error.value =
-            e instanceof Error
-                ? e.message
-                : 'Unable to save procurement record.';
+        notify(e instanceof Error ? e.message : 'Unable to save procurement record.', 'error');
     } finally {
         saving.value = false;
     }
@@ -548,6 +580,15 @@ function removeRequisitionItem(index: number): void {
     if (requisitionItems.value.length > 1)
         requisitionItems.value.splice(index, 1);
 }
+function openRequisition(): void {
+    Object.assign(requisitionForm, {
+        location_id: '',
+        purpose: '',
+        required_by: '',
+    });
+    requisitionItems.value = [{ product_id: null, product_variant_id: null, quantity: '1' }];
+    showRequisition.value = true;
+}
 function saveRequisition(): void {
     if (
         !requisitionForm.location_id ||
@@ -557,8 +598,7 @@ function saveRequisition(): void {
                 Number(item.quantity) <= 0,
         )
     ) {
-        error.value =
-            'Select a location and a valid product/variant and quantity for every line.';
+        notify('Select a location and a valid product/variant and quantity for every line.', 'warning');
         return;
     }
     void submit(
@@ -603,6 +643,26 @@ function loadRequisitionLines(): void {
         description: '',
     }));
 }
+function openOrder(): void {
+    Object.assign(orderForm, {
+        supplier_id: '',
+        location_id: '',
+        purchase_requisition_id: '',
+        order_date: new Date().toISOString().slice(0, 10),
+        expected_at: '',
+        notes: '',
+    });
+    orderItems.value = [{
+        product_id: null,
+        product_variant_id: null,
+        quantity: '1',
+        unit_cost: '0.00',
+        discount_amount: '0.00',
+        tax_amount: '0.00',
+        description: '',
+    }];
+    showOrder.value = true;
+}
 function saveOrder(): void {
     if (
         !orderForm.supplier_id ||
@@ -616,8 +676,7 @@ function saveOrder(): void {
                 Number(item.tax_amount) < 0,
         )
     ) {
-        error.value =
-            'Select supplier, location and valid product, quantity, unit cost, discount and tax for every line.';
+        notify('Select supplier, location and valid product, quantity, unit cost, discount and tax for every line.', 'warning');
         return;
     }
     void submit(
@@ -648,7 +707,7 @@ function openReceive(po: PurchaseOrder): void {
 function saveReceipt(): void {
     const po = selectedOrder.value;
     if (!po || !receiveForm.purchase_order_item_id) {
-        error.value = 'Select a purchase order item.';
+        notify('Select a purchase order item.', 'warning');
         return;
     }
     void submit(
@@ -766,7 +825,7 @@ function openReturn(invoice: Invoice): void {
 }
 function saveReturn(): void {
     if (!returnForm.purchase_order_item_id) {
-        error.value = 'Select a purchase order item.';
+        notify('Select a purchase order item.', 'warning');
         return;
     }
     void submit(
@@ -839,7 +898,7 @@ function removeRevisionItem(index: number): void {
 function saveRevision(): void {
     const po = revisionOrder.value;
     if (!po || revisionItems.value.length === 0) {
-        error.value = 'A revision must contain at least one item.';
+        notify('A revision must contain at least one item.', 'warning');
         return;
     }
     if (
@@ -847,7 +906,7 @@ function saveRevision(): void {
             (item) => !item.product_id && !item.product_variant_id,
         )
     ) {
-        error.value = 'Each revision line must select a product or variant.';
+        notify('Each revision line must select a product or variant.', 'warning');
         return;
     }
     void submit(
@@ -874,15 +933,9 @@ function approveRevision(revision: PurchaseOrderRevision): void {
         `Revision #${revision.revision_number} approved and applied.`,
     );
 }
-function rejectRevision(revision: PurchaseOrderRevision): void {
-    const reason = window.prompt('Enter revision rejection reason:');
-    if (reason?.trim())
-        void submit(
-            `/api/v1/backend/procurement/order-revisions/${revision.id}/reject`,
-            { reason: reason.trim() },
-            () => {},
-            `Revision #${revision.revision_number} rejected.`,
-        );
+async function rejectRevision(revision: PurchaseOrderRevision): Promise<void> {
+    const reason = await askProcurementReason(`Reject revision #${revision.revision_number}?`);
+    if (reason) void submit(`/api/v1/backend/procurement/order-revisions/${revision.id}/reject`, { reason }, () => {}, `Revision #${revision.revision_number} rejected.`);
 }
 
 function submitRequisition(row: Requisition): void {
@@ -901,24 +954,13 @@ function approveRequisition(row: Requisition): void {
         'Requisition approved.',
     );
 }
-function rejectRequisition(row: Requisition): void {
-    const reason = window.prompt('Enter rejection reason:');
-    if (reason?.trim())
-        void submit(
-            `/api/v1/backend/procurement/requisitions/${row.id}/reject`,
-            { reason: reason.trim() },
-            () => {},
-            'Requisition rejected.',
-        );
+async function rejectRequisition(row: Requisition): Promise<void> {
+    const reason = await askProcurementReason('Reject purchase requisition?');
+    if (reason) void submit(`/api/v1/backend/procurement/requisitions/${row.id}/reject`, { reason }, () => {}, 'Requisition rejected.');
 }
-function cancelRequisition(row: Requisition): void {
-    if (window.confirm('Cancel this requisition?'))
-        void submit(
-            `/api/v1/backend/procurement/requisitions/${row.id}/cancel`,
-            {},
-            () => {},
-            'Requisition cancelled.',
-        );
+async function cancelRequisition(row: Requisition): Promise<void> {
+    if (await confirmProcurement('Cancel requisition?', `Cancel ${row.requisition_number}?`, 'Cancel requisition'))
+        void submit(`/api/v1/backend/procurement/requisitions/${row.id}/cancel`, {}, () => {}, 'Requisition cancelled.');
 }
 function submitOrder(row: PurchaseOrder): void {
     void submit(
@@ -936,38 +978,25 @@ function approveOrder(row: PurchaseOrder): void {
         'Purchase order approved.',
     );
 }
-function rejectOrder(row: PurchaseOrder): void {
-    const reason = window.prompt('Enter rejection reason:');
-    if (reason?.trim())
-        void submit(
-            `/api/v1/backend/procurement/orders/${row.id}/reject`,
-            { reason: reason.trim() },
-            () => {},
-            'Purchase order rejected.',
-        );
+async function rejectOrder(row: PurchaseOrder): Promise<void> {
+    const reason = await askProcurementReason('Reject purchase order?');
+    if (reason) void submit(`/api/v1/backend/procurement/orders/${row.id}/reject`, { reason }, () => {}, 'Purchase order rejected.');
 }
-function cancelOrder(row: PurchaseOrder): void {
-    if (window.confirm('Cancel this purchase order?'))
-        void submit(
-            `/api/v1/backend/procurement/orders/${row.id}/cancel`,
-            {},
-            () => {},
-            'Purchase order cancelled.',
-        );
+async function cancelOrder(row: PurchaseOrder): Promise<void> {
+    if (await confirmProcurement('Cancel purchase order?', `Cancel ${row.po_number}?`, 'Cancel purchase order'))
+        void submit(`/api/v1/backend/procurement/orders/${row.id}/cancel`, {}, () => {}, 'Purchase order cancelled.');
 }
 
 async function openSupplierProfile(supplier: Supplier): Promise<void> {
     profileSupplier.value = null;
     profileLoading.value = true;
-    error.value = '';
     try {
         const result = await api<{ supplier: SupplierProfile }>(
             `/api/v1/backend/procurement/suppliers/${supplier.id}`,
         );
         profileSupplier.value = result.supplier;
     } catch (e) {
-        error.value =
-            e instanceof Error ? e.message : 'Unable to load supplier profile.';
+        notify(e instanceof Error ? e.message : 'Unable to load supplier profile.', 'error');
     } finally {
         profileLoading.value = false;
     }
@@ -975,7 +1004,6 @@ async function openSupplierProfile(supplier: Supplier): Promise<void> {
 async function addSupplierContact(): Promise<void> {
     if (!profileSupplier.value) return;
     profileSaving.value = true;
-    error.value = '';
     try {
         await api(
             `/api/v1/backend/procurement/suppliers/${profileSupplier.value.id}/contacts`,
@@ -990,10 +1018,9 @@ async function addSupplierContact(): Promise<void> {
             notes: '',
         });
         await openSupplierProfile(profileSupplier.value);
-        success.value = 'Supplier contact added.';
+        notify('Supplier contact added.', 'success');
     } catch (e) {
-        error.value =
-            e instanceof Error ? e.message : 'Unable to add supplier contact.';
+        notify(e instanceof Error ? e.message : 'Unable to add supplier contact.', 'error');
     } finally {
         profileSaving.value = false;
     }
@@ -1001,7 +1028,7 @@ async function addSupplierContact(): Promise<void> {
 async function deleteSupplierContact(contact: SupplierContact): Promise<void> {
     if (
         !profileSupplier.value ||
-        !window.confirm(`Delete contact ${contact.name}?`)
+        !(await confirmProcurement('Delete supplier contact?', `Delete ${contact.name}? This cannot be undone.`, 'Delete contact'))
     )
         return;
     try {
@@ -1010,12 +1037,9 @@ async function deleteSupplierContact(contact: SupplierContact): Promise<void> {
             { method: 'DELETE' },
         );
         await openSupplierProfile(profileSupplier.value);
-        success.value = 'Supplier contact deleted.';
+        notify('Supplier contact deleted.', 'success');
     } catch (e) {
-        error.value =
-            e instanceof Error
-                ? e.message
-                : 'Unable to delete supplier contact.';
+        notify(e instanceof Error ? e.message : 'Unable to delete supplier contact.', 'error');
     }
 }
 async function uploadSupplierDocument(event: Event): Promise<void> {
@@ -1027,7 +1051,6 @@ async function uploadSupplierDocument(event: Event): Promise<void> {
     form.append('category', documentCategory.value);
     if (documentExpiry.value) form.append('expires_at', documentExpiry.value);
     profileSaving.value = true;
-    error.value = '';
     try {
         const response = await fetch(
             `/api/v1/backend/procurement/suppliers/${profileSupplier.value.id}/documents`,
@@ -1050,14 +1073,11 @@ async function uploadSupplierDocument(event: Event): Promise<void> {
                     : payload.message || 'Document upload failed.',
             );
         await openSupplierProfile(profileSupplier.value);
-        success.value = 'Supplier document uploaded.';
+        notify('Supplier document uploaded.', 'success');
         input.value = '';
         documentExpiry.value = '';
     } catch (e) {
-        error.value =
-            e instanceof Error
-                ? e.message
-                : 'Unable to upload supplier document.';
+        notify(e instanceof Error ? e.message : 'Unable to upload supplier document.', 'error');
     } finally {
         profileSaving.value = false;
     }
@@ -1067,7 +1087,7 @@ async function deleteSupplierDocument(
 ): Promise<void> {
     if (
         !profileSupplier.value ||
-        !window.confirm(`Delete document ${document.original_name}?`)
+        !(await confirmProcurement('Delete supplier document?', `Delete ${document.original_name}? This cannot be undone.`, 'Delete document'))
     )
         return;
     try {
@@ -1076,12 +1096,9 @@ async function deleteSupplierDocument(
             { method: 'DELETE' },
         );
         await openSupplierProfile(profileSupplier.value);
-        success.value = 'Supplier document deleted.';
+        notify('Supplier document deleted.', 'success');
     } catch (e) {
-        error.value =
-            e instanceof Error
-                ? e.message
-                : 'Unable to delete supplier document.';
+        notify(e instanceof Error ? e.message : 'Unable to delete supplier document.', 'error');
     }
 }
 function formatBytes(bytes: number): string {
@@ -1125,7 +1142,17 @@ function closeAll(): void {
         showRevision.value =
             false;
 }
-onMounted(load);
+function handleProcurementModalKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || saving.value || profileSaving.value) return;
+    if (recordPreview.value) recordPreview.value = null;
+    else if (profileSupplier.value || profileLoading.value) profileSupplier.value = null;
+    else closeAll();
+}
+onMounted(() => {
+    load();
+    window.addEventListener('keydown', handleProcurementModalKeydown);
+});
+onBeforeUnmount(() => window.removeEventListener('keydown', handleProcurementModalKeydown));
 </script>
 
 <template>
@@ -1147,47 +1174,45 @@ onMounted(load);
                         </div>
                     </div>
                 </div>
-                <div class="procurement-header-actions">
-                    <button class="orders-secondary" @click="openSupplier"><Icon name="plus" :size="16" /> Add Supplier</button>
-                    <button class="orders-secondary" @click="requisitionItems = [{ product_id: null, product_variant_id: null, quantity: '1' }]; showRequisition = true"><Icon name="plus" :size="16" /> New Requisition</button>
-                    <button class="orders-primary" @click="orderItems = [{ product_id: null, product_variant_id: null, quantity: '1', unit_cost: '0.00', discount_amount: '0.00', tax_amount: '0.00', description: '' }]; Object.assign(orderForm, { supplier_id: '', location_id: '', purchase_requisition_id: '', order_date: new Date().toISOString().slice(0, 10), expected_at: '', notes: '' }); showOrder = true"><Icon name="plus" :size="16" /> Create Purchase Order</button>
+                <div class="procurement-hero-actions" aria-label="Procurement quick actions">
+                    <button type="button" class="procurement-create-action procurement-create-secondary" @click="openSupplier">
+                        <Icon name="user-plus" :size="16" />
+                        <span>New Supplier</span>
+                    </button>
+                    <button type="button" class="procurement-create-action procurement-create-secondary" @click="openRequisition">
+                        <Icon name="clipboard-list" :size="16" />
+                        <span>Create Requisition</span>
+                    </button>
+                    <button type="button" class="procurement-create-action procurement-create-primary" @click="openOrder">
+                        <Icon name="file-plus" :size="16" />
+                        <span>Create Purchase Order</span>
+                    </button>
                 </div>
             </header>
-            <div
-                v-if="error"
-                class="rounded-lg border border-[var(--ms-danger)] bg-[var(--ms-danger-soft)] p-3 text-sm text-[var(--ms-danger)]"
-            >
-                {{ error }}
-            </div>
-            <div
-                v-if="success"
-                class="rounded-lg border border-[var(--ms-success)] bg-[var(--ms-success-soft)] p-3 text-sm text-[var(--ms-success)]"
-            >
-                {{ success }}
-            </div>
             <section class="orders-metrics procurement-metrics" aria-label="Procurement overview">
                 <article class="orders-metric-card metric-total">
-                    <div class="metric-card-top"><span class="metric-label">Active suppliers</span><span class="metric-icon"><Icon name="users" :size="19" /></span></div>
+                    <div class="metric-card-top"><span class="metric-label">Active suppliers</span></div>
                     <strong>{{ data?.summary.active_suppliers ?? 0 }}</strong><span class="metric-foot">Approved supplier records</span>
                 </article>
                 <article class="orders-metric-card metric-active">
-                    <div class="metric-card-top"><span class="metric-label">Open purchase orders</span><span class="metric-icon"><Icon name="shopping-cart" :size="19" /></span></div>
+                    <div class="metric-card-top"><span class="metric-label">Open purchase orders</span></div>
                     <strong>{{ data?.summary.open_purchase_orders ?? 0 }}</strong><span class="metric-foot">Orders in progress</span>
                 </article>
                 <article class="orders-metric-card metric-pending">
-                    <div class="metric-card-top"><span class="metric-label">Invoices awaiting payment</span><span class="metric-icon"><Icon name="clock" :size="19" /></span></div>
+                    <div class="metric-card-top"><span class="metric-label">Invoices awaiting payment</span></div>
                     <strong>{{ data?.summary.unpaid_invoices ?? 0 }}</strong><span class="metric-foot">Supplier invoices outstanding</span>
                 </article>
                 <article class="orders-metric-card metric-fulfilled">
-                    <div class="metric-card-top"><span class="metric-label">Outstanding payable</span><span class="metric-icon"><Icon name="wallet" :size="19" /></span></div>
+                    <div class="metric-card-top"><span class="metric-label">Outstanding payable</span></div>
                     <strong>{{ money(data?.summary.outstanding_payable ?? '0') }}</strong><span class="metric-foot">Total supplier balance due</span>
                 </article>
             </section>
             <section class="orders-panel procurement-panel">
                 <div class="orders-panel-head">
-                    <div>
+                    <div class="procurement-register-heading">
+                        <span class="procurement-section-eyebrow">SUPPLY CHAIN WORKSPACE</span>
                         <h2>Procurement register</h2>
-                        <p>Search suppliers, requisitions, purchase orders and invoices.</p>
+                        <p>Search, review and manage supplier and purchasing records from one workspace.</p>
                     </div>
                     <div class="procurement-panel-head-actions">
                         <span class="orders-count">{{ matchingRecordCount }} matching records</span>
@@ -1222,7 +1247,7 @@ onMounted(load);
                     </select>
                 </label>
             </div>
-            <nav class="procurement-tabs" aria-label="Procurement sections">
+            <nav class="procurement-tabs" aria-label="Procurement sections" role="tablist">
                 <button
                     v-for="item in [
                         { id: 'suppliers', label: 'Suppliers' },
@@ -1236,6 +1261,9 @@ onMounted(load);
                     ]"
                     :key="item.id"
                     class="procurement-tab"
+                    type="button"
+                    role="tab"
+                    :aria-selected="tab === item.id"
                     :class="{ active: tab === item.id }"
                     @click="
                         tab = item.id as
@@ -1305,7 +1333,7 @@ onMounted(load);
                             <td class="p-3">
                                 {{ money(supplierBalance(s.id)) }}
                             </td>
-                            <td class="p-3">{{ s.status }}</td>
+                            <td class="p-3"><span class="procurement-status-badge" :data-status="s.status">{{ s.status.replaceAll('_', ' ') }}</span></td>
                             <td class="p-3">
                                 <div class="orders-row-actions">
                                     <button
@@ -1355,50 +1383,40 @@ onMounted(load);
                             </td>
                             <td class="p-3">{{ r.location?.name ?? '—' }}</td>
                             <td class="p-3">{{ r.required_by ?? '—' }}</td>
-                            <td class="p-3">{{ r.status }}</td>
+                            <td class="p-3"><span class="procurement-status-badge" :data-status="r.status">{{ r.status.replaceAll('_', ' ') }}</span></td>
                             <td class="p-3">
-                                <div class="flex flex-wrap gap-2">
+                                <div class="orders-row-actions">
                                     <button
-                                        v-if="
-                                            ['draft', 'rejected'].includes(
-                                                r.status,
-                                            )
-                                        "
-                                        class="text-[var(--ms-primary)]"
+                                        v-if="['draft', 'rejected'].includes(r.status)"
+                                        type="button"
+                                        title="Submit requisition"
+                                        aria-label="Submit requisition"
                                         @click="submitRequisition(r)"
-                                    >
-                                        Submit</button
-                                    ><button
-                                        v-if="
-                                            ['draft', 'submitted'].includes(
-                                                r.status,
-                                            )
-                                        "
-                                        class="text-[var(--ms-primary)]"
+                                    ><Icon name="arrow-up-right" :size="16" /></button>
+                                    <button
+                                        v-if="['draft', 'submitted'].includes(r.status)"
+                                        type="button"
+                                        title="Approve requisition"
+                                        aria-label="Approve requisition"
+                                        class="action-approve"
                                         @click="approveRequisition(r)"
-                                    >
-                                        Approve</button
-                                    ><button
-                                        v-if="
-                                            ['draft', 'submitted'].includes(
-                                                r.status,
-                                            )
-                                        "
-                                        class="text-rose-600"
+                                    ><Icon name="check" :size="16" /></button>
+                                    <button
+                                        v-if="['draft', 'submitted'].includes(r.status)"
+                                        type="button"
+                                        title="Reject requisition"
+                                        aria-label="Reject requisition"
+                                        class="action-reject"
                                         @click="rejectRequisition(r)"
-                                    >
-                                        Reject</button
-                                    ><button
-                                        v-if="
-                                            ['draft', 'rejected'].includes(
-                                                r.status,
-                                            )
-                                        "
-                                        class="text-slate-500"
+                                    ><Icon name="x" :size="16" /></button>
+                                    <button
+                                        v-if="['draft', 'rejected'].includes(r.status)"
+                                        type="button"
+                                        title="Cancel requisition"
+                                        aria-label="Cancel requisition"
+                                        class="action-muted"
                                         @click="cancelRequisition(r)"
-                                    >
-                                        Cancel
-                                    </button>
+                                    ><Icon name="ban" :size="16" /></button>
                                 </div>
                             </td>
                         </tr>
@@ -1435,78 +1453,61 @@ onMounted(load);
                             <td class="p-3">{{ po.supplier?.name ?? '—' }}</td>
                             <td class="p-3">{{ po.location?.name ?? '—' }}</td>
                             <td class="p-3">{{ money(po.grand_total) }}</td>
-                            <td class="p-3">{{ po.status }}</td>
+                            <td class="p-3"><span class="procurement-status-badge" :data-status="po.status">{{ po.status.replaceAll('_', ' ') }}</span></td>
                             <td class="p-3">
-                                <div class="flex flex-wrap gap-2">
+                                <div class="orders-row-actions">
                                     <button
-                                        v-if="
-                                            ['draft', 'rejected'].includes(
-                                                po.status,
-                                            )
-                                        "
-                                        class="cursor-pointer text-[var(--ms-primary)] hover:underline"
+                                        v-if="['draft', 'rejected'].includes(po.status)"
+                                        type="button"
+                                        title="Submit purchase order"
+                                        aria-label="Submit purchase order"
                                         @click="submitOrder(po)"
-                                    >
-                                        Submit</button
-                                    ><button
-                                        v-if="
-                                            ['draft', 'submitted'].includes(
-                                                po.status,
-                                            )
-                                        "
-                                        class="cursor-pointer text-[var(--ms-primary)] hover:underline"
+                                    ><Icon name="arrow-up-right" :size="16" /></button>
+                                    <button
+                                        v-if="['draft', 'submitted'].includes(po.status)"
+                                        type="button"
+                                        title="Approve purchase order"
+                                        aria-label="Approve purchase order"
+                                        class="action-approve"
                                         @click="approveOrder(po)"
-                                    >
-                                        Approve</button
-                                    ><button
-                                        v-if="
-                                            ['draft', 'submitted'].includes(
-                                                po.status,
-                                            )
-                                        "
-                                        class="cursor-pointer text-rose-600 hover:underline"
+                                    ><Icon name="check" :size="16" /></button>
+                                    <button
+                                        v-if="['draft', 'submitted'].includes(po.status)"
+                                        type="button"
+                                        title="Reject purchase order"
+                                        aria-label="Reject purchase order"
+                                        class="action-reject"
                                         @click="rejectOrder(po)"
-                                    >
-                                        Reject</button
-                                    ><button
-                                        v-if="
-                                            ['draft', 'rejected'].includes(
-                                                po.status,
-                                            )
-                                        "
-                                        class="cursor-pointer text-slate-500 hover:underline"
+                                    ><Icon name="x" :size="16" /></button>
+                                    <button
+                                        v-if="['draft', 'rejected'].includes(po.status)"
+                                        type="button"
+                                        title="Cancel purchase order"
+                                        aria-label="Cancel purchase order"
+                                        class="action-muted"
                                         @click="cancelOrder(po)"
-                                    >
-                                        Cancel</button
-                                    ><button
+                                    ><Icon name="ban" :size="16" /></button>
+                                    <button
                                         v-if="po.status === 'approved'"
-                                        class="cursor-pointer text-[var(--ms-primary)] hover:underline"
+                                        type="button"
+                                        title="Request purchase order revision"
+                                        aria-label="Request purchase order revision"
                                         @click="openRevision(po)"
-                                    >
-                                        Request revision</button
-                                    ><button
-                                        v-if="
-                                            [
-                                                'approved',
-                                                'partially_received',
-                                            ].includes(po.status)
-                                        "
-                                        class="cursor-pointer text-[var(--ms-primary)] hover:underline"
+                                    ><Icon name="file-edit" :size="16" /></button>
+                                    <button
+                                        v-if="['approved', 'partially_received'].includes(po.status)"
+                                        type="button"
+                                        title="Receive goods"
+                                        aria-label="Receive goods"
                                         @click="openReceive(po)"
-                                    >
-                                        Receive</button
-                                    ><button
-                                        v-if="
-                                            [
-                                                'partially_received',
-                                                'received',
-                                            ].includes(po.status)
-                                        "
-                                        class="cursor-pointer text-[var(--ms-primary)] hover:underline"
+                                    ><Icon name="package" :size="16" /></button>
+                                    <button
+                                        v-if="['partially_received', 'received'].includes(po.status)"
+                                        type="button"
+                                        title="Add supplier invoice"
+                                        aria-label="Add supplier invoice"
                                         @click="openInvoice(po)"
-                                    >
-                                        Add invoice
-                                    </button>
+                                    ><Icon name="file-plus" :size="16" /></button>
                                 </div>
                                 <div
                                     v-if="(po.revisions ?? []).length"
@@ -1550,23 +1551,22 @@ onMounted(load);
                                             v-if="
                                                 revision.status === 'submitted'
                                             "
-                                            class="mt-2 flex gap-3"
+                                            class="mt-2 orders-row-actions"
                                         >
                                             <button
-                                                class="cursor-pointer text-emerald-700 hover:underline"
-                                                @click="
-                                                    approveRevision(revision)
-                                                "
-                                            >
-                                                Approve revision</button
-                                            ><button
-                                                class="cursor-pointer text-rose-600 hover:underline"
-                                                @click="
-                                                    rejectRevision(revision)
-                                                "
-                                            >
-                                                Reject revision
-                                            </button>
+                                                type="button"
+                                                title="Approve revision"
+                                                aria-label="Approve revision"
+                                                class="action-approve"
+                                                @click="approveRevision(revision)"
+                                            ><Icon name="check" :size="16" /></button>
+                                            <button
+                                                type="button"
+                                                title="Reject revision"
+                                                aria-label="Reject revision"
+                                                class="action-reject"
+                                                @click="rejectRevision(revision)"
+                                            ><Icon name="x" :size="16" /></button>
                                         </div>
                                         <p
                                             v-if="
@@ -1598,6 +1598,7 @@ onMounted(load);
                             <th class="p-3">GRN</th>
                             <th class="p-3">Received date</th>
                             <th class="p-3">Status</th>
+                            <th class="p-3 text-right">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -1608,7 +1609,12 @@ onMounted(load);
                         >
                             <td class="p-3 font-medium">{{ r.grn_number }}</td>
                             <td class="p-3">{{ r.received_date }}</td>
-                            <td class="p-3">{{ r.status }}</td>
+                            <td class="p-3"><span class="procurement-status-badge" :data-status="r.status">{{ r.status.replaceAll('_', ' ') }}</span></td>
+                            <td class="p-3">
+                                <div class="orders-row-actions">
+                                    <button type="button" aria-label="View goods receipt" title="View details" @click="previewRecord(`Goods receipt ${r.grn_number}`, r)"><Icon name="eye" :size="15" /></button>
+                                </div>
+                            </td>
                         </tr>
                     </tbody>
                 </table>
@@ -1640,39 +1646,32 @@ onMounted(load);
                             <td class="p-3">{{ inv.supplier?.name ?? '—' }}</td>
                             <td class="p-3">{{ money(inv.grand_total) }}</td>
                             <td class="p-3">{{ money(inv.paid_total) }}</td>
-                            <td class="p-3">{{ inv.status }}</td>
+                            <td class="p-3"><span class="procurement-status-badge" :data-status="inv.status">{{ inv.status.replaceAll('_', ' ') }}</span></td>
                             <td class="p-3">
-                                <div class="flex gap-2">
+                                <div class="orders-row-actions">
                                     <button
                                         v-if="inv.status === 'draft'"
-                                        class="text-[var(--ms-primary)]"
+                                        type="button"
+                                        title="Post supplier invoice"
+                                        aria-label="Post supplier invoice"
+                                        class="action-approve"
                                         @click="postInvoice(inv)"
-                                    >
-                                        Post</button
-                                    ><button
-                                        v-if="
-                                            [
-                                                'posted',
-                                                'partially_paid',
-                                            ].includes(inv.status)
-                                        "
-                                        class="text-[var(--ms-primary)]"
+                                    ><Icon name="file-check" :size="16" /></button>
+                                    <button
+                                        v-if="['posted', 'partially_paid'].includes(inv.status)"
+                                        type="button"
+                                        title="Record invoice payment"
+                                        aria-label="Record invoice payment"
                                         @click="openPayment(inv)"
-                                    >
-                                        Pay</button
-                                    ><button
-                                        v-if="
-                                            [
-                                                'posted',
-                                                'partially_paid',
-                                                'paid',
-                                            ].includes(inv.status)
-                                        "
-                                        class="text-[var(--ms-danger)]"
+                                    ><Icon name="credit-card" :size="16" /></button>
+                                    <button
+                                        v-if="['posted', 'partially_paid', 'paid'].includes(inv.status)"
+                                        type="button"
+                                        title="Create goods return"
+                                        aria-label="Create goods return"
+                                        class="action-reject"
                                         @click="openReturn(inv)"
-                                    >
-                                        Return goods
-                                    </button>
+                                    ><Icon name="package-import" :size="16" /></button>
                                 </div>
                             </td>
                         </tr>
@@ -1690,6 +1689,7 @@ onMounted(load);
                             <th class="p-3">Date</th>
                             <th class="p-3">Invoice</th>
                             <th class="p-3">Amount</th>
+                            <th class="p-3 text-right">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -1706,6 +1706,11 @@ onMounted(load);
                                 {{ p.supplier_invoice?.invoice_number ?? '—' }}
                             </td>
                             <td class="p-3">{{ money(p.amount) }}</td>
+                            <td class="p-3">
+                                <div class="orders-row-actions">
+                                    <button type="button" aria-label="View payment" title="View details" @click="previewRecord(`Payment ${p.payment_number}`, p)"><Icon name="eye" :size="15" /></button>
+                                </div>
+                            </td>
                         </tr>
                     </tbody>
                 </table>
@@ -1724,6 +1729,7 @@ onMounted(load);
                             <th class="p-3 text-right">Invoiced value</th>
                             <th class="p-3 text-right">Outstanding GRNI</th>
                             <th class="p-3">Reconciliation</th>
+                            <th class="p-3 text-right">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -1746,7 +1752,8 @@ onMounted(load);
                             </td>
                             <td class="p-3">
                                 <span
-                                    class="rounded-full px-2 py-1 text-xs"
+                                    class="procurement-status-badge"
+                                    :data-status="row.status"
                                     :class="
                                         row.status === 'matched'
                                             ? 'bg-emerald-100 text-emerald-800'
@@ -1757,10 +1764,15 @@ onMounted(load);
                                     >{{ row.status.replaceAll('_', ' ') }}</span
                                 >
                             </td>
+                            <td class="p-3">
+                                <div class="orders-row-actions">
+                                    <button type="button" aria-label="View GRNI reconciliation" title="View details" @click="previewRecord(`GRNI ${row.po_number}`, row)"><Icon name="eye" :size="15" /></button>
+                                </div>
+                            </td>
                         </tr>
                         <tr v-if="!data?.grni_reconciliation.length">
                             <td
-                                colspan="7"
+                                colspan="8"
                                 class="p-8 text-center text-slate-500"
                             >
                                 No posted GRNI balances for your assigned
@@ -1777,6 +1789,7 @@ onMounted(load);
                             <th class="p-3">Return</th>
                             <th class="p-3">Date</th>
                             <th class="p-3">Total</th>
+                            <th class="p-3 text-right">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -1790,6 +1803,11 @@ onMounted(load);
                             </td>
                             <td class="p-3">{{ r.return_date }}</td>
                             <td class="p-3">{{ money(r.total_amount) }}</td>
+                            <td class="p-3">
+                                <div class="orders-row-actions">
+                                    <button type="button" aria-label="View supplier return" title="View details" @click="previewRecord(`Return ${r.return_number}`, r)"><Icon name="eye" :size="15" /></button>
+                                </div>
+                            </td>
                         </tr>
                     </tbody>
                 </table>
@@ -1805,6 +1823,7 @@ onMounted(load);
                 </div>
             </div>
             </section>
+            <Teleport to="body">
             <div
                 v-if="
                     showSupplier ||
@@ -1816,13 +1835,15 @@ onMounted(load);
                     showReturn ||
                     showRevision
                 "
-                class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+                class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 procurement-modal-backdrop" role="presentation"
                 @click.self="closeAll"
             >
                 <div
-                    class="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-xl dark:bg-slate-900"
+                    class="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-xl dark:bg-slate-900 procurement-dialog"
+                    role="dialog"
+                    aria-modal="true"
                 >
-                    <div class="mb-4 flex items-center justify-between">
+                    <div class="mb-4 flex items-center justify-between procurement-dialog-head">
                         <h2 class="text-lg font-semibold">
                             {{
                                 showSupplier
@@ -1845,7 +1866,9 @@ onMounted(load);
                             }}
                         </h2>
                         <button
-                            class="rounded-lg px-3 py-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            class="procurement-close"
+                            type="button"
+                            aria-label="Close procurement dialog"
                             @click="closeAll"
                         >
                             ✕
@@ -2700,13 +2723,15 @@ onMounted(load);
             </div>
             <div
                 v-if="profileLoading || profileSupplier"
-                class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4"
+                class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 procurement-modal-backdrop" role="presentation"
                 @click.self="profileSupplier = null"
             >
                 <div
-                    class="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900"
+                    class="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900 procurement-dialog procurement-profile-dialog"
+                    role="dialog"
+                    aria-modal="true"
                 >
-                    <div class="mb-5 flex items-start justify-between gap-3">
+                    <div class="mb-5 flex items-start justify-between gap-3 procurement-dialog-head">
                         <div>
                             <h2 class="text-xl font-semibold">
                                 Supplier Profile
@@ -2721,7 +2746,8 @@ onMounted(load);
                         </div>
                         <button
                             type="button"
-                            class="rounded-lg px-3 py-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            class="procurement-close"
+                            aria-label="Close supplier profile"
                             @click="profileSupplier = null"
                         >
                             ✕
@@ -3077,6 +3103,29 @@ onMounted(load);
                     </div>
                 </div>
             </div>
+            <div v-if="recordPreview" class="procurement-modal-backdrop fixed inset-0 z-[70] flex items-center justify-center p-4" role="presentation" @click.self="recordPreview = null">
+                <section class="procurement-dialog procurement-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="procurement-preview-title">
+                    <header class="procurement-dialog-head">
+                        <div>
+                            <p class="procurement-dialog-eyebrow">PROCUREMENT RECORD</p>
+                            <h2 id="procurement-preview-title">{{ recordPreview.title }}</h2>
+                            <p>Record details and current saved values.</p>
+                        </div>
+                        <button type="button" class="procurement-close" aria-label="Close details" @click="recordPreview = null"><Icon name="x" :size="18" /></button>
+                    </header>
+                    <div class="procurement-preview-body">
+                        <div v-for="entry in recordPreview.entries" :key="entry.label" class="procurement-preview-field">
+                            <span>{{ entry.label }}</span>
+                            <strong>{{ entry.value }}</strong>
+                        </div>
+                        <p v-if="!recordPreview.entries.length" class="py-8 text-center text-sm text-slate-500">No additional details available.</p>
+                    </div>
+                    <footer class="procurement-dialog-footer">
+                        <button type="button" class="procurement-footer-secondary" @click="recordPreview = null">Close</button>
+                    </footer>
+                </section>
+            </div>
+            </Teleport>
         </section>
     </ErpLayout>
 </template>
@@ -3421,6 +3470,141 @@ onMounted(load);
     display: block;
     margin: 5px auto;
 }
+/* Premium procurement register refinement */
+.erp-content .procurement-page .procurement-panel {
+    border-radius: 18px;
+    box-shadow: 0 10px 30px rgba(16, 24, 40, .045), 0 1px 2px rgba(16, 24, 40, .025);
+}
+.erp-content .procurement-page .orders-panel-head {
+    min-height: 88px;
+    padding: 21px 24px;
+    background: linear-gradient(115deg, color-mix(in srgb, var(--ms-primary-soft) 34%, var(--ms-surface)), var(--ms-surface) 62%);
+}
+.erp-content .procurement-page .procurement-section-eyebrow {
+    display: block;
+    margin-bottom: 6px;
+    color: var(--ms-primary);
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: .13em;
+}
+.erp-content .procurement-page .orders-panel-head h2 {
+    font-size: 19px;
+    font-weight: 760;
+    letter-spacing: -.035em;
+}
+.erp-content .procurement-page .orders-panel-head p {
+    max-width: 620px;
+    margin-top: 6px;
+    line-height: 1.55;
+}
+.erp-content .procurement-page .orders-count {
+    min-height: 34px;
+    padding: 7px 12px;
+    border: 1px solid var(--ms-border);
+    background: var(--ms-surface-muted);
+    font-weight: 650;
+}
+.erp-content .procurement-page .procurement-export {
+    min-height: 39px;
+    padding: 0 14px;
+    border-radius: 10px;
+    font-weight: 700;
+}
+.erp-content .procurement-page .procurement-toolbar {
+    display: grid;
+    grid-template-columns: minmax(240px, 1fr) minmax(190px, 230px);
+    gap: 14px;
+    padding: 16px 22px;
+    background: color-mix(in srgb, var(--ms-surface-muted) 34%, var(--ms-surface));
+}
+.erp-content .procurement-page .orders-search {
+    height: 46px;
+    border-radius: 12px;
+    padding: 0 14px;
+    background: var(--ms-surface);
+    box-shadow: 0 1px 2px rgba(16,24,40,.025);
+    transition: border-color .16s ease, box-shadow .16s ease;
+}
+.erp-content .procurement-page .orders-search:focus-within {
+    border-color: color-mix(in srgb, var(--ms-primary) 58%, var(--ms-border));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ms-primary) 11%, transparent);
+}
+.erp-content .procurement-page .orders-filter {
+    justify-content: space-between;
+    gap: 12px;
+    font-weight: 650;
+}
+.erp-content .procurement-page .orders-filter select {
+    min-width: 150px;
+    height: 46px;
+    border-radius: 12px;
+    font-weight: 600;
+}
+.erp-content .procurement-page .procurement-tabs {
+    gap: 7px;
+    padding: 12px 18px;
+    background: var(--ms-surface) !important;
+}
+.erp-content .procurement-page .procurement-tab {
+    min-height: 42px;
+    padding: 0 15px;
+    border: 1px solid transparent !important;
+    border-radius: 10px;
+    font-size: 12px;
+    font-weight: 700;
+    transition: color .16s ease, background .16s ease, border-color .16s ease;
+}
+.erp-content .procurement-page .procurement-tab:hover {
+    border-color: var(--ms-border) !important;
+}
+.erp-content .procurement-page .procurement-tab.active {
+    border-color: color-mix(in srgb, var(--ms-primary) 24%, transparent) !important;
+    background: var(--ms-primary-soft) !important;
+    color: var(--ms-primary) !important;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-primary) 5%, transparent);
+}
+.erp-content .procurement-page .procurement-table-wrap {
+    background: var(--ms-surface) !important;
+}
+.erp-content .procurement-page .orders-table {
+    min-width: 760px;
+}
+.erp-content .procurement-page .orders-table th {
+    height: 44px;
+    padding: 12px 17px;
+    font-size: 9px;
+    letter-spacing: .09em;
+}
+.erp-content .procurement-page .orders-table td {
+    padding: 16px 17px;
+    line-height: 1.5;
+}
+.erp-content .procurement-page .orders-table tbody tr {
+    transition: background .14s ease;
+}
+.erp-content .procurement-page .orders-table tbody tr:hover {
+    background: color-mix(in srgb, var(--ms-primary-soft) 32%, var(--ms-surface)) !important;
+}
+.erp-content .procurement-page .orders-row-actions button {
+    width: 35px;
+    height: 35px;
+    border-radius: 10px;
+}
+.erp-content .procurement-page .orders-empty {
+    height: 168px;
+    padding: 32px 16px;
+    color: var(--ms-text-secondary);
+}
+@media (max-width: 760px) {
+    .erp-content .procurement-page .procurement-toolbar {
+        grid-template-columns: minmax(0, 1fr);
+        padding: 13px 14px;
+    }
+    .erp-content .procurement-page .orders-panel-head {
+        padding: 17px 16px;
+    }
+}
 @media (max-width: 1050px) {
     .erp-content .procurement-page .procurement-metrics {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3463,5 +3647,1231 @@ onMounted(load);
         grid-template-columns: 1fr;
     }
 }
+
+
+/* Procurement dialogs follow the Accounts & Finance centered, portalled modal pattern. */
+.procurement-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(8, 18, 32, .62);
+    backdrop-filter: blur(7px);
+    -webkit-backdrop-filter: blur(7px);
+    overscroll-behavior: contain;
+}
+.procurement-dialog {
+    display: flex;
+    flex-direction: column;
+    width: min(860px, 100%);
+    max-height: min(91dvh, 920px);
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid #e5eaf0;
+    border-radius: 20px;
+    background: #fff;
+    color: #172033;
+    box-shadow: 0 28px 90px rgba(2, 8, 23, .28);
+    animation: procurement-dialog-in .2s cubic-bezier(.2,.75,.25,1);
+}
+.procurement-profile-dialog { width: min(1120px, 100%); }
+.procurement-dialog-head {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex: 0 0 auto;
+    min-height: 88px;
+    margin: 0 !important;
+    padding: 18px 24px;
+    border-bottom: 1px solid #e7edf0;
+    background: linear-gradient(120deg, #effaf4 0%, #fff 70%);
+}
+.procurement-dialog-head h2 {
+    margin: 0;
+    color: #172033;
+    font-size: 20px;
+    font-weight: 780;
+    letter-spacing: -.035em;
+}
+.procurement-dialog-head p:not(.procurement-dialog-eyebrow) {
+    margin: 5px 0 0;
+    color: #7b8794;
+    font-size: 11px;
+    line-height: 1.5;
+}
+.procurement-dialog-eyebrow {
+    margin: 0 0 5px;
+    color: #07845e;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: .13em;
+}
+.procurement-close {
+    display: grid;
+    place-items: center;
+    flex: 0 0 38px;
+    width: 38px;
+    height: 38px;
+    border: 1px solid #e0e7ec;
+    border-radius: 11px;
+    background: #fff;
+    color: #667085;
+    cursor: pointer;
+}
+.procurement-dialog > form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 13px;
+    min-height: 0;
+    max-height: calc(min(91dvh, 920px) - 88px);
+    overflow-y: auto;
+    padding: 22px 24px 0;
+    scrollbar-gutter: stable;
+}
+.procurement-dialog > form label {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+    min-width: 0;
+    color: #475467;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.4;
+}
+.procurement-dialog > form input:not([type=checkbox]):not([type=radio]),
+.procurement-dialog > form select,
+.procurement-dialog > form textarea {
+    width: 100%;
+    min-height: 42px;
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid #dce3eb;
+    border-radius: 10px;
+    outline: none;
+    background: #fff;
+    color: #253247;
+    font-size: 12px;
+    font-weight: 550;
+    box-sizing: border-box;
+}
+.procurement-dialog > form textarea { min-height: 88px; resize: vertical; }
+.procurement-dialog > form input:focus,
+.procurement-dialog > form select:focus,
+.procurement-dialog > form textarea:focus {
+    border-color: #079b6b;
+    box-shadow: 0 0 0 3px rgba(7,155,107,.11);
+}
+.procurement-dialog > form > div:last-child {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    display: flex;
+    justify-content: flex-end;
+    gap: 9px;
+    margin: 7px -24px 0;
+    padding: 13px 24px max(16px, env(safe-area-inset-bottom));
+    border-top: 1px solid #e8edf1;
+    background: rgba(255,255,255,.97);
+    backdrop-filter: blur(8px);
+}
+.procurement-dialog > form > div:last-child button {
+    min-height: 40px;
+    padding: 9px 16px;
+    border: 1px solid #dfe6eb;
+    border-radius: 10px;
+    font-size: 12px;
+    font-weight: 750;
+}
+.procurement-dialog > form > div:last-child button[type=submit],
+.procurement-dialog > form > div:last-child button:not([type=button]) {
+    border-color: #079b6b;
+    background: #079b6b;
+    color: #fff;
+}
+.procurement-profile-dialog > .space-y-6 {
+    min-height: 0;
+    overflow-y: auto;
+    padding: 20px 24px 24px;
+}
+.procurement-preview-dialog { width: min(650px, 100%); }
+.procurement-preview-body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    overflow-y: auto;
+    padding: 20px 24px;
+}
+.procurement-preview-field {
+    min-width: 0;
+    padding: 11px 13px;
+    border: 1px solid #e8edf1;
+    border-radius: 11px;
+    background: #fbfcfd;
+}
+.procurement-preview-field span {
+    display: block;
+    margin-bottom: 5px;
+    color: #84909d;
+    font-size: 9px;
+    font-weight: 750;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+}
+.procurement-preview-field strong {
+    display: block;
+    overflow-wrap: anywhere;
+    color: #344054;
+    font-size: 12px;
+    font-weight: 650;
+}
+.procurement-dialog-footer {
+    display: flex;
+    justify-content: flex-end;
+    padding: 13px 24px;
+    border-top: 1px solid #e8edf1;
+}
+.procurement-footer-secondary {
+    min-height: 39px;
+    padding: 8px 17px;
+    border: 1px solid #dfe6eb;
+    border-radius: 10px;
+    background: #fff;
+    color: #344054;
+    font-size: 12px;
+    font-weight: 700;
+}
+:global(.madina-procurement-toast),
+:global(.madina-procurement-dialog) {
+    border: 1px solid #e5eaf0 !important;
+    border-radius: 15px !important;
+    font-family: inherit !important;
+    box-shadow: 0 16px 45px rgba(15,23,42,.17) !important;
+}
+:global(.madina-procurement-confirm) {
+    border-radius: 9px !important;
+    background: #079b6b !important;
+    font-weight: 700 !important;
+}
+:global(.madina-procurement-cancel) { border-radius: 9px !important; font-weight: 700 !important; }
+
+/* Every tab's Actions column uses the same compact icon-button language. */
+.erp-content .procurement-page .procurement-table td:last-child .flex,
+.erp-content .procurement-page .procurement-table td:last-child > div {
+    align-items: center;
+}
+.erp-content .procurement-page .procurement-table td:last-child button {
+    display: inline-flex;
+    flex: 0 0 35px;
+    align-items: center;
+    justify-content: center;
+    width: 35px;
+    min-width: 35px;
+    height: 35px;
+    min-height: 35px;
+    padding: 0;
+    border: 1px solid var(--ms-border);
+    border-radius: 10px;
+    background: var(--ms-surface);
+    color: var(--ms-text-secondary);
+    line-height: 1;
+    cursor: pointer;
+    transition: border-color .15s ease, background .15s ease, color .15s ease, transform .15s ease, box-shadow .15s ease;
+}
+.erp-content .procurement-page .procurement-table td:last-child button:hover {
+    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--ms-primary) 35%, var(--ms-border));
+    background: var(--ms-primary-soft);
+    color: var(--ms-primary);
+}
+.erp-content .procurement-page .procurement-table td:last-child .orders-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 7px;
+}
+.erp-content .procurement-page .procurement-table td:last-child button.action-approve {
+    color: #07865e;
+    border-color: #ccebdd;
+    background: #f0fbf6;
+}
+.erp-content .procurement-page .procurement-table td:last-child button.action-reject {
+    color: #c2414b;
+    border-color: #f3d5d8;
+    background: #fff6f6;
+}
+.erp-content .procurement-page .procurement-table td:last-child button.action-muted {
+    color: #64748b;
+    background: #f8fafc;
+}
+.erp-content .procurement-page .procurement-table td:last-child button.action-approve:hover {
+    color: #fff;
+    border-color: #07865e;
+    background: #07865e;
+}
+.erp-content .procurement-page .procurement-table td:last-child button.action-reject:hover {
+    color: #fff;
+    border-color: #c2414b;
+    background: #c2414b;
+}
+.erp-content .procurement-page .procurement-table td:last-child {
+    min-width: 132px;
+}
+.erp-content .procurement-page .procurement-table th:last-child { min-width: 132px; }
+@keyframes procurement-dialog-in {
+    from { opacity: 0; transform: translateY(9px) scale(.99); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (max-width: 700px) {
+    .procurement-modal-backdrop { align-items: flex-end; padding: 8px; }
+    .procurement-dialog,
+    .procurement-profile-dialog { width: 100%; max-width: 100%; max-height: 94dvh; border-radius: 18px 18px 11px 11px; }
+    .procurement-dialog-head { min-height: 74px; padding: 15px 17px; }
+    .procurement-dialog-head h2 { font-size: 17px; }
+    .procurement-dialog > form { max-height: calc(94dvh - 74px); padding: 16px 17px 0; }
+    .procurement-dialog > form > div:last-child { margin-left: -17px; margin-right: -17px; padding-left: 17px; padding-right: 17px; }
+    .procurement-profile-dialog > .space-y-6 { padding: 15px 17px 20px; }
+    .procurement-preview-body { grid-template-columns: 1fr; padding: 15px 17px; }
+    .procurement-dialog-footer { padding: 12px 17px max(14px, env(safe-area-inset-bottom)); }
+}
+/* Premium procurement modal system: neutralize inherited/dark utility borders. */
+.procurement-modal-backdrop {
+    background: rgba(11, 22, 36, .58);
+    backdrop-filter: blur(9px) saturate(112%);
+    -webkit-backdrop-filter: blur(9px) saturate(112%);
+}
+.procurement-dialog {
+    border: 1px solid rgba(226, 232, 240, .92) !important;
+    border-radius: 22px;
+    box-shadow: 0 32px 100px rgba(15, 23, 42, .30), 0 4px 16px rgba(15, 23, 42, .08);
+}
+.procurement-dialog-head {
+    background: linear-gradient(115deg, #effaf5 0%, #f8fcfa 42%, #fff 100%);
+    border-bottom-color: #e9f0ed;
+}
+.procurement-dialog .border,
+.procurement-dialog [class~="dark:border-slate-700"] {
+    border-color: #e6edf0 !important;
+}
+.procurement-dialog .rounded-xl.border,
+.procurement-dialog .rounded-lg.border,
+.procurement-dialog .rounded-2xl.border {
+    border: 1px solid #e6edf0 !important;
+    border-radius: 14px !important;
+    background: #fbfdfc;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .025);
+}
+.procurement-dialog .space-y-6 > div.grid > div {
+    border: 1px solid #e6edf0 !important;
+    border-radius: 14px !important;
+    background: linear-gradient(145deg, #fff 0%, #fbfdfc 100%);
+    padding: 14px !important;
+}
+.procurement-dialog form label {
+    color: #526174;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: -.01em;
+}
+.procurement-dialog form input:not([type=checkbox]):not([type=radio]),
+.procurement-dialog form select,
+.procurement-dialog form textarea {
+    border: 1px solid #dfe7e9 !important;
+    border-radius: 11px !important;
+    background: #fff !important;
+    color: #253247 !important;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .025);
+    transition: border-color .16s ease, box-shadow .16s ease, background .16s ease;
+}
+.procurement-dialog form input:not([type=checkbox]):not([type=radio]):hover,
+.procurement-dialog form select:hover,
+.procurement-dialog form textarea:hover {
+    border-color: #c7d8d2 !important;
+}
+.procurement-dialog form input:not([type=checkbox]):not([type=radio]):focus,
+.procurement-dialog form select:focus,
+.procurement-dialog form textarea:focus {
+    border-color: #079b6b !important;
+    outline: 0;
+    box-shadow: 0 0 0 3px rgba(7, 155, 107, .10) !important;
+}
+.procurement-dialog .procurement-dialog-head h2 { font-size: 21px; }
+.procurement-dialog .procurement-close {
+    width: 40px;
+    height: 40px;
+    border: 1px solid #e3ebe8;
+    border-radius: 12px;
+    background: rgba(255,255,255,.88);
+    transition: .16s ease;
+}
+.procurement-dialog .procurement-close:hover {
+    border-color: #c6e8da;
+    background: #effaf5;
+    color: #07845e;
+    transform: rotate(3deg);
+}
+.procurement-dialog > form > div:last-child {
+    border-top: 1px solid #e9efed;
+    box-shadow: 0 -8px 18px rgba(15, 23, 42, .025);
+}
+.procurement-dialog > form > div:last-child button {
+    min-height: 42px;
+    border-radius: 11px;
+    transition: transform .15s ease, box-shadow .15s ease, background .15s ease;
+}
+.procurement-dialog > form > div:last-child button[type=submit]:hover,
+.procurement-dialog > form > div:last-child button:not([type=button]):hover {
+    transform: translateY(-1px);
+    box-shadow: 0 7px 16px rgba(7, 155, 107, .18);
+}
+.procurement-profile-dialog > .space-y-6 {
+    padding-top: 22px;
+}
+.procurement-profile-dialog .space-y-6 h3 {
+    color: #243247;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: -.015em;
+}
+.procurement-profile-dialog table {
+    border: 1px solid #e6edf0 !important;
+    border-radius: 13px;
+    overflow: hidden;
+}
+.procurement-profile-dialog table th {
+    background: #f5f8f8;
+    color: #738092;
+    font-weight: 750;
+}
+.procurement-profile-dialog table td,
+.procurement-profile-dialog table th {
+    border-color: #edf1f2 !important;
+}
+.procurement-preview-field {
+    border-color: #e6edf0;
+    border-radius: 13px;
+    background: #fbfdfc;
+}
+.erp-content .procurement-page .procurement-hero-actions .procurement-create-action {
+    min-height: 48px;
+    gap: 10px;
+    padding: 0 17px;
+    border-radius: 13px;
+    font-size: 12px;
+    font-weight: 780;
+    box-shadow: 0 2px 5px rgba(15, 23, 42, .035);
+}
+.erp-content .procurement-page .procurement-hero-actions .procurement-create-action > svg,
+.erp-content .procurement-page .procurement-hero-actions .procurement-create-action :deep(svg) {
+    flex: 0 0 auto;
+}
+.erp-content .procurement-page .procurement-hero-actions .procurement-create-secondary {
+    border-color: #e1e9e7;
+    background: linear-gradient(180deg, #fff 0%, #fbfdfc 100%);
+}
+.erp-content .procurement-page .procurement-hero-actions .procurement-create-primary {
+    background: linear-gradient(135deg, #0ba574 0%, #07885f 100%);
+    box-shadow: 0 8px 18px rgba(7, 155, 107, .18);
+}
+.erp-content .procurement-page .procurement-hero-actions .procurement-create-action:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 9px 20px rgba(15, 23, 42, .09);
+}
+@media (max-width: 700px) {
+    .procurement-dialog { border-radius: 20px 20px 12px 12px; }
+    .procurement-dialog-head h2 { font-size: 18px; }
+    .procurement-dialog .space-y-6 > div.grid > div { padding: 12px !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .procurement-dialog { animation: none; }
+}
+
+
+/* Procurement workspace actions + unified tabbed register */
+.erp-content .procurement-page .orders-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 22px;
+    padding: 23px 25px;
+    border-bottom: 1px solid var(--ms-border);
+    background:
+        radial-gradient(circle at 0% 0%, rgba(7,155,107,.07), transparent 34%),
+        var(--ms-surface);
+}
+.erp-content .procurement-page .procurement-panel-head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 9px;
+    min-width: 0;
+}
+.erp-content .procurement-page .procurement-create-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 41px;
+    padding: 0 13px;
+    border: 1px solid var(--ms-border);
+    border-radius: 11px;
+    background: var(--ms-surface);
+    color: var(--ms-text);
+    font-size: 11px;
+    font-weight: 750;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease, background .16s ease;
+}
+.erp-content .procurement-page .procurement-create-action:hover {
+    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--ms-primary) 38%, var(--ms-border));
+    box-shadow: 0 5px 14px rgba(15,23,42,.07);
+}
+.erp-content .procurement-page .procurement-create-secondary {
+    background: var(--ms-surface);
+    color: var(--ms-text);
+}
+.erp-content .procurement-page .procurement-create-secondary:hover {
+    background: var(--ms-primary-soft);
+    color: var(--ms-primary);
+}
+.erp-content .procurement-page .procurement-create-primary {
+    border-color: var(--ms-primary);
+    background: var(--ms-primary);
+    color: #fff;
+    box-shadow: 0 5px 13px rgba(7,155,107,.16);
+}
+.erp-content .procurement-page .procurement-create-primary:hover {
+    border-color: color-mix(in srgb, var(--ms-primary) 82%, #000);
+    background: color-mix(in srgb, var(--ms-primary) 90%, #000);
+    color: #fff;
+}
+.erp-content .procurement-page .procurement-tabs {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 13px 18px;
+    border-bottom: 1px solid var(--ms-border);
+    background: var(--ms-surface-muted, #f8fafb);
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: #c5ced6 transparent;
+    -webkit-overflow-scrolling: touch;
+}
+.erp-content .procurement-page .procurement-tab {
+    position: relative;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 42px;
+    padding: 0 15px;
+    border: 1px solid transparent !important;
+    border-radius: 11px;
+    background: transparent;
+    color: var(--ms-text-secondary);
+    font-size: 11px;
+    font-weight: 750;
+    letter-spacing: .005em;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color .16s ease, background .16s ease, border-color .16s ease, box-shadow .16s ease;
+}
+.erp-content .procurement-page .procurement-tab:hover {
+    border-color: var(--ms-border) !important;
+    background: var(--ms-surface);
+    color: var(--ms-text);
+}
+.erp-content .procurement-page .procurement-tab.active {
+    border-color: rgba(7,155,107,.13) !important;
+    background: var(--ms-primary-soft);
+    color: var(--ms-primary);
+    box-shadow: inset 0 0 0 1px rgba(7,155,107,.025);
+}
+.erp-content .procurement-page .procurement-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    background: var(--ms-surface);
+    scrollbar-width: thin;
+    scrollbar-color: #c5ced6 transparent;
+    -webkit-overflow-scrolling: touch;
+}
+.erp-content .procurement-page .procurement-table {
+    width: 100%;
+    min-width: 760px;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+.erp-content .procurement-page .procurement-table thead th {
+    padding: 14px 16px;
+    border-top: 0;
+    border-bottom: 1px solid var(--ms-border);
+    background: var(--ms-surface-muted, #f4f6f8);
+    color: var(--ms-text-secondary);
+    font-size: 9px;
+    font-weight: 850;
+    letter-spacing: .065em;
+    line-height: 1.4;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+.erp-content .procurement-page .procurement-table tbody td {
+    padding: 15px 16px;
+    border-bottom: 1px solid var(--ms-border);
+    color: var(--ms-text);
+    font-size: 12px;
+    line-height: 1.45;
+    vertical-align: middle;
+}
+.erp-content .procurement-page .procurement-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+.erp-content .procurement-page .procurement-table tbody tr:hover td {
+    background: color-mix(in srgb, var(--ms-primary-soft) 25%, var(--ms-surface));
+}
+.erp-content .procurement-page .procurement-table th:last-child,
+.erp-content .procurement-page .procurement-table td:last-child {
+    min-width: 125px;
+    text-align: right;
+}
+.erp-content .procurement-page .procurement-table td:last-child > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 7px;
+}
+.erp-content .procurement-page .procurement-table td:last-child button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 35px;
+    padding: 7px 11px;
+    border: 1px solid var(--ms-border);
+    border-radius: 10px;
+    background: var(--ms-surface);
+    color: var(--ms-text-secondary);
+    font-size: 10px;
+    font-weight: 750;
+    line-height: 1.2;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: all .15s ease;
+}
+.erp-content .procurement-page .procurement-table td:last-child button:hover {
+    border-color: color-mix(in srgb, var(--ms-primary) 38%, var(--ms-border));
+    background: var(--ms-primary-soft);
+    color: var(--ms-primary);
+}
+.erp-content .procurement-page .procurement-table td:last-child .orders-row-actions button {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    padding: 0;
+}
+.erp-content .procurement-page .procurement-table tbody td:first-child {
+    font-weight: 650;
+}
+.erp-content .procurement-page .procurement-table tbody td p {
+    margin-top: 4px;
+    color: var(--ms-text-secondary);
+    font-size: 10px;
+    font-weight: 450;
+}
+@media (max-width: 1050px) {
+    .erp-content .procurement-page .orders-panel-head {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+    .erp-content .procurement-page .procurement-panel-head-actions {
+        justify-content: flex-start;
+        width: 100%;
+    }
+}
+@media (max-width: 680px) {
+    .erp-content .procurement-page .orders-panel-head {
+        padding: 18px 16px;
+    }
+    .erp-content .procurement-page .procurement-primary-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+    .erp-content .procurement-page .procurement-primary-actions .orders-count {
+        grid-column: 1 / -1;
+        justify-self: start;
+    }
+    .erp-content .procurement-page .procurement-create-action {
+        min-height: 42px;
+        padding: 0 9px;
+        font-size: 10px;
+    }
+    .erp-content .procurement-page .procurement-create-primary {
+        grid-column: 1 / -1;
+    }
+    .erp-content .procurement-page .procurement-tabs {
+        gap: 5px;
+        padding: 10px 12px;
+    }
+    .erp-content .procurement-page .procurement-tab {
+        min-height: 39px;
+        padding: 0 12px;
+        font-size: 10px;
+    }
+    .erp-content .procurement-page .procurement-table {
+        min-width: 680px;
+    }
+}
+
+
+/* Keep primary procurement actions in the page-level hero, not inside the register. */
+.erp-content .procurement-page .procurement-hero {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 24px;
+}
+.erp-content .procurement-page .procurement-hero-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-bottom: 2px;
+}
+.erp-content .procurement-page .procurement-hero-actions .procurement-create-action {
+    min-height: 44px;
+    padding: 0 15px;
+    font-size: 11px;
+}
+.erp-content .procurement-page .procurement-primary-actions {
+    gap: 10px;
+}
+.erp-content .procurement-page .procurement-table td:last-child > div,
+.erp-content .procurement-page .procurement-table td:last-child .orders-row-actions {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(38px, max-content));
+    align-items: center;
+    justify-content: end;
+    justify-items: stretch;
+    gap: 7px;
+    width: max-content;
+    max-width: 100%;
+    margin-left: auto;
+}
+.erp-content .procurement-page .procurement-table td:last-child > div > button,
+.erp-content .procurement-page .procurement-table td:last-child .orders-row-actions > button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 38px;
+    min-height: 36px;
+    width: 100%;
+    padding: 0 10px;
+    border: 1px solid var(--ms-border);
+    border-radius: 10px;
+    background: var(--ms-surface);
+    color: var(--ms-text-secondary);
+    font-size: 10px;
+    font-weight: 750;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+.erp-content .procurement-page .procurement-table td:last-child > div > button:hover,
+.erp-content .procurement-page .procurement-table td:last-child .orders-row-actions > button:hover {
+    border-color: color-mix(in srgb, var(--ms-primary) 38%, var(--ms-border));
+    background: var(--ms-primary-soft);
+    color: var(--ms-primary);
+}
+.erp-content .procurement-page .procurement-table td:last-child .orders-row-actions > button {
+    width: 38px;
+    height: 36px;
+    padding: 0;
+}
+@media (max-width: 1100px) {
+    .erp-content .procurement-page .procurement-hero {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+    .erp-content .procurement-page .procurement-hero-actions {
+        justify-content: flex-start;
+        width: 100%;
+    }
+}
+@media (max-width: 640px) {
+    .erp-content .procurement-page .procurement-hero-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+    }
+    .erp-content .procurement-page .procurement-hero-actions .procurement-create-action {
+        width: 100%;
+        padding: 0 9px;
+        font-size: 10px;
+    }
+    .erp-content .procurement-page .procurement-hero-actions .procurement-create-primary {
+        grid-column: 1 / -1;
+    }
+}
+
+
+
+/* ── Procurement register: refreshed premium data workspace ───────────── */
+.erp-content .procurement-page .procurement-panel {
+    border: 1px solid #e5ece9 !important;
+    border-radius: 22px !important;
+    background: #fff !important;
+    box-shadow: 0 18px 48px rgba(16, 34, 28, .055), 0 2px 7px rgba(16, 34, 28, .025) !important;
+}
+.erp-content .procurement-page .orders-panel-head {
+    padding: 25px 26px !important;
+    background:
+        radial-gradient(ellipse at 0% 0%, rgba(10, 165, 116, .10), transparent 46%),
+        linear-gradient(120deg, #fbfefc 0%, #fff 72%) !important;
+}
+.erp-content .procurement-page .procurement-register-heading h2 {
+    font-size: 21px !important;
+    letter-spacing: -.045em !important;
+}
+.erp-content .procurement-page .orders-count {
+    min-height: 37px;
+    padding: 0 14px;
+    border: 1px solid #e3ece8;
+    border-radius: 12px;
+    background: #f6faf8;
+    color: #52675f;
+    font-size: 11px;
+    font-weight: 750;
+}
+.erp-content .procurement-page .procurement-export {
+    min-height: 40px;
+    border-radius: 11px;
+}
+.erp-content .procurement-page .procurement-toolbar {
+    padding: 17px 24px !important;
+    border-bottom: 1px solid #edf1ef !important;
+    background: #fcfdfd !important;
+}
+.erp-content .procurement-page .orders-search,
+.erp-content .procurement-page .orders-filter select {
+    min-height: 46px;
+    border-color: #e3eae7;
+    border-radius: 13px;
+    background: #fff;
+}
+.erp-content .procurement-page .procurement-tabs {
+    gap: 6px !important;
+    padding: 13px 20px !important;
+    border-bottom: 1px solid #edf1ef !important;
+    background: #f8fbf9 !important;
+}
+.erp-content .procurement-page .procurement-tab {
+    min-height: 41px;
+    padding: 0 14px;
+    border: 1px solid transparent !important;
+    border-radius: 11px;
+    color: #64746e;
+    font-size: 11px;
+    font-weight: 750;
+}
+.erp-content .procurement-page .procurement-tab.active {
+    border-color: #cfe9dd !important;
+    background: #eaf7f1 !important;
+    color: #07865f !important;
+    box-shadow: 0 2px 5px rgba(7, 134, 95, .055), inset 0 1px 0 rgba(255,255,255,.9);
+}
+.erp-content .procurement-page .procurement-table-wrap {
+    padding: 0 14px 14px;
+    background: #f8faf9 !important;
+}
+.erp-content .procurement-page .procurement-table {
+    border-collapse: separate !important;
+    border-spacing: 0 7px !important;
+    min-width: 790px;
+}
+.erp-content .procurement-page .procurement-table thead th {
+    padding: 13px 15px !important;
+    border: 0 !important;
+    background: #f0f5f2 !important;
+    color: #718078 !important;
+    font-size: 9px !important;
+    letter-spacing: .09em !important;
+}
+.erp-content .procurement-page .procurement-table thead th:first-child {
+    border-radius: 10px 0 0 10px;
+}
+.erp-content .procurement-page .procurement-table thead th:last-child {
+    border-radius: 0 10px 10px 0;
+}
+.erp-content .procurement-page .procurement-table tbody tr {
+    background: #fff;
+    filter: drop-shadow(0 1px 2px rgba(16, 34, 28, .035));
+    transition: transform .16s ease, filter .16s ease;
+}
+.erp-content .procurement-page .procurement-table tbody tr:hover {
+    transform: translateY(-1px);
+    filter: drop-shadow(0 5px 10px rgba(16, 34, 28, .07));
+}
+.erp-content .procurement-page .procurement-table tbody td {
+    padding: 15px 15px !important;
+    border-top: 1px solid #edf1ef !important;
+    border-bottom: 1px solid #edf1ef !important;
+    background: #fff !important;
+    color: #34463f;
+    font-size: 12px;
+}
+.erp-content .procurement-page .procurement-table tbody td:first-child {
+    border-left: 1px solid #edf1ef !important;
+    border-radius: 12px 0 0 12px;
+}
+.erp-content .procurement-page .procurement-table tbody td:last-child {
+    border-right: 1px solid #edf1ef !important;
+    border-radius: 0 12px 12px 0;
+}
+.erp-content .procurement-page .procurement-table tbody tr:hover td {
+    background: #fdfffe !important;
+}
+.erp-content .procurement-page .procurement-table tbody td strong,
+.erp-content .procurement-page .procurement-table tbody td b {
+    color: #1e3029;
+    font-weight: 750;
+}
+.erp-content .procurement-page .procurement-table tbody td p {
+    color: #84928c;
+    font-size: 10px;
+}
+
+/* Statuses are compact semantic chips instead of unformatted text. */
+.erp-content .procurement-page .procurement-status-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 26px;
+    padding: 4px 10px;
+    border: 1px solid #e4ebe7;
+    border-radius: 999px;
+    background: #f4f7f5;
+    color: #617169;
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1.1;
+    letter-spacing: .015em;
+    text-transform: capitalize;
+    white-space: nowrap;
+}
+.erp-content .procurement-page .procurement-status-badge[data-status="active"],
+.erp-content .procurement-page .procurement-status-badge[data-status="approved"],
+.erp-content .procurement-page .procurement-status-badge[data-status="paid"],
+.erp-content .procurement-page .procurement-status-badge[data-status="received"],
+.erp-content .procurement-page .procurement-status-badge[data-status="matched"] {
+    border-color: #ccebdc;
+    background: #eaf8f0;
+    color: #08784f;
+}
+.erp-content .procurement-page .procurement-status-badge[data-status="submitted"],
+.erp-content .procurement-page .procurement-status-badge[data-status="pending"],
+.erp-content .procurement-page .procurement-status-badge[data-status="partially_received"],
+.erp-content .procurement-page .procurement-status-badge[data-status="partially_paid"],
+.erp-content .procurement-page .procurement-status-badge[data-status="unbilled"] {
+    border-color: #f3e2bd;
+    background: #fff7e8;
+    color: #9a6410;
+}
+.erp-content .procurement-page .procurement-status-badge[data-status="rejected"],
+.erp-content .procurement-page .procurement-status-badge[data-status="cancelled"],
+.erp-content .procurement-page .procurement-status-badge[data-status="blocked"],
+.erp-content .procurement-page .procurement-status-badge[data-status="over_invoiced"] {
+    border-color: #f3d5d5;
+    background: #fff0f0;
+    color: #b43e43;
+}
+.erp-content .procurement-page .procurement-status-badge[data-status="draft"] {
+    border-color: #dce4f2;
+    background: #f1f5fb;
+    color: #526b91;
+}
+
+/* Action controls: consistent grouped buttons, no uneven scattered actions. */
+.erp-content .procurement-page .procurement-table td:last-child {
+    min-width: 150px;
+    text-align: right;
+}
+.erp-content .procurement-page .procurement-table td:last-child > div,
+.erp-content .procurement-page .procurement-table td:last-child .orders-row-actions {
+    display: inline-flex !important;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end !important;
+    justify-items: center;
+    gap: 6px !important;
+    width: auto !important;
+    max-width: 100%;
+    margin-left: auto;
+    padding: 3px;
+    border: 1px solid #edf1ef;
+    border-radius: 12px;
+    background: #f8faf9;
+}
+.erp-content .procurement-page .procurement-table td:last-child > div > button,
+.erp-content .procurement-page .procurement-table td:last-child .orders-row-actions > button {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 36px;
+    min-height: 34px;
+    width: auto !important;
+    padding: 0 11px !important;
+    border: 1px solid transparent !important;
+    border-radius: 9px !important;
+    background: #fff !important;
+    color: #52645c !important;
+    box-shadow: 0 1px 2px rgba(16,34,28,.04);
+    font-size: 10px !important;
+    font-weight: 800 !important;
+    line-height: 1.1;
+    white-space: nowrap;
+    transition: all .16s ease;
+}
+.erp-content .procurement-page .procurement-table td:last-child .orders-row-actions > button {
+    width: 36px !important;
+    min-width: 36px !important;
+    height: 34px;
+    padding: 0 !important;
+}
+.erp-content .procurement-page .procurement-table td:last-child > div > button:hover,
+.erp-content .procurement-page .procurement-table td:last-child .orders-row-actions > button:hover {
+    transform: translateY(-1px);
+    border-color: #cce9dc !important;
+    background: #eaf8f1 !important;
+    color: #07865f !important;
+    box-shadow: 0 4px 9px rgba(7,134,95,.09);
+}
+.erp-content .procurement-page .procurement-table td:last-child > div > button:focus-visible,
+.erp-content .procurement-page .procurement-table td:last-child .orders-row-actions > button:focus-visible {
+    outline: 3px solid rgba(7,155,107,.18);
+    outline-offset: 2px;
+}
+.erp-content .procurement-page .procurement-table td:last-child > div > button:disabled {
+    opacity: .45;
+    cursor: not-allowed;
+    transform: none;
+}
+@media (max-width: 680px) {
+    .erp-content .procurement-page .procurement-table-wrap { padding: 0 8px 10px; }
+    .erp-content .procurement-page .orders-panel-head { padding: 18px 17px !important; }
+    .erp-content .procurement-page .procurement-toolbar { padding: 13px 15px !important; }
+}
+
+/* Dialog system: polished neutral surfaces, clearer hierarchy and fixed actions. */
+.procurement-modal-backdrop {
+    background: rgba(10, 23, 19, .62) !important;
+    backdrop-filter: blur(12px) saturate(115%) !important;
+    -webkit-backdrop-filter: blur(12px) saturate(115%) !important;
+}
+.procurement-dialog,
+.procurement-profile-dialog,
+.procurement-preview-dialog {
+    border: 1px solid #e4ece8 !important;
+    border-radius: 23px !important;
+    background: #fff !important;
+    box-shadow: 0 36px 110px rgba(8, 24, 18, .32), 0 5px 18px rgba(8, 24, 18, .08) !important;
+}
+.procurement-dialog-head {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    min-height: 82px;
+    margin: -1px -1px 0 !important;
+    padding: 19px 24px !important;
+    border-bottom: 1px solid #e9f0ec !important;
+    border-radius: 22px 22px 0 0;
+    background: linear-gradient(120deg, #effaf4 0%, #f8fcfa 48%, #fff 100%) !important;
+}
+.procurement-dialog-head h2 {
+    color: #1d332a !important;
+    font-size: 20px !important;
+    font-weight: 800 !important;
+    letter-spacing: -.035em;
+}
+.procurement-dialog > form {
+    gap: 17px !important;
+    padding: 21px 24px 0 !important;
+}
+.procurement-dialog > form label,
+.procurement-dialog form label {
+    display: block;
+    color: #52645c !important;
+    font-size: 11px !important;
+    font-weight: 750 !important;
+    line-height: 1.5;
+}
+.procurement-dialog form input:not([type=checkbox]):not([type=radio]),
+.procurement-dialog form select,
+.procurement-dialog form textarea {
+    min-height: 43px;
+    padding: 10px 12px !important;
+    border: 1px solid #e0e9e4 !important;
+    border-radius: 11px !important;
+    background: #fff !important;
+    color: #263b32 !important;
+    font-size: 12px !important;
+    box-shadow: 0 1px 2px rgba(20,45,34,.025) !important;
+}
+.procurement-dialog form textarea { min-height: 88px; }
+.procurement-dialog form input:focus,
+.procurement-dialog form select:focus,
+.procurement-dialog form textarea:focus {
+    border-color: #0a9b6c !important;
+    outline: 0 !important;
+    box-shadow: 0 0 0 3px rgba(10,155,108,.11) !important;
+}
+.procurement-dialog .rounded-xl.border,
+.procurement-dialog .rounded-lg.border,
+.procurement-dialog .rounded-2xl.border,
+.procurement-dialog .border {
+    border-color: #e6eeea !important;
+}
+.procurement-dialog .rounded-xl.border,
+.procurement-dialog .rounded-lg.border,
+.procurement-dialog .rounded-2xl.border {
+    border-radius: 14px !important;
+    background: #fbfdfc !important;
+}
+.procurement-dialog > form > div:last-child {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin: 0 -24px !important;
+    padding: 14px 24px max(14px, env(safe-area-inset-bottom)) !important;
+    border-top: 1px solid #e9f0ec !important;
+    border-radius: 0 0 22px 22px;
+    background: rgba(255,255,255,.96) !important;
+    box-shadow: 0 -8px 20px rgba(18,42,31,.035) !important;
+    backdrop-filter: blur(8px);
+}
+.procurement-dialog > form > div:last-child button,
+.procurement-dialog-footer button {
+    min-height: 41px !important;
+    padding: 0 17px !important;
+    border: 1px solid #dfe9e4 !important;
+    border-radius: 11px !important;
+    background: #fff !important;
+    color: #3d5148 !important;
+    font-size: 11px !important;
+    font-weight: 800 !important;
+}
+.procurement-dialog > form > div:last-child button[type=submit],
+.procurement-dialog > form > div:last-child button:not([type=button]) {
+    border-color: #079b6b !important;
+    background: linear-gradient(135deg, #0aa574, #07885f) !important;
+    color: #fff !important;
+    box-shadow: 0 6px 15px rgba(7,155,107,.16);
+}
+.procurement-profile-dialog > .space-y-6 {
+    padding: 21px 24px 25px !important;
+}
+.procurement-profile-dialog .space-y-6 > div {
+    border-color: #e6eeea !important;
+    border-radius: 14px !important;
+    background: #fbfdfc !important;
+}
+.procurement-preview-body { padding: 21px 24px !important; }
+.procurement-preview-field {
+    border-color: #e5ede9 !important;
+    border-radius: 13px !important;
+    background: #f9fcfa !important;
+}
+.procurement-preview-field strong { color: #263b32 !important; }
+.procurement-dialog::-webkit-scrollbar,
+.procurement-profile-dialog::-webkit-scrollbar { width: 8px; }
+.procurement-dialog::-webkit-scrollbar-thumb,
+.procurement-profile-dialog::-webkit-scrollbar-thumb {
+    border: 2px solid #fff;
+    border-radius: 20px;
+    background: #cbd8d1;
+}
+@media (max-width: 700px) {
+    .procurement-dialog-head { min-height: 70px; padding: 15px 17px !important; }
+    .procurement-dialog > form { padding: 16px 17px 0 !important; }
+    .procurement-dialog > form > div:last-child {
+        margin: 0 -17px !important;
+        padding: 12px 17px max(14px, env(safe-area-inset-bottom)) !important;
+    }
+    .procurement-profile-dialog > .space-y-6,
+    .procurement-preview-body { padding: 16px 17px 20px !important; }
+}
+
+/* SweetAlert2: matching confirmation, validation and toast language. */
+:global(.swal2-container .madina-procurement-dialog),
+:global(.swal2-container .madina-procurement-toast) {
+    border: 1px solid #e4ece8 !important;
+    border-radius: 21px !important;
+    background: #fff !important;
+    box-shadow: 0 28px 85px rgba(9, 29, 20, .22) !important;
+    font-family: inherit !important;
+}
+:global(.swal2-container .madina-procurement-dialog .swal2-title) {
+    padding-top: 24px;
+    color: #1d332a;
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: -.035em;
+}
+:global(.swal2-container .madina-procurement-dialog .swal2-html-container),
+:global(.swal2-container .madina-procurement-dialog .swal2-input-label) {
+    color: #687970;
+    font-size: 13px;
+}
+:global(.swal2-container .madina-procurement-dialog .swal2-input),
+:global(.swal2-container .madina-procurement-dialog .swal2-textarea) {
+    border: 1px solid #dfe9e4 !important;
+    border-radius: 12px !important;
+    box-shadow: none !important;
+    font-size: 13px;
+}
+:global(.swal2-container .madina-procurement-dialog .swal2-input:focus),
+:global(.swal2-container .madina-procurement-dialog .swal2-textarea:focus) {
+    border-color: #079b6b !important;
+    box-shadow: 0 0 0 3px rgba(7,155,107,.11) !important;
+}
+:global(.swal2-container .madina-procurement-confirm) {
+    min-height: 40px;
+    padding: 0 18px !important;
+    border-radius: 11px !important;
+    background: linear-gradient(135deg, #0aa574, #07885f) !important;
+    box-shadow: 0 6px 15px rgba(7,155,107,.17) !important;
+    font-size: 12px !important;
+    font-weight: 800 !important;
+}
+:global(.swal2-container .madina-procurement-cancel) {
+    min-height: 40px;
+    padding: 0 18px !important;
+    border: 1px solid #e1e9e5 !important;
+    border-radius: 11px !important;
+    background: #f7faf8 !important;
+    color: #52645c !important;
+    font-size: 12px !important;
+    font-weight: 750 !important;
+}
+:global(.swal2-container .madina-procurement-toast) {
+    border-radius: 15px !important;
+}
+
 </style>
 

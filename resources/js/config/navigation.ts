@@ -276,7 +276,7 @@ export const primaryNavigation: NavigationItem[] = [
             {
                 label: 'Procurement Overview',
                 href: '/backend/procurement',
-                icon: 'inbox-off',
+                icon: 'layout-dashboard',
                 permission: 'system.procurement.view',
             },
         ],
