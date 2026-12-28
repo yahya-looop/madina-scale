@@ -217,7 +217,37 @@ export const primaryNavigation: NavigationItem[] = [
             {
                 label: 'Finance Overview',
                 href: '/backend/finance',
-                icon: 'chart-infographic',
+                icon: 'chart-bar',
+                permission: 'system.finance.view',
+            },
+            {
+                label: 'Transactions',
+                href: '/backend/finance/transactions',
+                icon: 'arrows-left-right',
+                permission: 'system.finance.transactions.view',
+            },
+            {
+                label: 'Chart of Accounts',
+                href: '/backend/finance/accounts',
+                icon: 'list-details',
+                permission: 'system.finance.view',
+            },
+            {
+                label: 'Journal Entries',
+                href: '/backend/finance/journals',
+                icon: 'file-text',
+                permission: 'system.finance.journals.view',
+            },
+            {
+                label: 'Controlled Accounting',
+                href: '/backend/finance/controlled-accounting',
+                icon: 'shield-check',
+                permission: 'system.finance.view',
+            },
+            {
+                label: 'Financial Statements & Periods',
+                href: '/backend/finance/statements',
+                icon: 'file-chart',
                 permission: 'system.finance.view',
             },
         ],

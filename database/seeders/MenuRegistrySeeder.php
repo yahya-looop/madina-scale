@@ -46,7 +46,12 @@ class MenuRegistrySeeder extends Seeder
             ['label' => 'B2B & Wholesale', 'route' => '/backend/b2b', 'icon' => 'building-factory', 'permission' => 'system.b2b.view', 'module' => 'b2b'],
             ['label' => 'Pricing & Promotions', 'route' => '/backend/pricing', 'icon' => 'tags-off', 'permission' => 'system.pricing.view', 'module' => 'pricing'],
             ['label' => 'Accounts & Finance', 'icon' => 'building-bank', 'module' => 'finance', 'children' => [
-                ['label' => 'Finance Overview', 'route' => '/backend/finance', 'icon' => 'chart-infographic', 'permission' => 'system.finance.view', 'module' => 'finance'],
+                ['label' => 'Finance Overview', 'route' => '/backend/finance', 'icon' => 'chart-bar', 'permission' => 'system.finance.view', 'module' => 'finance'],
+                ['label' => 'Transactions', 'route' => '/backend/finance/transactions', 'icon' => 'arrows-left-right', 'permission' => 'system.finance.transactions.view', 'module' => 'finance'],
+                ['label' => 'Chart of Accounts', 'route' => '/backend/finance/accounts', 'icon' => 'list-details', 'permission' => 'system.finance.view', 'module' => 'finance'],
+                ['label' => 'Journal Entries', 'route' => '/backend/finance/journals', 'icon' => 'file-text', 'permission' => 'system.finance.journals.view', 'module' => 'finance'],
+                ['label' => 'Controlled Accounting', 'route' => '/backend/finance/controlled-accounting', 'icon' => 'shield-check', 'permission' => 'system.finance.view', 'module' => 'finance'],
+                ['label' => 'Financial Statements & Periods', 'route' => '/backend/finance/statements', 'icon' => 'file-chart', 'permission' => 'system.finance.view', 'module' => 'finance'],
             ]],
             ['label' => 'Procurement & Suppliers', 'icon' => 'shopping-bag', 'module' => 'procurement', 'children' => [
                 ['label' => 'Procurement Overview', 'route' => '/backend/procurement', 'icon' => 'inbox-off', 'permission' => 'system.procurement.view', 'module' => 'procurement'],

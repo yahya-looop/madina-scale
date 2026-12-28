@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
-import { Head } from '@inertiajs/vue3';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { Head, Link } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
 import { useAuthorization } from '@/composables/useAuthorization';
 
+type FinanceTab = 'overview' | 'transactions' | 'accounts' | 'journals' | 'controlled';
+
 interface Props {
     userName?: string;
     userEmail?: string;
+    initialTab?: FinanceTab;
 }
 interface LocationOption {
     id: number;
@@ -87,11 +90,25 @@ interface Overview {
 const props = withDefaults(defineProps<Props>(), {
     userName: '',
     userEmail: '',
+    initialTab: 'overview',
 });
 const { can } = useAuthorization();
-const tab = ref<
-    'overview' | 'transactions' | 'accounts' | 'journals' | 'controlled'
->('overview');
+const financeTabRoutes: Record<FinanceTab, string> = {
+    overview: '/backend/finance',
+    transactions: '/backend/finance/transactions',
+    accounts: '/backend/finance/accounts',
+    journals: '/backend/finance/journals',
+    controlled: '/backend/finance/controlled-accounting',
+};
+const financePageTitle = computed(() => ({
+    overview: 'Finance Overview',
+    transactions: 'Financial Transactions',
+    accounts: 'Chart of Accounts',
+    journals: 'Journal Entries',
+    controlled: 'Controlled Accounting',
+}[tab.value]));
+const tab = ref<FinanceTab>(props.initialTab);
+watch(() => props.initialTab, (nextTab) => { tab.value = nextTab; });
 const loading = ref(false);
 const saving = ref(false);
 const error = ref('');
@@ -102,6 +119,16 @@ const transactions = ref<Transaction[]>([]);
 const journals = ref<Journal[]>([]);
 const openingBalances = ref<ControlledEntry[]>([]);
 const companyAdjustments = ref<ControlledEntry[]>([]);
+const controlledSummary = computed(() => {
+    const all = [...openingBalances.value, ...companyAdjustments.value];
+    return {
+        total: all.length,
+        pending: all.filter((entry) => entry.status === 'submitted').length,
+        approved: all.filter((entry) => entry.status === 'approved').length,
+        posted: all.filter((entry) => entry.status === 'posted').length,
+        rejected: all.filter((entry) => entry.status === 'rejected').length,
+    };
+});
 const controlledModal = ref(false);
 const rejectModal = ref(false);
 const rejectingEntryId = ref<number | null>(null);
@@ -125,6 +152,37 @@ const selectedLocation = ref('');
 const transactionModal = ref(false);
 const accountModal = ref(false);
 const journalModal = ref(false);
+
+const financeModalStates = [
+    rejectModal,
+    controlledModal,
+    transactionModal,
+    accountModal,
+    journalModal,
+];
+function closeFinanceModals(): void {
+    if (saving.value) return;
+    financeModalStates.forEach((state) => { state.value = false; });
+}
+function handleFinanceModalKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && financeModalStates.some((state) => state.value)) {
+        event.preventDefault();
+        closeFinanceModals();
+    }
+}
+watch(
+    () => financeModalStates.map((state) => state.value),
+    (states) => { document.body.style.overflow = states.some(Boolean) ? 'hidden' : ''; },
+);
+onMounted(() => {
+    window.addEventListener('keydown', handleFinanceModalKeydown);
+    load();
+});
+onBeforeUnmount(() => {
+    window.removeEventListener('keydown', handleFinanceModalKeydown);
+    document.body.style.overflow = '';
+});
+
 const transactionForm = reactive({
     idempotency_key: '',
     type: 'income',
@@ -583,11 +641,11 @@ function formatType(type: string): string {
         )[type] ?? type
     );
 }
-onMounted(load);
+
 </script>
 
 <template>
-    <Head title="Accounts & Finance" />
+    <Head :title="`${financePageTitle} | Accounts & Finance`" />
     <ErpLayout :user-name="props.userName" :user-email="props.userEmail">
         <div class="finance-page order-master-page">
             <header class="finance-hero">
@@ -601,62 +659,28 @@ onMounted(load);
                             <p class="eyebrow">FINANCE MANAGEMENT</p>
                             <h1>Accounts & Finance</h1>
                             <p class="subtitle">
-                                Double-entry ledger, cash and bank, income,
-                                expenses and customer receipts.
+                                A central workspace for transactions, accounts, journals and financial control.
                             </p>
                         </div>
                     </div>
                 </div>
                 <div class="finance-header-actions">
-                    <a v-if="can('system.finance.view')" href="/backend/finance/statements" class="btn btn-secondary">Financial statements & periods</a>
-                    <button
-                        v-if="
-                            can('system.finance.transactions.create') &&
-                            manageableLocations.length
-                        "
-                        class="btn btn-primary"
-                        @click="transactionModal = true"
-                    >
-                        ＋ Record transaction
-                    </button>
-                    <button
-                        v-if="
-                            can('system.finance.journals.create') &&
-                            can('system.finance.journals.post')
-                        "
-                        class="btn btn-secondary"
-                        @click="journalModal = true"
-                    >
-                        ＋ Journal entry
-                    </button>
-                    <button
-                        v-if="
-                            can('system.finance.opening_balances.create') &&
-                            manageableLocations.length
-                        "
-                        class="btn btn-secondary"
-                        @click="openControlled('opening_balance')"
-                    >
-                        ＋ Opening balance
-                    </button>
-                    <button
-                        v-if="can('system.finance.company_adjustments.create')"
-                        class="btn btn-secondary"
-                        @click="openControlled('company_adjustment')"
-                    >
-                        ＋ Company adjustment
-                    </button>
+                    <span class="finance-workspace-chip">
+                        <Icon name="shield-check" :size="14" />
+                        Ledger workspace
+                    </span>
+                    <span class="finance-workspace-hint">Live accounting records</span>
                 </div>
             </header>
-            <div v-if="error" class="notice notice-error">
-                {{ error }} <button @click="error = ''">×</button>
+            <div v-if="error" class="notice notice-error" role="alert" aria-live="assertive">
+                {{ error }} <button type="button" aria-label="Dismiss error" @click="error = ''">×</button>
             </div>
-            <div v-if="success" class="notice notice-success">
-                {{ success }}
+            <div v-if="success" class="notice notice-success" role="status" aria-live="polite">
+                {{ success }} <button type="button" aria-label="Dismiss notification" @click="success = ''">×</button>
             </div>
             <div class="finance-toolbar">
-                <div class="tabs">
-                    <button
+                <div class="tabs" role="tablist" aria-label="Finance sections">
+                    <Link
                         v-for="item in [
                             { id: 'overview', label: 'Overview' },
                             { id: 'transactions', label: 'Transactions' },
@@ -673,11 +697,13 @@ onMounted(load);
                                 : []),
                         ]"
                         :key="item.id"
+                        :href="financeTabRoutes[item.id as FinanceTab]"
                         :class="{ active: tab === item.id }"
-                        @click="tab = item.id as typeof tab"
+                        role="tab"
+                        :aria-selected="tab === item.id"
                     >
                         {{ item.label }}
-                    </button>
+                    </Link>
                 </div>
                 <select v-model="selectedLocation" @change="load">
                     <option value="">All accessible locations</option>
@@ -987,262 +1013,125 @@ onMounted(load);
                         </table>
                     </div>
                 </section>
-                <section v-else-if="tab === 'controlled'" class="panel">
-                    <div class="panel-heading">
-                        <div>
-                            <h2>Controlled accounting workflows</h2>
-                            <p>
-                                Opening balances and company-wide adjustments
-                                require independent approval before posting.
-                            </p>
+                <section v-else-if="tab === 'controlled'" class="controlled-workspace">
+                    <header class="controlled-hero">
+                        <div class="controlled-hero-copy">
+                            <span class="controlled-hero-icon"><Icon name="shield-check" :size="22" /></span>
+                            <div>
+                                <p class="controlled-eyebrow">FINANCIAL GOVERNANCE</p>
+                                <h2>Controlled accounting</h2>
+                                <p>Review, approve and post opening balances and company-wide adjustments with a clear audit trail.</p>
+                            </div>
                         </div>
-                        <div class="heading-actions">
+                        <div class="controlled-hero-actions">
                             <button
-                                v-if="
-                                    can(
-                                        'system.finance.opening_balances.create',
-                                    ) && manageableLocations.length
-                                "
+                                v-if="can('system.finance.opening_balances.create') && manageableLocations.length"
                                 class="btn btn-secondary"
                                 @click="openControlled('opening_balance')"
-                            >
-                                ＋ Opening balance
-                            </button>
+                            ><Icon name="building-bank" :size="15" /> Opening balance</button>
                             <button
-                                v-if="
-                                    can(
-                                        'system.finance.company_adjustments.create',
-                                    )
-                                "
+                                v-if="can('system.finance.company_adjustments.create')"
                                 class="btn btn-primary"
                                 @click="openControlled('company_adjustment')"
-                            >
-                                ＋ Company adjustment
-                            </button>
+                            ><Icon name="plus" :size="15" /> Company adjustment</button>
                         </div>
-                    </div>
-                    <h3 v-if="can('system.finance.opening_balances.view')">
-                        Location opening balances
-                    </h3>
-                    <div
-                        v-if="can('system.finance.opening_balances.view')"
-                        class="table-wrap"
-                    >
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th>Journal</th>
-                                    <th>Fiscal year</th>
-                                    <th>Location</th>
-                                    <th>Created by</th>
-                                    <th>Status</th>
-                                    <th>Action</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr
-                                    v-for="entry in openingBalances"
-                                    :key="entry.id"
-                                >
-                                    <td>
-                                        {{
-                                            entry.journal?.entry_number ??
-                                            entry.journal_entry_id
-                                        }}
-                                    </td>
-                                    <td>{{ entry.fiscal_year }}</td>
-                                    <td>{{ entry.location?.name ?? '—' }}</td>
-                                    <td>{{ entry.creator?.name ?? '—' }}</td>
-                                    <td>
-                                        <span
-                                            class="status"
-                                            :class="entry.status"
-                                            >{{ entry.status }}</span
-                                        >
-                                    </td>
-                                    <td>
-                                        <button
-                                            v-if="
-                                                entry.status === 'submitted' &&
-                                                controlledPermission(
-                                                    entry,
-                                                    'approve',
-                                                )
-                                            "
-                                            class="text-button"
-                                            :disabled="saving"
-                                            @click="
-                                                runControlledAction(
-                                                    entry,
-                                                    'approve',
-                                                )
-                                            "
-                                        >
-                                            Approve
-                                        </button>
-                                        <button
-                                            v-if="
-                                                entry.status === 'submitted' &&
-                                                controlledPermission(
-                                                    entry,
-                                                    'approve',
-                                                )
-                                            "
-                                            class="text-button danger"
-                                            :disabled="saving"
-                                            @click="openReject(entry)"
-                                        >
-                                            Reject
-                                        </button>
-                                        <button
-                                            v-if="
-                                                entry.status === 'approved' &&
-                                                controlledPermission(
-                                                    entry,
-                                                    'post',
-                                                )
-                                            "
-                                            class="text-button"
-                                            :disabled="saving"
-                                            @click="
-                                                runControlledAction(
-                                                    entry,
-                                                    'post',
-                                                )
-                                            "
-                                        >
-                                            Post
-                                        </button>
-                                    </td>
-                                </tr>
-                                <tr v-if="!openingBalances.length">
-                                    <td colspan="6" class="empty">
-                                        No opening balances found.
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                    <h3 v-if="can('system.finance.company_adjustments.view')">
-                        Company-wide adjustments
-                    </h3>
-                    <div
-                        v-if="can('system.finance.company_adjustments.view')"
-                        class="table-wrap"
-                    >
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th>Journal</th>
-                                    <th>Date</th>
-                                    <th>Description</th>
-                                    <th>Created by</th>
-                                    <th>Status</th>
-                                    <th>Action</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr
-                                    v-for="entry in companyAdjustments"
-                                    :key="entry.id"
-                                >
-                                    <td>
-                                        {{
-                                            entry.journal?.entry_number ??
-                                            entry.journal_entry_id
-                                        }}
-                                    </td>
-                                    <td>
-                                        {{
-                                            dateLabel(entry.journal?.entry_date)
-                                        }}
-                                    </td>
-                                    <td>
-                                        {{ entry.journal?.description ?? '—' }}
-                                    </td>
-                                    <td>{{ entry.creator?.name ?? '—' }}</td>
-                                    <td>
-                                        <span
-                                            class="status"
-                                            :class="entry.status"
-                                            >{{ entry.status }}</span
-                                        >
-                                    </td>
-                                    <td>
-                                        <button
-                                            v-if="
-                                                entry.status === 'submitted' &&
-                                                controlledPermission(
-                                                    entry,
-                                                    'approve',
-                                                )
-                                            "
-                                            class="text-button"
-                                            :disabled="saving"
-                                            @click="
-                                                runControlledAction(
-                                                    entry,
-                                                    'approve',
-                                                )
-                                            "
-                                        >
-                                            Approve
-                                        </button>
-                                        <button
-                                            v-if="
-                                                entry.status === 'submitted' &&
-                                                controlledPermission(
-                                                    entry,
-                                                    'approve',
-                                                )
-                                            "
-                                            class="text-button danger"
-                                            :disabled="saving"
-                                            @click="openReject(entry)"
-                                        >
-                                            Reject
-                                        </button>
-                                        <button
-                                            v-if="
-                                                entry.status === 'approved' &&
-                                                controlledPermission(
-                                                    entry,
-                                                    'post',
-                                                )
-                                            "
-                                            class="text-button"
-                                            :disabled="saving"
-                                            @click="
-                                                runControlledAction(
-                                                    entry,
-                                                    'post',
-                                                )
-                                            "
-                                        >
-                                            Post
-                                        </button>
-                                    </td>
-                                </tr>
-                                <tr v-if="!companyAdjustments.length">
-                                    <td colspan="6" class="empty">
-                                        No company-wide adjustments found.
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </section>
-            </template>
+                    </header>
 
+                    <div class="controlled-metrics" aria-label="Controlled accounting summary">
+                        <article class="controlled-metric">
+                            <span class="controlled-metric-icon metric-total"><Icon name="layers-subtract" :size="17" /></span>
+                            <div><small>Loaded workflows</small><strong>{{ controlledSummary.total }}</strong></div>
+                        </article>
+                        <article class="controlled-metric">
+                            <span class="controlled-metric-icon metric-pending"><Icon name="clock" :size="17" /></span>
+                            <div><small>Awaiting approval</small><strong>{{ controlledSummary.pending }}</strong></div>
+                        </article>
+                        <article class="controlled-metric">
+                            <span class="controlled-metric-icon metric-approved"><Icon name="circle-check" :size="17" /></span>
+                            <div><small>Approved · ready to post</small><strong>{{ controlledSummary.approved }}</strong></div>
+                        </article>
+                        <article class="controlled-metric">
+                            <span class="controlled-metric-icon metric-posted"><Icon name="checklist" :size="17" /></span>
+                            <div><small>Posted to ledger</small><strong>{{ controlledSummary.posted }}</strong></div>
+                        </article>
+                    </div>
+
+                    <section v-if="can('system.finance.opening_balances.view')" class="controlled-section">
+                        <div class="controlled-section-heading">
+                            <div class="controlled-section-title">
+                                <span class="controlled-section-icon"><Icon name="map-pin" :size="18" /></span>
+                                <div><h3>Location opening balances</h3><p>Opening ledger positions submitted for individual business locations.</p></div>
+                            </div>
+                            <span class="controlled-count">{{ openingBalances.length }} records</span>
+                        </div>
+                        <div class="controlled-table-wrap">
+                            <table>
+                                <thead><tr><th>Journal reference</th><th>Fiscal year</th><th>Location</th><th>Created by</th><th>Status</th><th class="controlled-action-col">Actions</th></tr></thead>
+                                <tbody>
+                                    <tr v-for="entry in openingBalances" :key="entry.id">
+                                        <td><strong class="controlled-reference">{{ entry.journal?.entry_number ?? entry.journal_entry_id }}</strong></td>
+                                        <td>{{ entry.fiscal_year ?? '—' }}</td>
+                                        <td><span class="controlled-location"><Icon name="map-pin" :size="13" />{{ entry.location?.name ?? '—' }}</span></td>
+                                        <td>{{ entry.creator?.name ?? '—' }}</td>
+                                        <td><span class="status controlled-status" :class="entry.status">{{ entry.status }}</span></td>
+                                        <td><div class="controlled-row-actions">
+                                            <button v-if="entry.status === 'submitted' && controlledPermission(entry, 'approve')" class="controlled-action approve" :disabled="saving" @click="runControlledAction(entry, 'approve')"><Icon name="check" :size="13" /> Approve</button>
+                                            <button v-if="entry.status === 'submitted' && controlledPermission(entry, 'approve')" class="controlled-action reject" :disabled="saving" @click="openReject(entry)"><Icon name="x" :size="13" /> Reject</button>
+                                            <button v-if="entry.status === 'approved' && controlledPermission(entry, 'post')" class="controlled-action post" :disabled="saving" @click="runControlledAction(entry, 'post')"><Icon name="cube-send" :size="13" /> Post</button>
+                                            <span v-if="!((entry.status === 'submitted' && controlledPermission(entry, 'approve')) || (entry.status === 'approved' && controlledPermission(entry, 'post')))" class="controlled-no-action">—</span>
+                                        </div></td>
+                                    </tr>
+                                    <tr v-if="!openingBalances.length"><td colspan="6"><div class="controlled-empty"><span><Icon name="inbox" :size="20" /></span><strong>No opening balances yet</strong><small>Location opening balance submissions will appear here.</small><button v-if="can('system.finance.opening_balances.create') && manageableLocations.length" class="controlled-empty-link" @click="openControlled('opening_balance')">Create opening balance <Icon name="arrow-right" :size="13" /></button></div></td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+
+                    <section v-if="can('system.finance.company_adjustments.view')" class="controlled-section">
+                        <div class="controlled-section-heading">
+                            <div class="controlled-section-title">
+                                <span class="controlled-section-icon adjustment"><Icon name="building" :size="18" /></span>
+                                <div><h3>Company-wide adjustments</h3><p>Central journal adjustments requiring independent review before posting.</p></div>
+                            </div>
+                            <span class="controlled-count">{{ companyAdjustments.length }} records</span>
+                        </div>
+                        <div class="controlled-table-wrap">
+                            <table>
+                                <thead><tr><th>Journal reference</th><th>Date</th><th>Description</th><th>Created by</th><th>Status</th><th class="controlled-action-col">Actions</th></tr></thead>
+                                <tbody>
+                                    <tr v-for="entry in companyAdjustments" :key="entry.id">
+                                        <td><strong class="controlled-reference">{{ entry.journal?.entry_number ?? entry.journal_entry_id }}</strong></td>
+                                        <td>{{ dateLabel(entry.journal?.entry_date) }}</td>
+                                        <td class="controlled-description">{{ entry.journal?.description ?? '—' }}</td>
+                                        <td>{{ entry.creator?.name ?? '—' }}</td>
+                                        <td><span class="status controlled-status" :class="entry.status">{{ entry.status }}</span></td>
+                                        <td><div class="controlled-row-actions">
+                                            <button v-if="entry.status === 'submitted' && controlledPermission(entry, 'approve')" class="controlled-action approve" :disabled="saving" @click="runControlledAction(entry, 'approve')"><Icon name="check" :size="13" /> Approve</button>
+                                            <button v-if="entry.status === 'submitted' && controlledPermission(entry, 'approve')" class="controlled-action reject" :disabled="saving" @click="openReject(entry)"><Icon name="x" :size="13" /> Reject</button>
+                                            <button v-if="entry.status === 'approved' && controlledPermission(entry, 'post')" class="controlled-action post" :disabled="saving" @click="runControlledAction(entry, 'post')"><Icon name="cube-send" :size="13" /> Post</button>
+                                            <span v-if="!((entry.status === 'submitted' && controlledPermission(entry, 'approve')) || (entry.status === 'approved' && controlledPermission(entry, 'post')))" class="controlled-no-action">—</span>
+                                        </div></td>
+                                    </tr>
+                                    <tr v-if="!companyAdjustments.length"><td colspan="6"><div class="controlled-empty"><span><Icon name="inbox" :size="20" /></span><strong>No company adjustments yet</strong><small>Company-wide adjustment submissions will appear here.</small><button v-if="can('system.finance.company_adjustments.create')" class="controlled-empty-link" @click="openControlled('company_adjustment')">Create company adjustment <Icon name="arrow-right" :size="13" /></button></div></td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+                </section>            </template>
+
+            <Teleport to="body">
             <div
                 v-if="rejectModal"
                 class="modal-backdrop"
-                @click.self="rejectModal = false"
+                role="presentation"
+                @click.self="!saving && (rejectModal = false)"
             >
-                <form class="modal" @submit.prevent="submitControlledRejection">
-                    <div class="modal-title">
+                <form class="modal finance-dialog" role="dialog" aria-modal="true" aria-labelledby="finance-reject-title" @submit.prevent="submitControlledRejection">
+                    <header class="modal-title finance-dialog-head">
+                        <span class="finance-dialog-icon"><Icon name="shield-x" :size="21" /></span>
                         <div>
-                            <h2>Reject accounting entry</h2>
+                            <p class="finance-dialog-eyebrow">CONTROLLED ACCOUNTING</p>
+                            <h2 id="finance-reject-title">Reject accounting entry</h2>
                             <p>
                                 Provide a clear reason. Rejected entries cannot
                                 be posted.
@@ -1251,11 +1140,14 @@ onMounted(load);
                         <button
                             type="button"
                             class="close"
-                            @click="rejectModal = false"
+                            aria-label="Close dialog"
+                            @click="rejectModal = false" :disabled="saving"
                         >
                             ×
                         </button>
-                    </div>
+                    </header>
+                    <div class="modal-body">
+
                     <label
                         >Rejection reason<textarea
                             v-model="rejectNote"
@@ -1265,11 +1157,12 @@ onMounted(load);
                             rows="4"
                         ></textarea>
                     </label>
-                    <div class="modal-actions">
+                                        </div>
+                    <footer class="modal-actions finance-dialog-footer">
                         <button
                             type="button"
                             class="btn btn-secondary"
-                            @click="rejectModal = false"
+                            @click="rejectModal = false" :disabled="saving"
                         >
                             Cancel</button
                         ><button
@@ -1278,19 +1171,22 @@ onMounted(load);
                         >
                             {{ saving ? 'Rejecting…' : 'Confirm rejection' }}
                         </button>
-                    </div>
+                    </footer>
                 </form>
             </div>
 
             <div
                 v-if="controlledModal"
                 class="modal-backdrop"
-                @click.self="controlledModal = false"
+                role="presentation"
+                @click.self="!saving && (controlledModal = false)"
             >
-                <form class="modal wide" @submit.prevent="saveControlled">
-                    <div class="modal-title">
+                <form class="modal wide finance-dialog" role="dialog" aria-modal="true" aria-labelledby="finance-controlled-title" @submit.prevent="saveControlled">
+                    <header class="modal-title finance-dialog-head">
+                        <span class="finance-dialog-icon"><Icon name="shield-check" :size="21" /></span>
                         <div>
-                            <h2>
+                            <p class="finance-dialog-eyebrow">ACCOUNTING CONTROL</p>
+                            <h2 id="finance-controlled-title">
                                 {{
                                     controlledType === 'opening_balance'
                                         ? 'Submit location opening balance'
@@ -1305,11 +1201,14 @@ onMounted(load);
                         <button
                             type="button"
                             class="close"
-                            @click="controlledModal = false"
+                            aria-label="Close dialog"
+                            @click="controlledModal = false" :disabled="saving"
                         >
                             ×
                         </button>
-                    </div>
+                    </header>
+                    <div class="modal-body">
+
                     <div class="form-grid">
                         <label
                             >Entry date<input
@@ -1393,29 +1292,33 @@ onMounted(load);
                     >
                         ＋ Add line
                     </button>
-                    <div class="modal-actions">
+                                        </div>
+                    <footer class="modal-actions finance-dialog-footer">
                         <button
                             type="button"
                             class="btn btn-secondary"
-                            @click="controlledModal = false"
+                            @click="controlledModal = false" :disabled="saving"
                         >
                             Cancel</button
                         ><button class="btn btn-primary" :disabled="saving">
                             {{ saving ? 'Submitting…' : 'Submit for approval' }}
                         </button>
-                    </div>
+                    </footer>
                 </form>
             </div>
 
             <div
                 v-if="transactionModal"
                 class="modal-backdrop"
-                @click.self="transactionModal = false"
+                role="presentation"
+                @click.self="!saving && (transactionModal = false)"
             >
-                <form class="modal" @submit.prevent="saveTransaction">
-                    <div class="modal-title">
+                <form class="modal finance-dialog" role="dialog" aria-modal="true" aria-labelledby="finance-transaction-title" @submit.prevent="saveTransaction">
+                    <header class="modal-title finance-dialog-head">
+                        <span class="finance-dialog-icon"><Icon name="receipt-2" :size="21" /></span>
                         <div>
-                            <h2>Record financial transaction</h2>
+                            <p class="finance-dialog-eyebrow">TRANSACTION ENTRY</p>
+                            <h2 id="finance-transaction-title">Record financial transaction</h2>
                             <p>
                                 Each transaction creates and posts a balanced
                                 journal.
@@ -1424,11 +1327,14 @@ onMounted(load);
                         <button
                             type="button"
                             class="close"
-                            @click="transactionModal = false"
+                            aria-label="Close dialog"
+                            @click="transactionModal = false" :disabled="saving"
                         >
                             ×
                         </button>
-                    </div>
+                    </header>
+                    <div class="modal-body">
+
                     <label
                         >Transaction type<select v-model="transactionForm.type">
                             <option value="income">Income</option>
@@ -1542,29 +1448,33 @@ onMounted(load);
                             v-model="transactionForm.reference"
                             maxlength="120"
                     /></label>
-                    <div class="modal-actions">
+                                        </div>
+                    <footer class="modal-actions finance-dialog-footer">
                         <button
                             type="button"
                             class="btn btn-secondary"
-                            @click="transactionModal = false"
+                            @click="transactionModal = false" :disabled="saving"
                         >
                             Cancel</button
                         ><button class="btn btn-primary" :disabled="saving">
                             {{ saving ? 'Posting…' : 'Save & post' }}
                         </button>
-                    </div>
+                    </footer>
                 </form>
             </div>
 
             <div
                 v-if="accountModal"
                 class="modal-backdrop"
-                @click.self="accountModal = false"
+                role="presentation"
+                @click.self="!saving && (accountModal = false)"
             >
-                <form class="modal" @submit.prevent="saveAccount">
-                    <div class="modal-title">
+                <form class="modal finance-dialog" role="dialog" aria-modal="true" aria-labelledby="finance-account-title" @submit.prevent="saveAccount">
+                    <header class="modal-title finance-dialog-head">
+                        <span class="finance-dialog-icon"><Icon name="list-details" :size="21" /></span>
                         <div>
-                            <h2>Add chart-of-account entry</h2>
+                            <p class="finance-dialog-eyebrow">CHART OF ACCOUNTS</p>
+                            <h2 id="finance-account-title">Add chart-of-account entry</h2>
                             <p>
                                 Use a unique code and the correct account class.
                             </p>
@@ -1572,11 +1482,14 @@ onMounted(load);
                         <button
                             type="button"
                             class="close"
-                            @click="accountModal = false"
+                            aria-label="Close dialog"
+                            @click="accountModal = false" :disabled="saving"
                         >
                             ×
                         </button>
-                    </div>
+                    </header>
+                    <div class="modal-body">
+
                     <div class="form-grid">
                         <label
                             >Code<input
@@ -1619,29 +1532,33 @@ onMounted(load);
                             v-model="accountForm.description"
                             maxlength="2000"
                     /></label>
-                    <div class="modal-actions">
+                                        </div>
+                    <footer class="modal-actions finance-dialog-footer">
                         <button
                             type="button"
                             class="btn btn-secondary"
-                            @click="accountModal = false"
+                            @click="accountModal = false" :disabled="saving"
                         >
                             Cancel</button
                         ><button class="btn btn-primary" :disabled="saving">
                             {{ saving ? 'Saving…' : 'Create account' }}
                         </button>
-                    </div>
+                    </footer>
                 </form>
             </div>
 
             <div
                 v-if="journalModal"
                 class="modal-backdrop"
-                @click.self="journalModal = false"
+                role="presentation"
+                @click.self="!saving && (journalModal = false)"
             >
-                <form class="modal wide" @submit.prevent="saveJournal">
-                    <div class="modal-title">
+                <form class="modal wide finance-dialog" role="dialog" aria-modal="true" aria-labelledby="finance-journal-title" @submit.prevent="saveJournal">
+                    <header class="modal-title finance-dialog-head">
+                        <span class="finance-dialog-icon"><Icon name="file-text" :size="21" /></span>
                         <div>
-                            <h2>Manual journal entry</h2>
+                            <p class="finance-dialog-eyebrow">DOUBLE-ENTRY JOURNAL</p>
+                            <h2 id="finance-journal-title">Manual journal entry</h2>
                             <p>
                                 Debit and credit totals must match before
                                 posting.
@@ -1650,11 +1567,14 @@ onMounted(load);
                         <button
                             type="button"
                             class="close"
-                            @click="journalModal = false"
+                            aria-label="Close dialog"
+                            @click="journalModal = false" :disabled="saving"
                         >
                             ×
                         </button>
-                    </div>
+                    </header>
+                    <div class="modal-body">
+
                     <div class="form-grid">
                         <label
                             >Date<input
@@ -1729,19 +1649,21 @@ onMounted(load);
                     >
                         ＋ Add line
                     </button>
-                    <div class="modal-actions">
+                                        </div>
+                    <footer class="modal-actions finance-dialog-footer">
                         <button
                             type="button"
                             class="btn btn-secondary"
-                            @click="journalModal = false"
+                            @click="journalModal = false" :disabled="saving"
                         >
                             Cancel</button
                         ><button class="btn btn-primary" :disabled="saving">
                             {{ saving ? 'Posting…' : 'Create & post journal' }}
                         </button>
-                    </div>
+                    </footer>
                 </form>
             </div>
+            </Teleport>
         </div>
     </ErpLayout>
 </template>
@@ -1981,74 +1903,204 @@ th {
 .modal-backdrop {
     position: fixed;
     inset: 0;
-    background: #10182880;
-    z-index: 1000;
+    z-index: 1200;
     display: grid;
     place-items: center;
-    padding: 20px;
+    padding: clamp(12px, 3vw, 28px);
+    background: rgba(15, 23, 42, .58);
+    backdrop-filter: blur(7px);
+    -webkit-backdrop-filter: blur(7px);
+    animation: finance-overlay-in .18s ease-out;
 }
 .modal {
-    width: min(540px, 100%);
-    max-height: 90vh;
-    overflow: auto;
-    background: white;
-    border-radius: 15px;
-    padding: 22px;
     display: flex;
     flex-direction: column;
-    gap: 13px;
-    box-shadow: 0 20px 60px #0003;
+    width: min(620px, 100%);
+    max-height: min(88vh, 900px);
+    max-height: min(88dvh, 900px);
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 0;
+    gap: 0;
+    border: 1px solid #e5eaf1;
+    border-radius: 20px;
+    background: #fff;
+    color: #172033;
+    box-shadow: 0 28px 90px rgba(15, 23, 42, .24);
+    animation: finance-modal-in .2s cubic-bezier(.2,.75,.25,1);
 }
-.modal.wide {
-    width: min(850px, 100%);
-}
+.modal.wide { width: min(920px, 100%); }
 .modal-title {
-    margin-bottom: 5px;
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    flex: 0 0 auto;
+    min-height: 92px;
+    margin: 0 0 4px;
+    padding: 22px 26px 18px;
+    border-bottom: 1px solid #edf0f4;
+    background: rgba(255,255,255,.97);
+    backdrop-filter: blur(12px);
 }
-.close {
-    border: 0;
-    background: #f1f4f8;
-    border-radius: 7px;
-    width: 30px;
-    height: 30px;
-    font-size: 20px;
-    cursor: pointer;
+.modal-title h2 {
+    color: #172033;
+    font-size: 19px;
+    line-height: 1.3;
+    letter-spacing: -.025em;
+    font-weight: 750;
 }
+.modal-title p { max-width: 680px; line-height: 1.55; }
+.modal > :not(.modal-title):not(.modal-actions) {
+    margin-left: 26px;
+    margin-right: 26px;
+}
+.modal > label,
+.modal > .form-grid { margin-top: 16px; }
 .modal label {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 7px;
+    color: #475569;
     font-size: 12px;
     font-weight: 650;
-    color: #344054;
+    line-height: 1.45;
 }
 .modal label.check {
     flex-direction: row;
     align-items: center;
+    gap: 9px;
 }
 .modal input,
 .modal select,
 .modal textarea {
     width: 100%;
+    min-height: 43px;
+    border: 1px solid #dce3eb;
+    border-radius: 10px;
+    padding: 10px 12px;
+    background: #fff;
+    color: #172033;
+    font-size: 13px;
+    outline: none;
+    transition: border-color .15s ease, box-shadow .15s ease;
+}
+.modal textarea { min-height: 100px; resize: vertical; }
+.modal input:focus,
+.modal select:focus,
+.modal textarea:focus {
+    border-color: #0d9b6c;
+    box-shadow: 0 0 0 3px rgba(13,155,108,.12);
+}
+.modal input[type="checkbox"] {
+    width: 17px;
+    min-height: 17px;
+    height: 17px;
+    flex: 0 0 17px;
+    accent-color: #079b6b;
 }
 .form-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
 }
 .modal-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
-    margin-top: 8px;
+    align-items: center;
+    gap: 9px;
+    flex: 0 0 auto;
+    margin: 22px 0 0;
+    padding: 16px 26px 20px;
+    border-top: 1px solid #edf0f4;
+    background: rgba(255,255,255,.98);
+    backdrop-filter: blur(12px);
 }
+.modal-actions .btn {
+    min-height: 42px;
+    padding: 10px 16px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 700;
+}
+.modal-actions .btn-primary {
+    background: #079b6b;
+    border-color: #079b6b;
+}
+.modal-actions .btn-primary:hover:not(:disabled) { background: #07845e; }
+.modal-actions .btn-secondary { border-color: #dfe5ec; background: #fff; }
+.close {
+    display: grid;
+    place-items: center;
+    flex: 0 0 40px;
+    width: 40px;
+    height: 40px;
+    border: 1px solid #e3e8ef;
+    border-radius: 11px;
+    background: #fff;
+    color: #64748b;
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.close:hover { background: #f8fafc; border-color: #cbd5e1; color: #172033; }
 .journal-line {
     display: grid;
     grid-template-columns: minmax(180px, 2fr) 1fr 1fr auto;
-    gap: 8px;
+    gap: 9px;
 }
-.danger {
-    color: #b42318;
+.danger { color: #b42318; }
+.finance-page .notice {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 12px 15px;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    font-size: 13px;
+    line-height: 1.5;
+    box-shadow: 0 3px 12px rgba(15,23,42,.04);
+}
+.finance-page .notice-error { border-color: #fecaca; background: #fff7f7; color: #a32828; }
+.finance-page .notice-success { border-color: #bdebd0; background: #f1fbf5; color: #176d3a; }
+.finance-page .notice button {
+    float: none;
+    flex: 0 0 26px;
+    width: 26px;
+    height: 26px;
+    margin: -3px -5px 0 0;
+    border-radius: 7px;
+    color: inherit;
+    cursor: pointer;
+}
+@keyframes finance-overlay-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes finance-modal-in { from { opacity: 0; transform: translateY(8px) scale(.99); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@media (max-width: 760px) {
+    .modal-backdrop { padding: 10px; align-items: end; }
+    .modal,
+    .modal.wide {
+        width: 100%;
+        max-height: 94vh;
+        max-height: 94dvh;
+        border-radius: 18px 18px 12px 12px;
+    }
+    .modal-title { min-height: 78px; padding: 18px 18px 15px; }
+    .modal-title h2 { font-size: 17px; }
+    .modal > :not(.modal-title):not(.modal-actions) { margin-left: 18px; margin-right: 18px; }
+    .form-grid { grid-template-columns: 1fr; gap: 13px; }
+    .modal-actions { padding: 13px 18px max(16px, env(safe-area-inset-bottom)); }
+    .modal-actions .btn { flex: 1 1 0; }
+    .journal-line { grid-template-columns: 1fr 1fr; }
+    .journal-line select { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .modal-backdrop, .modal { animation: none; }
+    .modal input, .modal select, .modal textarea, .close { transition: none; }
 }
 /* Finance overview — aligned with the Orders master-page hierarchy. */
 .finance-page { gap: 18px; }
@@ -2112,4 +2164,728 @@ th {
         width: 100%;
     }
 }
+
+/* Accounts & Finance — compact workspace and unified modal shell */
+.finance-page { gap: 14px; }
+.finance-page .finance-hero { align-items: center; gap: 14px; }
+.finance-page .finance-title-line h1 { font-size: clamp(21px, 2vw, 25px); }
+.finance-page .finance-title-icon { width: 44px; height: 44px; flex-basis: 44px; }
+.finance-page .finance-header-actions { gap: 7px; }
+.finance-page .finance-header-actions .btn { min-height: 37px; padding: 8px 11px; }
+.finance-page .finance-toolbar { padding: 8px 10px; gap: 10px; border-radius: 12px; }
+.finance-page .finance-toolbar .tabs button { padding: 9px 11px; font-size: 12px; }
+.finance-page .kpi-grid { gap: 11px; }
+.finance-page .kpi { padding: 15px 16px; }
+.finance-page .kpi strong { margin: 6px 0 3px; font-size: clamp(20px, 2vw, 24px); }
+.finance-page .panel { padding: 16px; }
+.finance-page .panel-heading { margin-bottom: 11px; padding-bottom: 10px; }
+.finance-page table { font-size: 12px; }
+.finance-page table th { padding: 9px 10px; }
+.finance-page table td { padding: 10px; }
+.finance-page .empty { padding: 22px 14px; }
+.finance-page .modal-backdrop {
+    padding: 18px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.finance-page .modal {
+    width: min(680px, 100%);
+    max-height: min(86dvh, 820px);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    border-radius: 18px;
+}
+.finance-page .modal.wide { width: min(960px, 100%); }
+.finance-page .modal-title {
+    position: relative;
+    top: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 19px 22px 16px;
+    flex: 0 0 auto;
+}
+.finance-page .modal-title h2 { font-size: 18px; }
+.finance-page .modal > .modal-body { margin-left: 0; margin-right: 0; }
+.finance-page .modal-body {
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+    padding: 16px 22px 20px;
+    scrollbar-gutter: stable;
+}
+.finance-page .modal-body > * { margin: 0 !important; }
+.finance-page .modal-body > label { width: 100%; }
+.finance-page .modal-body .form-grid { width: 100%; gap: 12px; }
+.finance-page .modal-body label { gap: 6px; font-size: 11px; }
+.finance-page .modal-body input,
+.finance-page .modal-body select,
+.finance-page .modal-body textarea { min-height: 40px; padding: 9px 11px; border-radius: 9px; font-size: 12px; }
+.finance-page .modal-body textarea { min-height: 84px; }
+.finance-page .modal-actions {
+    position: relative;
+    bottom: auto;
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 13px 22px max(14px, env(safe-area-inset-bottom));
+}
+.finance-page .modal-actions .btn { min-height: 39px; padding: 9px 14px; }
+.finance-page .journal-line {
+    grid-template-columns: minmax(200px, 2fr) minmax(110px, 1fr) minmax(110px, 1fr) auto;
+    gap: 8px;
+    padding: 8px;
+    border: 1px solid #e8edf2;
+    border-radius: 11px;
+    background: #fbfcfe;
+}
+.finance-page .journal-line input,
+.finance-page .journal-line select { min-height: 38px; }
+.finance-page .modal-body > .text-button {
+    align-self: flex-start;
+    min-height: 34px;
+    padding: 7px 10px;
+    border: 1px dashed #cbd5e1;
+    border-radius: 8px;
+    background: #fbfdff;
+}
+.finance-page .notice { padding: 10px 13px; }
+.finance-page button:focus-visible,
+.finance-page a:focus-visible,
+.finance-page input:focus-visible,
+.finance-page select:focus-visible,
+.finance-page textarea:focus-visible {
+    outline: 3px solid rgba(13,155,108,.22);
+    outline-offset: 2px;
+}
+@media (max-width: 760px) {
+    .finance-page .finance-hero { align-items: flex-start; }
+    .finance-page .finance-header-actions { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); width: 100%; }
+    .finance-page .finance-header-actions .btn { width: 100%; min-height: 38px; }
+    .finance-page .modal-backdrop { padding: 8px; align-items: end; }
+    .finance-page .modal,
+    .finance-page .modal.wide { width: 100%; max-height: 94dvh; border-radius: 17px 17px 12px 12px; }
+    .finance-page .modal-title { padding: 16px 17px 13px; }
+    .finance-page .modal-body { padding: 13px 17px 16px; gap: 11px; }
+    .finance-page .modal-actions { padding: 11px 17px max(14px, env(safe-area-inset-bottom)); }
+    .finance-page .modal-actions .btn { flex: 1; }
+    .finance-page .form-grid { grid-template-columns: 1fr; }
+    .finance-page .journal-line { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+    .finance-page .journal-line select { grid-column: 1 / -1; }
+    .finance-page .kpi-grid,
+    .finance-page .balance-grid { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .finance-page .modal, .finance-page .modal-backdrop { animation: none; }
+}
+
+
+/* Finance workspace refresh: compact hierarchy and route-aware section navigation. */
+.finance-page {
+    gap: 16px;
+}
+.finance-page .finance-hero {
+    align-items: center;
+    padding: 3px 0 5px;
+}
+.finance-page .finance-title-line {
+    gap: 14px;
+}
+.finance-page .finance-title-icon {
+    width: 50px;
+    height: 50px;
+    flex-basis: 50px;
+    border-radius: 15px;
+    box-shadow: 0 5px 16px rgba(7, 153, 105, .08);
+}
+.finance-page .finance-title-line h1 {
+    font-size: clamp(23px, 2vw, 28px);
+    letter-spacing: -.045em;
+}
+.finance-page .finance-title-line .subtitle {
+    max-width: 620px;
+    line-height: 1.55;
+}
+.finance-page .finance-header-actions {
+    display: flex;
+    align-items: flex-end;
+    flex-direction: column;
+    gap: 5px;
+}
+.finance-page .finance-workspace-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 32px;
+    padding: 0 11px;
+    border: 1px solid #ccebdd;
+    border-radius: 999px;
+    background: #effaf4;
+    color: #087b58;
+    font-size: 11px;
+    font-weight: 750;
+    letter-spacing: .01em;
+}
+.finance-page .finance-workspace-hint {
+    color: #8792a2;
+    font-size: 10px;
+    font-weight: 550;
+}
+.finance-page .finance-toolbar {
+    position: sticky;
+    top: 76px;
+    z-index: 12;
+    padding: 8px 10px;
+    gap: 10px;
+    border-radius: 14px;
+    box-shadow: 0 5px 18px rgba(20, 35, 59, .045);
+}
+.finance-page .finance-toolbar .tabs {
+    gap: 3px;
+}
+.finance-page .finance-toolbar .tabs a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 38px;
+    padding: 0 13px;
+    border-bottom: 2px solid transparent;
+    border-radius: 8px 8px 0 0;
+    color: #718096;
+    font-size: 12px;
+    font-weight: 650;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: color .16s ease, background .16s ease, border-color .16s ease;
+}
+.finance-page .finance-toolbar .tabs a:hover {
+    color: #087b58;
+    background: #f5fbf8;
+}
+.finance-page .finance-toolbar .tabs a.active {
+    color: #087b58;
+    border-bottom-color: #079b6b;
+    background: #f1faf5;
+}
+.finance-page .finance-toolbar select {
+    min-width: 205px;
+    background-color: #fff;
+}
+.finance-page .kpi-grid {
+    gap: 12px;
+}
+.finance-page .kpi {
+    min-height: 126px;
+    padding: 17px 18px;
+    transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+.finance-page .kpi:hover {
+    border-color: #d3e9de;
+    box-shadow: 0 8px 22px rgba(15, 45, 35, .055);
+    transform: translateY(-1px);
+}
+.finance-page .panel {
+    padding: 18px;
+}
+.finance-page .panel-heading {
+    margin-bottom: 12px;
+}
+.finance-page .table-wrap {
+    border: 1px solid #edf0f4;
+    border-radius: 10px;
+}
+.finance-page table th:first-child,
+.finance-page table td:first-child {
+    padding-left: 14px;
+}
+.finance-page table tbody tr:last-child td {
+    border-bottom: 0;
+}
+@media (max-width: 760px) {
+    .finance-page .finance-header-actions {
+        align-items: flex-start;
+        width: 100%;
+    }
+    .finance-page .finance-toolbar {
+        position: static;
+    }
+    .finance-page .finance-toolbar .tabs {
+        overflow-x: auto;
+        scrollbar-width: thin;
+    }
+    .finance-page .finance-toolbar .tabs a {
+        flex: 0 0 auto;
+    }
+}
+
+/* Finance dialogs are portalled to body, exactly like the Orders dialogs.
+   Keep selectors unscoped by page ancestry so the full-viewport shell can render. */
+.modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 5000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100vw;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: 18px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: rgba(7, 16, 31, .62);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    animation: finance-overlay-in .18s ease-out;
+}
+.modal.finance-dialog {
+    width: min(980px, 100%);
+    max-width: 100%;
+    max-height: min(90dvh, 940px);
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid #e2e8f0;
+    border-radius: 22px;
+    background: #fff;
+    color: #172033;
+    box-shadow: 0 30px 100px rgba(2, 8, 23, .30);
+    animation: finance-modal-in .2s cubic-bezier(.2,.75,.25,1);
+}
+.modal.finance-dialog.wide { width: min(1220px, 100%); }
+.finance-dialog-head {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex: 0 0 auto;
+    padding: 22px 28px 20px;
+    border-bottom: 1px solid #e8edf4;
+    background: linear-gradient(125deg, #f4faf7 0%, #fff 65%);
+}
+.finance-dialog-head > div { flex: 1; min-width: 0; }
+.finance-dialog-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 54px;
+    width: 54px;
+    height: 54px;
+    border: 1px solid #d7f0e4;
+    border-radius: 17px;
+    background: #edfaf3;
+    color: #079b6b;
+}
+.finance-dialog-eyebrow {
+    margin: 0 0 4px !important;
+    color: #079669 !important;
+    font-size: 9px !important;
+    font-weight: 850 !important;
+    letter-spacing: .14em;
+}
+.finance-dialog-head h2 {
+    margin: 0;
+    color: #172033;
+    font-size: 24px;
+    line-height: 1.2;
+    font-weight: 780;
+    letter-spacing: -.04em;
+}
+.finance-dialog-head p:not(.finance-dialog-eyebrow) {
+    margin: 5px 0 0;
+    max-width: 680px;
+    color: #7b8798;
+    font-size: 12px;
+    line-height: 1.55;
+}
+.finance-dialog-head .close {
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+}
+.modal.finance-dialog .modal-body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 15px;
+    min-height: 0;
+    overflow: auto;
+    padding: 22px 28px 24px;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+}
+.modal.finance-dialog .modal-body > * { margin: 0 !important; }
+.modal.finance-dialog .modal-body label {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    color: #475467;
+    font-size: 12px;
+    font-weight: 650;
+}
+.modal.finance-dialog .modal-body input,
+.modal.finance-dialog .modal-body select,
+.modal.finance-dialog .modal-body textarea {
+    min-height: 46px;
+    border: 1px solid #dce3eb;
+    border-radius: 11px;
+    padding: 11px 13px;
+    background: #fff;
+    color: #172033;
+    font-size: 13px;
+}
+.modal.finance-dialog .modal-body textarea { min-height: 104px; }
+.modal.finance-dialog .modal-body input:focus,
+.modal.finance-dialog .modal-body select:focus,
+.modal.finance-dialog .modal-body textarea:focus {
+    border-color: #079b6b;
+    box-shadow: 0 0 0 3px rgba(7, 155, 107, .12);
+}
+.finance-dialog-footer {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 16px 28px max(18px, env(safe-area-inset-bottom));
+    border-top: 1px solid #e8edf4;
+    background: rgba(255,255,255,.98);
+}
+.finance-dialog-footer .btn {
+    min-width: 112px;
+    min-height: 44px;
+    padding: 11px 17px;
+    border-radius: 11px;
+    font-size: 13px;
+    font-weight: 750;
+}
+.finance-dialog-footer .btn-primary {
+    background: #079b6b;
+    border-color: #079b6b;
+    box-shadow: 0 5px 14px rgba(7,155,107,.14);
+}
+@media (max-width: 760px) {
+    .modal-backdrop {
+        align-items: flex-end;
+        padding: 8px;
+    }
+    .modal.finance-dialog,
+    .modal.finance-dialog.wide {
+        width: 100%;
+        max-height: 94dvh;
+        border-radius: 19px 19px 12px 12px;
+    }
+    .finance-dialog-head { gap: 11px; padding: 17px 18px 15px; }
+    .finance-dialog-icon { flex-basis: 43px; width: 43px; height: 43px; border-radius: 13px; }
+    .finance-dialog-head h2 { font-size: 18px; }
+    .finance-dialog-head p:not(.finance-dialog-eyebrow) { font-size: 11px; }
+    .modal.finance-dialog .modal-body { padding: 16px 18px 18px; gap: 12px; }
+    .finance-dialog-footer { padding: 13px 18px max(15px, env(safe-area-inset-bottom)); }
+    .finance-dialog-footer .btn { flex: 1 1 0; min-width: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .modal-backdrop, .modal.finance-dialog { animation: none; }
+}
+
+
+
+/* Controlled Accounting — governance workspace */
+.finance-page .controlled-workspace {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+}
+.finance-page .controlled-hero {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 19px 21px;
+    border: 1px solid #dceee5;
+    border-radius: 16px;
+    background: linear-gradient(112deg, #f1faf5 0%, #ffffff 62%);
+}
+.finance-page .controlled-hero-copy,
+.finance-page .controlled-section-title {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    min-width: 0;
+}
+.finance-page .controlled-hero-icon {
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    flex: 0 0 48px;
+    border: 1px solid #ccebdd;
+    border-radius: 15px;
+    background: #e7f8ef;
+    color: #079669;
+}
+.finance-page .controlled-eyebrow {
+    margin: 0 0 3px;
+    color: #079669;
+    font-size: 9px;
+    font-weight: 850;
+    letter-spacing: .14em;
+}
+.finance-page .controlled-hero h2 {
+    margin: 0;
+    color: #172033;
+    font-size: 19px;
+    font-weight: 780;
+    letter-spacing: -.035em;
+}
+.finance-page .controlled-hero-copy > div > p:last-child {
+    max-width: 650px;
+    margin: 4px 0 0;
+    color: #748094;
+    font-size: 12px;
+    line-height: 1.5;
+}
+.finance-page .controlled-hero-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex: 0 0 auto;
+}
+.finance-page .controlled-hero-actions .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 39px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    font-size: 12px;
+    font-weight: 720;
+}
+.finance-page .controlled-hero-actions .btn-primary {
+    background: #079b6b;
+    border-color: #079b6b;
+}
+.finance-page .controlled-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+}
+.finance-page .controlled-metric {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+    padding: 13px 14px;
+    border: 1px solid #e6ebf1;
+    border-radius: 13px;
+    background: #fff;
+    box-shadow: 0 2px 8px rgba(20,35,59,.025);
+}
+.finance-page .controlled-metric-icon {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+    border-radius: 11px;
+}
+.finance-page .metric-total { color: #4767a8; background: #eef3ff; }
+.finance-page .metric-pending { color: #b7791f; background: #fff7e8; }
+.finance-page .metric-approved { color: #087e62; background: #e9f8f1; }
+.finance-page .metric-posted { color: #3874a7; background: #edf6ff; }
+.finance-page .controlled-metric small {
+    display: block;
+    overflow: hidden;
+    color: #7b8798;
+    font-size: 10px;
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.finance-page .controlled-metric strong {
+    display: block;
+    margin-top: 3px;
+    color: #172033;
+    font-size: 21px;
+    line-height: 1.1;
+    font-weight: 780;
+    letter-spacing: -.035em;
+}
+.finance-page .controlled-section {
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid #e5eaf1;
+    border-radius: 15px;
+    background: #fff;
+    box-shadow: 0 2px 8px rgba(20,35,59,.025);
+}
+.finance-page .controlled-section-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 13px;
+}
+.finance-page .controlled-section-icon {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+    border: 1px solid #dceee5;
+    border-radius: 12px;
+    background: #f0faf5;
+    color: #079669;
+}
+.finance-page .controlled-section-icon.adjustment {
+    border-color: #e2e9f6;
+    background: #f2f6fd;
+    color: #5474a8;
+}
+.finance-page .controlled-section-title h3 {
+    margin: 0;
+    color: #1d2939;
+    font-size: 14px;
+    font-weight: 760;
+    letter-spacing: -.02em;
+}
+.finance-page .controlled-section-title p {
+    margin: 3px 0 0;
+    color: #8490a0;
+    font-size: 11px;
+}
+.finance-page .controlled-count {
+    flex: 0 0 auto;
+    padding: 5px 9px;
+    border: 1px solid #e7ebf1;
+    border-radius: 20px;
+    background: #f8fafc;
+    color: #64748b;
+    font-size: 10px;
+    font-weight: 700;
+}
+.finance-page .controlled-table-wrap {
+    overflow: auto;
+    border: 1px solid #e9edf3;
+    border-radius: 11px;
+    scrollbar-width: thin;
+}
+.finance-page .controlled-table-wrap table { min-width: 760px; white-space: nowrap; }
+.finance-page .controlled-table-wrap th {
+    padding: 10px 12px;
+    border-bottom: 1px solid #e9edf3;
+    background: #f7f9fc;
+    color: #748094;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: .07em;
+}
+.finance-page .controlled-table-wrap td {
+    padding: 11px 12px;
+    border-bottom: 1px solid #f0f2f6;
+    color: #536174;
+    font-size: 11px;
+}
+.finance-page .controlled-table-wrap tbody tr:last-child td { border-bottom: 0; }
+.finance-page .controlled-table-wrap tbody tr:hover:not(:has(.controlled-empty)) { background: #fbfdfc; }
+.finance-page .controlled-reference { color: #26364b; font-size: 11px; font-weight: 750; }
+.finance-page .controlled-location { display: inline-flex; align-items: center; gap: 5px; color: #536174; }
+.finance-page .controlled-description { max-width: 250px; overflow: hidden; text-overflow: ellipsis; }
+.finance-page .controlled-status {
+    display: inline-flex;
+    align-items: center;
+    min-height: 22px;
+    padding: 3px 8px;
+    border: 1px solid transparent;
+    border-radius: 20px;
+    font-size: 9px;
+    font-weight: 800;
+    text-transform: capitalize;
+}
+.finance-page .controlled-status.submitted { color: #98600a; border-color: #f4dfb7; background: #fff7e8; }
+.finance-page .controlled-status.approved { color: #087e62; border-color: #ccebdd; background: #eaf8f1; }
+.finance-page .controlled-status.posted { color: #245c92; border-color: #d4e5f6; background: #eff6fd; }
+.finance-page .controlled-status.rejected { color: #b42318; border-color: #f5d0ce; background: #fff1f0; }
+.finance-page .controlled-row-actions { display: flex; align-items: center; gap: 5px; }
+.finance-page .controlled-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 27px;
+    padding: 4px 8px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: #f2faf6;
+    color: #087e62;
+    font-size: 10px;
+    font-weight: 750;
+    cursor: pointer;
+}
+.finance-page .controlled-action.reject { border-color: #f4dfdf; background: #fff7f6; color: #b42318; }
+.finance-page .controlled-action.post { border-color: #dce8f7; background: #f2f7fd; color: #285e97; }
+.finance-page .controlled-action:disabled { opacity: .5; cursor: not-allowed; }
+.finance-page .controlled-no-action { color: #a0a8b5; }
+.finance-page .controlled-empty {
+    display: flex;
+    align-items: center;
+    flex-direction: column;
+    gap: 5px;
+    padding: 25px 12px 27px;
+    text-align: center;
+}
+.finance-page .controlled-empty > span {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    margin-bottom: 3px;
+    border-radius: 12px;
+    background: #f2f6f8;
+    color: #8290a1;
+}
+.finance-page .controlled-empty strong { color: #344054; font-size: 12px; }
+.finance-page .controlled-empty small { color: #8994a3; font-size: 10px; }
+.finance-page .controlled-empty-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 7px;
+    border: 0;
+    background: transparent;
+    color: #07865f;
+    font-size: 11px;
+    font-weight: 750;
+    cursor: pointer;
+}
+@media (max-width: 980px) {
+    .finance-page .controlled-hero { align-items: flex-start; flex-direction: column; }
+    .finance-page .controlled-hero-actions { justify-content: flex-start; width: 100%; }
+    .finance-page .controlled-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+    .finance-page .controlled-hero { padding: 15px; }
+    .finance-page .controlled-hero-copy { align-items: flex-start; }
+    .finance-page .controlled-hero-icon { width: 40px; height: 40px; flex-basis: 40px; }
+    .finance-page .controlled-hero-actions { display: grid; grid-template-columns: 1fr; }
+    .finance-page .controlled-hero-actions .btn { width: 100%; }
+    .finance-page .controlled-metrics { gap: 8px; }
+    .finance-page .controlled-metric { gap: 8px; padding: 10px; }
+    .finance-page .controlled-metric-icon { width: 31px; height: 31px; flex-basis: 31px; }
+    .finance-page .controlled-metric small { white-space: normal; line-height: 1.25; }
+    .finance-page .controlled-metric strong { font-size: 18px; }
+    .finance-page .controlled-section { padding: 12px; }
+    .finance-page .controlled-section-heading { align-items: flex-start; }
+    .finance-page .controlled-section-title { align-items: flex-start; gap: 9px; }
+    .finance-page .controlled-section-title p { max-width: 230px; line-height: 1.4; }
+}
+
 </style>

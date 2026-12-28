@@ -506,8 +506,61 @@ Route::prefix('backend')->middleware('auth')->group(function () {
         return Inertia::render('Finance/Index', [
             'userName' => $user->name,
             'userEmail' => $user->email,
+            'initialTab' => 'overview',
         ]);
     })->name('finance.index');
+
+    Route::get('/finance/transactions', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.finance.transactions.view'), 403);
+
+        return Inertia::render('Finance/Index', [
+            'userName' => $user->name,
+            'userEmail' => $user->email,
+            'initialTab' => 'transactions',
+        ]);
+    })->name('finance.transactions');
+
+    Route::get('/finance/accounts', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.finance.view'), 403);
+
+        return Inertia::render('Finance/Index', [
+            'userName' => $user->name,
+            'userEmail' => $user->email,
+            'initialTab' => 'accounts',
+        ]);
+    })->name('finance.accounts');
+
+    Route::get('/finance/journals', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.finance.journals.view'), 403);
+
+        return Inertia::render('Finance/Index', [
+            'userName' => $user->name,
+            'userEmail' => $user->email,
+            'initialTab' => 'journals',
+        ]);
+    })->name('finance.journals');
+
+    Route::get('/finance/controlled-accounting', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless(
+            $user->can('system.finance.opening_balances.view') ||
+            $user->can('system.finance.company_adjustments.view'),
+            403,
+        );
+
+        return Inertia::render('Finance/Index', [
+            'userName' => $user->name,
+            'userEmail' => $user->email,
+            'initialTab' => 'controlled',
+        ]);
+    })->name('finance.controlled-accounting');
 
     Route::get('/finance/statements', function () {
         $user = request()->user();
