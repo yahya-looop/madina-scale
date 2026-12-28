@@ -437,6 +437,20 @@ class SystemAuthorizationSeeder extends Seeder
             ],
 
             [
+                'name' => 'Sales Tax Rates',
+                'slug' => 'sales-tax',
+                'description' => 'Sales tax rate configuration, tax calculations and tax reporting.',
+                'icon' => 'receipt-tax',
+                'sort_order' => 37,
+                'permissions' => [
+                    ['name' => 'View Sales Tax', 'slug' => 'system.sales_tax.view', 'description' => 'View sales tax dashboard and current tax configuration.'],
+                    ['name' => 'Manage Sales Tax Rates', 'slug' => 'system.sales.tax.manage', 'description' => 'Create, update and archive sales tax rates and category mappings.'],
+                    ['name' => 'Calculate Sales Tax', 'slug' => 'system.sales_tax.calculate', 'description' => 'Use the sales tax calculator to preview inclusive and exclusive tax amounts.'],
+                    ['name' => 'View Sales Tax Reports', 'slug' => 'system.sales_tax.reports.view', 'description' => 'View tax collected, taxable sales and rate-level sales tax reports.'],
+                ],
+            ],
+
+            [
 
                 'name' => 'Customers',
 

@@ -43,6 +43,7 @@ use App\Http\Controllers\ProductVariantController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\SalesOrderController;
+use App\Http\Controllers\SalesTaxController;
 use App\Http\Controllers\SalesCrmWorkspaceController;
 use App\Http\Controllers\SalesReturnController;
 use App\Http\Controllers\SettingsController;
@@ -320,6 +321,15 @@ Route::middleware(['web', 'auth'])->group(function () {
         ->middleware('permission:system.payments.update');
     Route::post('/payments/storefront-gateway/refunds/{refund}/resolve', [StorefrontGatewayRefundController::class, 'resolve'])
         ->middleware('permission:system.payments.update');
+
+    Route::get('/sales-tax/overview', [SalesTaxController::class, 'overview'])->middleware('permission:system.sales_tax.view');
+    Route::get('/sales-tax/rates', [SalesTaxController::class, 'rates'])->middleware('permission:system.sales_tax.view');
+    Route::post('/sales-tax/rates', [SalesTaxController::class, 'storeRate'])->middleware('permission:system.sales.tax.manage');
+    Route::put('/sales-tax/rates/{salesTaxRate}', [SalesTaxController::class, 'updateRate'])->middleware('permission:system.sales.tax.manage');
+    Route::post('/sales-tax/rates/{salesTaxRate}/archive', [SalesTaxController::class, 'archiveRate'])->middleware('permission:system.sales.tax.manage');
+    Route::delete('/sales-tax/rates/{salesTaxRate}', [SalesTaxController::class, 'destroyRate'])->middleware('permission:system.sales.tax.manage');
+    Route::post('/sales-tax/calculate', [SalesTaxController::class, 'calculate'])->middleware('permission:system.sales_tax.calculate');
+    Route::get('/sales-tax/reports', [SalesTaxController::class, 'reports'])->middleware('permission:system.sales_tax.reports.view');
 
     Route::get('/finance/overview', [FinanceController::class, 'overview'])->middleware('permission:system.finance.view');
     Route::get('/finance/statements', [FinancialStatementController::class, 'index'])->middleware('permission:system.finance.view');

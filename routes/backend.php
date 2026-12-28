@@ -498,6 +498,64 @@ Route::prefix('backend')->middleware('auth')->group(function () {
         ]);
     })->name('procurement.index');
 
+    /*
+    |--------------------------------------------------------------------------
+    | Sales Tax Rates Pages
+    |--------------------------------------------------------------------------
+    |
+    | Page routes render the SalesTax workspace. Data mutations and reads
+    | remain on the existing /api/v1/backend/sales-tax API endpoints.
+    |
+    */
+
+    Route::get('/sales-tax', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.sales_tax.view'), 403);
+
+        return Inertia::render('SalesTax/Index', [
+            'userName' => $user->name,
+            'userEmail' => $user->email,
+            'initialTab' => 'overview',
+        ]);
+    })->name('sales-tax.index');
+
+    Route::get('/sales-tax/rates', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.sales_tax.view'), 403);
+
+        return Inertia::render('SalesTax/Index', [
+            'userName' => $user->name,
+            'userEmail' => $user->email,
+            'initialTab' => 'rates',
+        ]);
+    })->name('sales-tax.rates');
+
+    Route::get('/sales-tax/calculator', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.sales_tax.calculate'), 403);
+
+        return Inertia::render('SalesTax/Index', [
+            'userName' => $user->name,
+            'userEmail' => $user->email,
+            'initialTab' => 'calculator',
+        ]);
+    })->name('sales-tax.calculator');
+
+    Route::get('/sales-tax/reports', function () {
+        $user = request()->user();
+        abort_unless($user !== null, 401);
+        abort_unless($user->can('system.sales_tax.reports.view'), 403);
+
+        return Inertia::render('SalesTax/Index', [
+            'userName' => $user->name,
+            'userEmail' => $user->email,
+            'initialTab' => 'reports',
+        ]);
+    })->name('sales-tax.reports');
+
     Route::get('/finance', function () {
         $user = request()->user();
         abort_unless($user !== null, 401);

@@ -254,6 +254,20 @@ export const primaryNavigation: NavigationItem[] = [
     },
 
     {
+        label: 'Sales Tax Rates',
+        href: '/backend/sales-tax',
+        icon: 'receipt-tax',
+        expandable: true,
+        permission: 'system.sales_tax.view',
+        children: [
+            { label: 'Tax Overview', href: '/backend/sales-tax', icon: 'chart-bar', permission: 'system.sales_tax.view' },
+            { label: 'Tax Rates', href: '/backend/sales-tax/rates', icon: 'chart-dots', permission: 'system.sales_tax.view' },
+            { label: 'Tax Calculator', href: '/backend/sales-tax/calculator', icon: 'chart-infographic', permission: 'system.sales_tax.calculate' },
+            { label: 'Tax Reports', href: '/backend/sales-tax/reports', icon: 'file-chart', permission: 'system.sales_tax.reports.view' },
+        ],
+    },
+
+    {
         label: 'Procurement & Suppliers',
         icon: 'shopping-bag',
         expandable: true,

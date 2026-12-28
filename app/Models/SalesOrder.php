@@ -115,6 +115,12 @@ class SalesOrder extends Model
         return $this->hasMany(SalesOrderItem::class, 'sales_order_id');
     }
 
+    /** @return HasMany<SalesOrderTaxLine, $this> */
+    public function taxLines(): HasMany
+    {
+        return $this->hasMany(SalesOrderTaxLine::class, 'sales_order_id');
+    }
+
 
 
     /** @return HasMany<StorefrontPaymentAttempt, $this> */

@@ -11,9 +11,20 @@ type CartItem = {
   quantity: number
   line_total: number
 }
-type CartPayload = { items: CartItem[]; subtotal: number; item_count: number }
+type CartPayload = {
+  items: CartItem[]
+  subtotal: number
+  tax_total: number
+  tax_exclusive_total: number
+  tax_inclusive_total: number
+  grand_total: number
+  item_count: number
+}
 
-const emptyCart = (): CartPayload => ({ items: [], subtotal: 0, item_count: 0 })
+const emptyCart = (): CartPayload => ({
+  items: [], subtotal: 0, tax_total: 0, tax_exclusive_total: 0,
+  tax_inclusive_total: 0, grand_total: 0, item_count: 0,
+})
 const state = ref<CartPayload>(emptyCart())
 const loading = ref(false)
 const error = ref('')

@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\FeatureFlagService;
 use App\Services\PricingEngine;
 use App\Services\StorefrontInventoryAvailability;
+use App\Services\SalesTaxCalculator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -91,18 +92,31 @@ class CartController extends Controller
     private function resolvedCart(Request $request): array
     {
         $cart = $request->session()->get('storefront_cart', []);
-        if (! is_array($cart) || $cart === []) return ['items' => [], 'subtotal' => 0.0, 'item_count' => 0];
+        if (! is_array($cart) || $cart === []) {
+            return [
+                'items' => [], 'subtotal' => 0.0, 'tax_total' => 0.0,
+                'tax_exclusive_total' => 0.0, 'tax_inclusive_total' => 0.0,
+                'grand_total' => 0.0, 'item_count' => 0,
+            ];
+        }
         $cart = array_slice($cart, 0, 100, true);
-        $variants = ProductVariant::query()->with(['product.primaryMedia'])
+        $variants = ProductVariant::query()->with(['product.primaryMedia', 'product.category'])
             ->whereIn('id', array_keys($cart))->where('status', 'active')->get()->keyBy('id');
         $availability = $this->inventoryAvailability->forVariants($variants->values());
         $items = [];
+        $taxInputs = [];
         foreach ($cart as $id => $quantity) {
             $variant = $variants[(int) $id] ?? null;
             if (! $variant || $variant->product->status !== 'active' || $variant->product->visibility !== 'visible') continue;
             $price = (float) (app(PricingEngine::class)->flashSalePriceForVariant($variant->id) ?? $variant->effectiveSellingPrice());
             $qty = min(99, max(1, (int) $quantity));
             $media = $variant->product->primaryMedia;
+            $lineTotal = number_format(round($price * $qty, 2), 2, '.', '');
+            $taxInputs[] = [
+                'category_id' => $variant->product->category_id,
+                'amount' => $lineTotal,
+                'product_name' => $variant->product->name,
+            ];
             $items[] = [
                 'variant_id' => $variant->id,
                 'product_name' => $variant->product->name,
@@ -114,12 +128,19 @@ class CartController extends Controller
                 'quantity' => $qty,
                 'stock_status' => $availability[$variant->id]['stock_status'] ?? 'untracked',
                 'in_stock' => $availability[$variant->id]['in_stock'] ?? null,
-                'line_total' => round($price * $qty, 2),
+                'line_total' => (float) $lineTotal,
             ];
         }
+        $subtotal = number_format(array_sum(array_column($items, 'line_total')), 2, '.', '');
+        $taxPreview = app(SalesTaxCalculator::class)->previewCart($taxInputs, now()->toDateString());
+
         return [
             'items' => $items,
-            'subtotal' => round(array_sum(array_column($items, 'line_total')), 2),
+            'subtotal' => (float) $subtotal,
+            'tax_total' => (float) $taxPreview['tax_total'],
+            'tax_exclusive_total' => (float) $taxPreview['tax_exclusive_total'],
+            'tax_inclusive_total' => (float) $taxPreview['tax_inclusive_total'],
+            'grand_total' => (float) $taxPreview['grand_total'],
             'item_count' => array_sum(array_column($items, 'quantity')),
         ];
     }

@@ -20,6 +20,10 @@ const cart = computed(() => {
     ...(value && typeof value === 'object' ? value : {}),
     items: Array.isArray(value?.items) ? value.items : [],
     subtotal: Number(value?.subtotal || 0),
+    tax_total: Number(value?.tax_total || 0),
+    tax_exclusive_total: Number(value?.tax_exclusive_total || 0),
+    tax_inclusive_total: Number(value?.tax_inclusive_total || 0),
+    grand_total: Number(value?.grand_total ?? value?.subtotal ?? 0),
     item_count: Number(value?.item_count || 0),
   }
 })
@@ -63,7 +67,7 @@ const {
   district: form.district,
   area: form.area,
 }), () => paymentMethod.value)
-const payableTotal = computed(() => Number(cart.value.subtotal || 0) + deliveryCharge.value)
+const payableTotal = computed(() => Number(cart.value.grand_total ?? cart.value.subtotal ?? 0) + deliveryCharge.value)
 const submitting = ref(false)
 const message = ref('')
 const fieldErrors = ref<Record<string, string[]>>({})
@@ -675,7 +679,7 @@ async function placeOrder() {
             <div class="max-h-[390px] space-y-4 overflow-y-auto p-5 sm:px-6">
               <article v-for="item in cart.items" :key="item.variant_id" class="flex gap-3"><NuxtLink :to="`/products/${item.product_slug}`" class="size-[68px] shrink-0 overflow-hidden rounded-xl border border-slate-100 bg-slate-50"><StorefrontImage :src="item.image_url" :alt="item.product_name" kind="product" label="Checkout Product Image" dimensions="160 × 160 px" ratio="1 / 1" :width="160" :height="160" /></NuxtLink><div class="min-w-0 flex-1"><NuxtLink :to="`/products/${item.product_slug}`" class="line-clamp-2 text-sm font-bold leading-5 text-slate-900 hover:text-emerald-800">{{ item.product_name }}</NuxtLink><p class="mt-1 line-clamp-1 text-xs text-slate-500">{{ item.variant_name }}</p><div class="mt-2 flex items-center justify-between gap-2"><span class="text-xs font-medium text-slate-500">Qty: {{ item.quantity }}</span><strong class="text-sm tabular-nums text-slate-900">{{ money(item.line_total) }}</strong></div></div></article>
             </div>
-            <div class="space-y-3 border-t border-slate-100 px-5 py-5 sm:px-6"><div class="flex justify-between gap-3 text-sm"><span class="text-slate-600">Items subtotal</span><strong class="tabular-nums text-slate-900">{{ money(cart.subtotal) }}</strong></div><div class="flex justify-between gap-3 text-sm"><span class="text-slate-600">Delivery · {{ selectedCourier?.name || 'Recommended' }}</span><strong class="tabular-nums text-slate-900">{{ money(deliveryCharge) }}</strong></div><div class="border-t border-dashed border-slate-200 pt-4"><div class="flex items-end justify-between gap-3"><span class="font-extrabold text-slate-950">Total payable</span><strong class="text-2xl font-black tracking-tight tabular-nums text-slate-950">{{ money(payableTotal) }}</strong></div><p class="mt-2 text-[11px] leading-5 text-slate-500">Delivery amount is calculated by the backend using the active rate rules configured in Admin. Live courier API pricing is not implied.</p></div></div>
+            <div class="space-y-3 border-t border-slate-100 px-5 py-5 sm:px-6"><div class="flex justify-between gap-3 text-sm"><span class="text-slate-600">Items subtotal</span><strong class="tabular-nums text-slate-900">{{ money(cart.subtotal) }}</strong></div><div class="flex justify-between gap-3 text-sm"><span class="text-slate-600">Sales tax</span><strong class="tabular-nums text-slate-900">{{ money(cart.tax_total) }}</strong></div><div class="flex justify-between gap-3 text-sm"><span class="text-slate-600">Delivery · {{ selectedCourier?.name || 'Recommended' }}</span><strong class="tabular-nums text-slate-900">{{ money(deliveryCharge) }}</strong></div><div class="border-t border-dashed border-slate-200 pt-4"><div class="flex items-end justify-between gap-3"><span class="font-extrabold text-slate-950">Total payable</span><strong class="text-2xl font-black tracking-tight tabular-nums text-slate-950">{{ money(payableTotal) }}</strong></div><p class="mt-2 text-[11px] leading-5 text-slate-500">Sales tax is previewed from active Admin rules and recalculated when the order is placed. Delivery is calculated by the backend using configured courier rate rules.</p></div></div>
           </section>
           <section class="rounded-3xl border border-emerald-100 bg-emerald-50/70 p-5"><div class="flex gap-3"><span class="grid size-10 shrink-0 place-items-center rounded-xl bg-white text-emerald-800"><UiIcon name="headset" :size="19" /></span><div><h3 class="text-sm font-extrabold text-slate-950">Order support</h3><p class="mt-1 text-xs leading-5 text-slate-600">Need help before placing your order? Our team is ready to assist.</p><NuxtLink to="/pages/contact" class="mt-2 inline-flex text-xs font-extrabold text-emerald-800 hover:underline">Contact MADINA →</NuxtLink></div></div></section>
           <NuxtLink to="/cart" class="flex min-h-11 items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700 transition hover:border-emerald-700 hover:text-emerald-800">Review or edit cart</NuxtLink>

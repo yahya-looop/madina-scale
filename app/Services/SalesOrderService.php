@@ -28,6 +28,7 @@ class SalesOrderService
         private readonly CommercialPricingService $commercialPricing,
         private readonly B2BCreditService $b2bCredit,
         private readonly FinancialLedgerService $ledger,
+        private readonly SalesTaxCalculator $salesTax,
     ) {}
 
     /** Resolve the actual inventory owner used by this location for an order line. */
@@ -216,9 +217,23 @@ class SalesOrderService
             if (bccomp($discountTotal, '0.00', 2) < 0 || bccomp($discountTotal, $subtotal, 2) > 0) {
                 throw ValidationException::withMessages(['discount_total' => 'Discount must be between BDT 0.00 and the order subtotal.']);
             }
+            $taxResult = $preserveQuotePricing
+                ? ['tax_total' => '0.00', 'tax_exclusive_total' => '0.00', 'tax_inclusive_total' => '0.00', 'lines' => []]
+                : $this->salesTax->calculateOrder(
+                    $order,
+                    $order->items()->with('variant.product.category')->orderBy('id')->get(),
+                    bcadd((string) $promotionResult['order_discount'], $manualDiscount, 2),
+                    now()->toDateString(),
+                );
+
             $order->subtotal = $subtotal;
             $order->discount_total = $discountTotal;
-            $order->grand_total = bcsub($subtotal, $discountTotal, 2);
+            $order->tax_total = $taxResult['tax_total'];
+            $order->grand_total = bcadd(
+                bcsub($subtotal, $discountTotal, 2),
+                $taxResult['tax_exclusive_total'],
+                2,
+            );
             $order->promotion_id = $promotionResult['promotion_id'];
             $order->promotion_code = $promotionResult['promotion_code'];
             $order->pricing_snapshot = [
@@ -229,6 +244,10 @@ class SalesOrderService
                 'promotion_discount' => $promotionResult['discount_total'],
                 'manual_discount' => $manualDiscount,
                 'total_discount' => $discountTotal,
+                'tax_total' => $taxResult['tax_total'],
+                'tax_exclusive_total' => $taxResult['tax_exclusive_total'],
+                'tax_inclusive_total' => $taxResult['tax_inclusive_total'],
+                'tax_lines' => $taxResult['lines'],
                 'calculated_at' => now()->toIso8601String(),
             ];
             if ($b2bAccount && ! $preserveQuotePricing) {
@@ -800,9 +819,22 @@ class SalesOrderService
             }
         }
 
+        if (array_key_exists('tax_lines', $snapshot)) {
+            $snapshotTaxTotal = '0.00';
+            foreach (($snapshot['tax_lines'] ?? []) as $taxLine) {
+                $snapshotTaxTotal = bcadd($snapshotTaxTotal, number_format((float) ($taxLine['tax_amount'] ?? 0), 2, '.', ''), 2);
+            }
+            if (bccomp($snapshotTaxTotal, (string) $order->tax_total, 2) !== 0) {
+                throw ValidationException::withMessages(['pricing' => 'Saved sales tax lines do not reconcile with the order tax total.']);
+            }
+        }
+
+        $taxExclusive = array_key_exists('tax_exclusive_total', $snapshot)
+            ? number_format((float) $snapshot['tax_exclusive_total'], 2, '.', '')
+            : (string) $order->tax_total;
         $expectedGrand = bcadd(
             bcsub((string) $order->subtotal, (string) $order->discount_total, 2),
-            (string) $order->tax_total,
+            $taxExclusive,
             2
         );
         $expectedGrand = bcadd($expectedGrand, (string) ($order->delivery_charge ?? '0.00'), 2);

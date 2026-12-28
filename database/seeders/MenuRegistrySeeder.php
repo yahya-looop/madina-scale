@@ -53,6 +53,12 @@ class MenuRegistrySeeder extends Seeder
                 ['label' => 'Controlled Accounting', 'route' => '/backend/finance/controlled-accounting', 'icon' => 'shield-check', 'permission' => 'system.finance.view', 'module' => 'finance'],
                 ['label' => 'Financial Statements & Periods', 'route' => '/backend/finance/statements', 'icon' => 'file-chart', 'permission' => 'system.finance.view', 'module' => 'finance'],
             ]],
+            ['label' => 'Sales Tax Rates', 'route' => '/backend/sales-tax', 'icon' => 'receipt-tax', 'permission' => 'system.sales_tax.view', 'module' => 'sales-tax', 'children' => [
+                ['label' => 'Tax Overview', 'route' => '/backend/sales-tax', 'icon' => 'chart-bar', 'permission' => 'system.sales_tax.view', 'module' => 'sales-tax'],
+                ['label' => 'Tax Rates', 'route' => '/backend/sales-tax/rates', 'icon' => 'chart-dots', 'permission' => 'system.sales_tax.view', 'module' => 'sales-tax'],
+                ['label' => 'Tax Calculator', 'route' => '/backend/sales-tax/calculator', 'icon' => 'chart-infographic', 'permission' => 'system.sales_tax.calculate', 'module' => 'sales-tax'],
+                ['label' => 'Tax Reports', 'route' => '/backend/sales-tax/reports', 'icon' => 'file-chart', 'permission' => 'system.sales_tax.reports.view', 'module' => 'sales-tax'],
+            ]],
             ['label' => 'Procurement & Suppliers', 'icon' => 'shopping-bag', 'module' => 'procurement', 'children' => [
                 ['label' => 'Procurement Overview', 'route' => '/backend/procurement', 'icon' => 'inbox-off', 'permission' => 'system.procurement.view', 'module' => 'procurement'],
             ]],
@@ -103,6 +109,15 @@ class MenuRegistrySeeder extends Seeder
         foreach ($definitions as $index => $definition) {
             $parentKey = str_replace('-', '.', $definition['module']);
             $parent = MenuItem::query()->firstOrNew(['key' => $parentKey]);
+            if (! $parent->exists && $definition['label'] === 'Sales Tax Rates') {
+                // Reuse the existing system menu entry if an earlier database-only
+                // registration used a different key, rather than creating a duplicate.
+                $parent = MenuItem::query()
+                    ->where('label', 'Sales Tax Rates')
+                    ->whereNull('parent_id')
+                    ->where('is_system', true)
+                    ->first() ?? $parent;
+            }
             if (! $parent->exists) {
                 $parent->fill([
                     'label' => $definition['label'],
@@ -111,6 +126,9 @@ class MenuRegistrySeeder extends Seeder
                     'sort_order' => ($index + 1) * 10,
                     'is_visible' => true,
                 ]);
+            }
+            if ($definition['label'] === 'Sales Tax Rates') {
+                $parent->permission = 'system.sales_tax.view';
             }
             $parent->forceFill([
                 'key' => $parentKey,
