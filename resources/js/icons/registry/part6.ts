@@ -1,5 +1,6 @@
 // Additional local Tabler icons for inventory, operations, and general ERP workflows.
 // All modules are already present in @iconify/icons-tabler; no runtime network calls.
+import icon_data_flame from '@iconify/icons-tabler/flame';
 import icon_data_arrows_left_right from '@iconify/icons-tabler/arrows-left-right';
 import icon_data_arrows_move from '@iconify/icons-tabler/arrows-move';
 import icon_data_arrows_exchange from '@iconify/icons-tabler/arrows-exchange';
@@ -103,6 +104,7 @@ import icon_data_list_search from '@iconify/icons-tabler/list-search';
 import icon_data_layout_list from '@iconify/icons-tabler/layout-list';
 
 export const iconData06 = {
+    flame: icon_data_flame,
     'arrows-left-right': icon_data_arrows_left_right,
     'arrows-move': icon_data_arrows_move,
     'arrows-exchange': icon_data_arrows_exchange,

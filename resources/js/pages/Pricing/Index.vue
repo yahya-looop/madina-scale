@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
@@ -83,6 +83,12 @@ const promotionStats = ref({ total: 0, active: 0, scheduled: 0, codes: 0 }),
     flashStats = ref({ total: 0, live: 0, scheduled: 0, products: 0 });
 const promoModal = ref(false),
     flashModal = ref(false),
+    detailTarget = ref<Promotion | FlashSale | null>(null),
+    deleteTarget = ref<{ kind: 'promotions' | 'flash-sales'; id: number; name: string } | null>(null),
+    currentPage = ref(1),
+    lastPage = ref(1),
+    totalRecords = ref(0),
+    perPage = ref(10),
     promoEdit = ref<Promotion | null>(null),
     flashEdit = ref<FlashSale | null>(null);
 const promo = reactive({
@@ -167,13 +173,16 @@ async function load() {
         const qs = new URLSearchParams({
             search: search.value,
             status: statusFilter.value,
-            per_page: '50',
+            per_page: String(perPage.value),
+            page: String(currentPage.value),
         });
         const p = await call(`/api/v1/backend/pricing/promotions?${qs}`);
         promotions.value = p.data ?? [];
+        if (tab.value === 'promotions') { currentPage.value = p.current_page ?? 1; lastPage.value = p.last_page ?? 1; totalRecords.value = p.total ?? promotions.value.length; }
         promotionStats.value = p.stats ?? promotionStats.value;
         const f = await call(`/api/v1/backend/pricing/flash-sales?${qs}`);
         sales.value = f.data ?? [];
+        if (tab.value === 'flash') { currentPage.value = f.current_page ?? 1; lastPage.value = f.last_page ?? 1; totalRecords.value = f.total ?? sales.value.length; }
         flashStats.value = f.stats ?? flashStats.value;
     } catch (e) {
         notify(
@@ -361,18 +370,40 @@ async function saveFlash() {
         saving.value = false;
     }
 }
-async function remove(kind: 'promotions' | 'flash-sales', id: number) {
-    if (!window.confirm('Delete this record? This cannot be undone.')) return;
+function askRemove(kind: 'promotions' | 'flash-sales', id: number, name: string) {
+    deleteTarget.value = { kind, id, name };
+}
+async function confirmRemove() {
+    if (!deleteTarget.value) return;
+    const target = deleteTarget.value;
+    saving.value = true;
     try {
-        await call(`/api/v1/backend/pricing/${kind}/${id}`, 'DELETE');
-        notify('Record deleted.');
+        await call(`/api/v1/backend/pricing/${target.kind}/${target.id}`, 'DELETE');
+        deleteTarget.value = null;
+        notify('Record deleted successfully.');
         await load();
     } catch (e) {
-        notify(
-            e instanceof Error ? e.message : 'Could not delete record.',
-            'error',
-        );
+        notify(e instanceof Error ? e.message : 'Could not delete record.', 'error');
+    } finally {
+        saving.value = false;
     }
+}
+function showDetails(record: Promotion | FlashSale) {
+    detailTarget.value = record;
+}
+function closeOverlays() {
+    promoModal.value = false;
+    flashModal.value = false;
+    detailTarget.value = null;
+    deleteTarget.value = null;
+}
+function changePage(next: number) {
+    if (next < 1 || next > lastPage.value || next === currentPage.value) return;
+    currentPage.value = next;
+    load();
+}
+function discountLabel(p: Promotion) {
+    return p.discount_type === 'percent' ? `${p.discount_value}%` : money(p.discount_value);
 }
 function money(n: number | string) {
     return new Intl.NumberFormat('en-BD', {
@@ -384,10 +415,24 @@ function money(n: number | string) {
 function pretty(s: string) {
     return s.replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
-watch([tab, search, statusFilter], () => load());
+function onGlobalKeydown(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || saving.value) return;
+    closeOverlays();
+}
+watch([promoModal, flashModal, detailTarget, deleteTarget], () => {
+    if (typeof document === 'undefined') return;
+    const isOpen = promoModal.value || flashModal.value || Boolean(detailTarget.value) || Boolean(deleteTarget.value);
+    document.body.style.overflow = isOpen ? 'hidden' : '';
+});
+watch([tab, search, statusFilter, perPage], () => { currentPage.value = 1; load(); });
 onMounted(() => {
+    window.addEventListener('keydown', onGlobalKeydown);
     loadOptions();
     load();
+});
+onUnmounted(() => {
+    window.removeEventListener('keydown', onGlobalKeydown);
+    document.body.style.overflow = '';
 });
 </script>
 
@@ -438,20 +483,22 @@ onMounted(() => {
                     </button>
                 </div>
             </header>
-            <div v-if="notice" class="notice" :class="noticeType">
+            <div v-if="notice" class="notice" :class="noticeType" :role="noticeType === 'error' ? 'alert' : 'status'" aria-live="polite" aria-atomic="true">
                 {{ notice }}
             </div>
             <div class="tabs">
                 <button
+                    type="button"
                     :class="{ active: tab === 'promotions' }"
                     @click="tab = 'promotions'"
                 >
                     <Icon name="tag" :size="16" /> Promotions</button
                 ><button
+                    type="button"
                     :class="{ active: tab === 'flash' }"
                     @click="tab = 'flash'"
                 >
-                    <Icon name="zap" :size="16" /> Flash sales
+                    <Icon name="flame" :size="16" /> Flash sales
                 </button>
             </div>
             <div class="stats">
@@ -597,6 +644,7 @@ onMounted(() => {
                                     }}</span>
                                 </td>
                                 <td class="actions">
+                                    <button class="icon-btn" title="View details" @click="showDetails(p)"><Icon name="eye" :size="16" /></button>
                                     <button
                                         class="icon-btn"
                                         title="Edit"
@@ -609,7 +657,7 @@ onMounted(() => {
                                     ><button
                                         class="icon-btn danger"
                                         title="Delete"
-                                        @click="remove('promotions', p.id)"
+                                        @click="askRemove('promotions', p.id, p.name)"
                                     >
                                         <Icon name="trash-2" :size="16" />
                                     </button>
@@ -672,6 +720,7 @@ onMounted(() => {
                                     }}</span>
                                 </td>
                                 <td class="actions">
+                                    <button class="icon-btn" title="View details" @click="showDetails(s)"><Icon name="eye" :size="16" /></button>
                                     <button
                                         class="icon-btn"
                                         title="Edit"
@@ -684,7 +733,7 @@ onMounted(() => {
                                     ><button
                                         class="icon-btn danger"
                                         title="Delete"
-                                        @click="remove('flash-sales', s.id)"
+                                        @click="askRemove('flash-sales', s.id, s.title)"
                                     >
                                         <Icon name="trash-2" :size="16" />
                                     </button>
@@ -693,6 +742,15 @@ onMounted(() => {
                         </tbody>
                     </table>
                 </div>
+                <footer v-if="!loading && totalRecords > 0" class="table-pagination">
+                    <span>Showing {{ (currentPage - 1) * perPage + 1 }}–{{ Math.min(currentPage * perPage, totalRecords) }} of {{ totalRecords }} records</span>
+                    <div class="pagination-actions">
+                        <label>Rows <select v-model.number="perPage"><option :value="10">10</option><option :value="20">20</option><option :value="50">50</option></select></label>
+                        <button class="btn ghost" :disabled="currentPage <= 1" @click="changePage(currentPage - 1)">Previous</button>
+                        <span>Page {{ currentPage }} / {{ lastPage }}</span>
+                        <button class="btn ghost" :disabled="currentPage >= lastPage" @click="changePage(currentPage + 1)">Next</button>
+                    </div>
+                </footer>
                 <div v-else class="empty">
                     <span class="empty-icon"
                         ><Icon name="layers" :size="22" /></span
@@ -720,11 +778,11 @@ onMounted(() => {
             </section>
         </div>
         <div v-if="promoModal" class="overlay" @click.self="promoModal = false">
-            <section class="modal">
+            <section class="modal" role="dialog" aria-modal="true" aria-labelledby="promotion-modal-title">
                 <header>
                     <div>
                         <span class="eyebrow">PRICING RULE</span>
-                        <h2>
+                        <h2 id="promotion-modal-title">
                             {{
                                 promoEdit
                                     ? 'Edit promotion'
@@ -732,7 +790,7 @@ onMounted(() => {
                             }}
                         </h2>
                     </div>
-                    <button class="icon-btn" @click="promoModal = false">
+                    <button class="icon-btn" type="button" aria-label="Close promotion form" :disabled="saving" @click="promoModal = false">
                         <Icon name="x" :size="18" />
                     </button>
                 </header>
@@ -897,11 +955,11 @@ onMounted(() => {
             </section>
         </div>
         <div v-if="flashModal" class="overlay" @click.self="flashModal = false">
-            <section class="modal large">
+            <section class="modal large" role="dialog" aria-modal="true" aria-labelledby="flash-modal-title">
                 <header>
                     <div>
                         <span class="eyebrow">LIMITED-TIME CAMPAIGN</span>
-                        <h2>
+                        <h2 id="flash-modal-title">
                             {{
                                 flashEdit
                                     ? 'Edit flash sale'
@@ -909,7 +967,7 @@ onMounted(() => {
                             }}
                         </h2>
                     </div>
-                    <button class="icon-btn" @click="flashModal = false">
+                    <button class="icon-btn" type="button" aria-label="Close flash sale form" :disabled="saving" @click="flashModal = false">
                         <Icon name="x" :size="18" />
                     </button>
                 </header>
@@ -1068,6 +1126,80 @@ onMounted(() => {
                         </button>
                     </footer>
                 </form>
+            </section>
+        </div>
+        <div v-if="detailTarget" class="overlay" @click.self="detailTarget = null" @keydown.esc="detailTarget = null">
+            <section class="modal large detail-modal" role="dialog" aria-modal="true" aria-labelledby="pricing-detail-title">
+                <header>
+                    <div>
+                        <span class="eyebrow">{{ 'discount_type' in detailTarget ? 'RECORD DETAILS' : 'LIMITED-TIME CAMPAIGN' }}</span>
+                        <h2 id="pricing-detail-title">{{ 'name' in detailTarget ? detailTarget.name : detailTarget.title }}</h2>
+                    </div>
+                    <button class="icon-btn" type="button" aria-label="Close details" @click="detailTarget = null"><Icon name="x" :size="18" /></button>
+                </header>
+                <div class="detail-content">
+                    <div v-if="'discount_type' in detailTarget" class="detail-grid">
+                        <div><small>Coupon code</small><strong>{{ detailTarget.code || 'No coupon code' }}</strong></div>
+                        <div><small>Discount</small><strong>{{ discountLabel(detailTarget) }}</strong></div>
+                        <div><small>Applies to</small><strong>{{ pretty(detailTarget.scope) }}</strong></div>
+                        <div><small>Status</small><strong><span class="status" :class="detailTarget.status">{{ pretty(detailTarget.status) }}</span></strong></div>
+                        <div><small>Target</small><strong>{{ detailTarget.product?.name || detailTarget.variant?.name || detailTarget.category?.name || 'Entire order' }}</strong></div>
+                        <div><small>Usage</small><strong>{{ detailTarget.usage_count }} / {{ detailTarget.usage_limit ?? 'Unlimited' }}</strong></div>
+                        <div><small>Per-customer limit</small><strong>{{ (detailTarget as any).per_customer_limit ?? 'Unlimited' }}</strong></div>
+                        <div><small>Priority</small><strong>{{ detailTarget.priority }}</strong></div>
+                        <div><small>Starts</small><strong>{{ detailTarget.starts_at ? new Date(detailTarget.starts_at).toLocaleString() : 'No start date' }}</strong></div>
+                        <div><small>Ends</small><strong>{{ detailTarget.ends_at ? new Date(detailTarget.ends_at).toLocaleString() : 'No end date' }}</strong></div>
+                        <div><small>Minimum order</small><strong>{{ money((detailTarget as any).minimum_order_amount ?? 0) }}</strong></div>
+                        <div><small>Minimum quantity</small><strong>{{ (detailTarget as any).minimum_quantity ?? 1 }}</strong></div>
+                        <div><small>Stackable</small><strong>{{ (detailTarget as any).stackable ? 'Yes' : 'No' }}</strong></div>
+                        <div><small>Publicly visible</small><strong>{{ (detailTarget as any).publicly_visible ? 'Yes' : 'No' }}</strong></div>
+                        <div class="wide"><small>Description</small><p>{{ (detailTarget as any).description || 'No description provided.' }}</p></div>
+                    </div>
+                    <div v-else class="flash-detail-layout">
+                        <section class="detail-section" aria-labelledby="flash-overview-heading">
+                            <div class="detail-section-heading"><div><span class="detail-kicker">CAMPAIGN SUMMARY</span><h3 id="flash-overview-heading">Campaign overview</h3></div><span class="status" :class="detailTarget.status">{{ pretty(detailTarget.status) }}</span></div>
+                            <div class="detail-grid">
+                                <div><small>Campaign slug</small><strong>{{ detailTarget.slug || '—' }}</strong></div>
+                                <div><small>Campaign status</small><strong><span class="status" :class="detailTarget.status">{{ pretty(detailTarget.status) }}</span></strong></div>
+                                <div><small>Total products</small><strong>{{ detailTarget.items?.length ?? 0 }}</strong></div>
+                                <div><small>Storefront visibility</small><strong>{{ detailTarget.show_on_storefront ? 'Visible' : 'Hidden' }}</strong></div>
+                            </div>
+                        </section>
+                        <section class="detail-section" aria-labelledby="flash-schedule-heading">
+                            <div class="detail-section-heading"><div><span class="detail-kicker">TIMING & DISPLAY</span><h3 id="flash-schedule-heading">Schedule & priority</h3></div></div>
+                            <div class="detail-grid">
+                                <div><small>Starts at</small><strong>{{ detailTarget.starts_at ? new Date(detailTarget.starts_at).toLocaleString() : 'No start date' }}</strong></div>
+                                <div><small>Ends at</small><strong>{{ detailTarget.ends_at ? new Date(detailTarget.ends_at).toLocaleString() : 'No end date' }}</strong></div>
+                                <div><small>Display priority</small><strong>{{ detailTarget.priority }}</strong></div>
+                                <div><small>Storefront tagline</small><strong>{{ detailTarget.tagline || 'No tagline provided' }}</strong></div>
+                            </div>
+                        </section>
+                        <section class="detail-section" aria-labelledby="flash-products-heading">
+                            <div class="detail-section-heading"><div><span class="detail-kicker">PRODUCT CONFIGURATION</span><h3 id="flash-products-heading">Campaign products & pricing</h3></div><span class="detail-count">{{ detailTarget.items?.length ?? 0 }} {{ (detailTarget.items?.length ?? 0) === 1 ? 'product' : 'products' }}</span></div>
+                            <div v-if="detailTarget.items?.length" class="detail-items">
+                                <article v-for="(item, index) in detailTarget.items" :key="item.id ?? index" class="detail-product-card">
+                                    <div class="detail-product-main"><span class="detail-product-index">{{ String(index + 1).padStart(2, '0') }}</span><div><strong>{{ item.variant?.product?.name || item.variant?.name || 'Product variant' }}</strong><span>{{ item.variant?.name || 'Standard variant' }}<template v-if="item.variant?.sku"> · SKU {{ item.variant.sku }}</template></span></div></div>
+                                    <div class="detail-product-pricing"><small>Regular price</small><strong>{{ money(item.regular_price) }}</strong><small>Flash sale price</small><strong class="sale-price">{{ money(item.sale_price) }}</strong></div>
+                                    <div class="detail-product-stock"><small>Quantity sold</small><strong>{{ item.quantity_sold ?? 0 }} <span>/ {{ item.quantity_limit ?? 'Unlimited' }}</span></strong><span class="stock-caption">{{ item.quantity_limit ? 'Stock cap' : 'No stock cap' }}</span></div>
+                                </article>
+                            </div>
+                            <div v-else class="detail-empty"><Icon name="package" :size="18" /><span>No products have been added to this campaign.</span></div>
+                        </section>
+                        <section class="detail-section" aria-labelledby="flash-description-heading">
+                            <div class="detail-section-heading"><div><span class="detail-kicker">ADDITIONAL INFORMATION</span><h3 id="flash-description-heading">Description</h3></div></div>
+                            <p class="detail-description">{{ detailTarget.description || 'No description provided.' }}</p>
+                        </section>
+                    </div>
+                </div>
+                <footer><button type="button" class="btn ghost" @click="detailTarget = null">Close</button><button type="button" class="btn primary" @click="'discount_type' in detailTarget ? (editPromo(detailTarget), detailTarget = null) : (editFlash(detailTarget), detailTarget = null)">Edit record</button></footer>
+            </section>
+        </div>
+        <div v-if="deleteTarget" class="overlay confirm-overlay" @click.self="deleteTarget = null">
+            <section class="modal confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="delete-pricing-title">
+                <div class="confirm-icon"><Icon name="alert-triangle" :size="22" /></div>
+                <h2 id="delete-pricing-title">Delete this record?</h2>
+                <p><strong>{{ deleteTarget.name }}</strong> will be permanently deleted. This action cannot be undone. Records with redemption or order allocation history may be protected.</p>
+                <footer><button class="btn ghost" :disabled="saving" @click="deleteTarget = null">Cancel</button><button class="btn danger-solid" :disabled="saving" @click="confirmRemove">{{ saving ? 'Deleting…' : 'Delete record' }}</button></footer>
             </section>
         </div>
     </ErpLayout>
@@ -1528,6 +1660,66 @@ td strong {
 .item-row select {
     width: 100%;
 }
+
+.table-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 2px 0;
+    color: #64748b;
+    font-size: 11px;
+}
+.pagination-actions { display: flex; align-items: center; gap: 8px; }
+.pagination-actions label { display: flex; align-items: center; gap: 6px; }
+.pagination-actions select { border: 1px solid #dbe3eb; border-radius: 8px; padding: 7px; background: #fff; color: #334155; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn.danger-solid { background: #dc2626; border-color: #dc2626; color: #fff; }
+.btn.danger-solid:hover { background: #b91c1c; }
+.modal { display: flex; flex-direction: column; }
+.modal > header { position: sticky; top: -20px; z-index: 2; background: #fff; padding: 2px 0 12px; border-bottom: 1px solid #edf1f5; }
+.modal > form { min-height: 0; }
+.modal footer { position: sticky; bottom: -20px; z-index: 2; background: #fff; padding: 13px 0 2px; }
+.detail-modal { width: min(960px, 100%); max-width: 960px; max-height: min(92vh, 900px); overflow: hidden; padding: 24px; }
+.detail-modal > header { flex: 0 0 auto; margin: 0 0 16px; padding: 2px 0 16px; position: static; }
+.detail-content { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 1px 4px 12px 1px; scrollbar-gutter: stable; }
+.detail-modal > footer { flex: 0 0 auto; margin: 0; padding: 14px 0 0; position: static; }
+.detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.detail-grid > div { min-width: 0; padding: 14px 15px; border: 1px solid #e8edf2; border-radius: 12px; background: #fbfdff; }
+.detail-grid small { display: block; color: #94a3b8; font-size: 11px; font-weight: 550; margin-bottom: 6px; }
+.detail-grid strong { display: block; color: #334155; font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.detail-grid p { margin: 0; color: #475569; font-size: 13px; line-height: 1.65; white-space: pre-wrap; }
+.detail-grid .wide { grid-column: 1 / -1; }
+.flash-detail-layout { display: grid; gap: 18px; }
+.detail-section { min-width: 0; }
+.detail-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 10px; }
+.detail-section-heading h3 { margin: 3px 0 0; color: #172033; font-size: 14px; font-weight: 700; }
+.detail-kicker { color: #059669; font-size: 9px; font-weight: 750; letter-spacing: .09em; }
+.detail-count { flex: 0 0 auto; padding: 5px 9px; border-radius: 999px; background: #ecfdf5; color: #047857; font-size: 10px; font-weight: 700; }
+.flash-detail-layout .detail-grid > div { background: #fbfcfe; }
+.detail-items { display: grid; gap: 9px; }
+.detail-product-card { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(170px, 1fr) minmax(110px, .65fr); align-items: center; gap: 16px; padding: 14px; border: 1px solid #e8edf2; border-radius: 12px; background: #fff; }
+.detail-product-main { display: flex; align-items: flex-start; gap: 11px; min-width: 0; }
+.detail-product-index { display: grid; place-items: center; flex: 0 0 30px; width: 30px; height: 30px; border-radius: 9px; background: #ecfdf5; color: #047857; font-size: 10px; font-weight: 750; }
+.detail-product-main > div { display: grid; gap: 5px; min-width: 0; }
+.detail-product-main strong { color: #263449; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.detail-product-main span:not(.detail-product-index) { color: #94a3b8; font-size: 10px; overflow-wrap: anywhere; }
+.detail-product-pricing { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 12px; min-width: 0; }
+.detail-product-pricing small, .detail-product-stock small { color: #94a3b8; font-size: 9px; }
+.detail-product-pricing strong { color: #475569; font-size: 11px; }
+.detail-product-pricing .sale-price { color: #059669; }
+.detail-product-stock { display: grid; gap: 5px; justify-items: start; }
+.detail-product-stock strong { color: #263449; font-size: 12px; }
+.detail-product-stock strong span { color: #94a3b8; font-weight: 500; }
+.stock-caption { color: #94a3b8; font-size: 9px; }
+.detail-empty { display: flex; align-items: center; gap: 9px; padding: 18px; border: 1px dashed #dbe3eb; border-radius: 12px; color: #64748b; font-size: 12px; }
+.detail-description { margin: 0; padding: 14px 15px; border: 1px solid #e8edf2; border-radius: 12px; background: #fbfdff; color: #475569; font-size: 12px; line-height: 1.7; white-space: pre-wrap; }
+.confirm-modal { width: min(440px, 100%); text-align: center; align-items: center; }
+.confirm-modal h2 { margin: 7px 0; font-size: 17px; }
+.confirm-modal p { margin: 0; color: #64748b; font-size: 12px; line-height: 1.65; }
+.confirm-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; background: #fff7ed; color: #c2410c; }
+.confirm-modal footer { width: 100%; justify-content: center; }
+
 @media (max-width: 1000px) {
     .pricing-hero,
     .directory-head {
@@ -1563,6 +1755,14 @@ td strong {
     .item-row {
         grid-template-columns: 1fr 1fr;
     }
+    .table-pagination, .pagination-actions { align-items: flex-start; flex-wrap: wrap; }
+    .table-pagination { flex-direction: column; }
+    .detail-modal { padding: 18px; max-height: 94vh; }
+    .detail-grid { grid-template-columns: 1fr; }
+    .detail-grid .wide { grid-column: auto; }
+    .detail-product-card { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+    .detail-product-main { grid-column: 1 / -1; }
+    .detail-product-pricing { grid-template-columns: 1fr 1fr; }
     .item-row label:first-child {
         grid-column: 1/-1;
     }
@@ -1584,4 +1784,193 @@ td strong {
         max-width: 100%;
     }
 }
+
+@media (max-width: 480px) {
+    .detail-modal { padding: 15px; border-radius: 15px; }
+    .detail-modal > header { padding-bottom: 12px; margin-bottom: 12px; }
+    .detail-modal h2 { max-width: calc(100% - 42px); font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+    .detail-product-card { grid-template-columns: 1fr; padding: 12px; }
+    .detail-product-main { grid-column: auto; }
+    .detail-product-pricing { grid-template-columns: 1fr 1fr; }
+    .detail-modal > footer { gap: 8px; }
+    .detail-modal > footer .btn { flex: 1; }
+}
+
+
+
+/* Shared modal system: consistent sizing, scrolling and responsive actions. */
+.overlay {
+    z-index: 1200;
+    padding: clamp(12px, 2.5vw, 30px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: rgba(15, 23, 42, 0.56);
+    backdrop-filter: blur(5px);
+    -webkit-backdrop-filter: blur(5px);
+}
+.modal {
+    display: flex;
+    flex-direction: column;
+    width: min(760px, 100%);
+    max-height: min(92dvh, 900px);
+    min-height: 0;
+    overflow: hidden;
+    padding: 24px;
+    border: 1px solid rgba(226, 232, 240, 0.9);
+    border-radius: 22px;
+    box-shadow: 0 28px 90px rgba(15, 23, 42, 0.24);
+}
+.modal.large,
+.detail-modal {
+    width: min(960px, 100%);
+    max-width: 960px;
+}
+.modal > header {
+    position: relative;
+    top: auto;
+    z-index: 2;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 18px;
+    margin: 0 0 18px;
+    padding: 2px 0 16px;
+    border-bottom: 1px solid #edf1f5;
+    background: #fff;
+}
+.modal > header > div {
+    min-width: 0;
+}
+.modal > header h2 {
+    margin: 5px 0 0;
+    color: #172033;
+    font-size: clamp(17px, 2vw, 20px);
+    line-height: 1.3;
+    font-weight: 720;
+    overflow-wrap: anywhere;
+}
+.modal > form {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    padding: 1px 4px 0 1px;
+    scrollbar-gutter: stable;
+}
+.modal > form > .form-grid {
+    flex: 0 0 auto;
+    gap: 14px;
+}
+.modal > form > .items-head {
+    flex: 0 0 auto;
+}
+.modal > form > .item-row {
+    flex: 0 0 auto;
+}
+.modal > form > footer,
+.modal > footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    flex: 0 0 auto;
+    margin: 18px 0 0;
+    padding: 14px 0 2px;
+    border-top: 1px solid #edf1f5;
+    background: #fff;
+}
+.modal .icon-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+.detail-modal {
+    max-height: min(92dvh, 900px);
+}
+.detail-modal > header {
+    position: relative;
+    margin: 0 0 16px;
+}
+.detail-modal > footer {
+    margin: 0;
+}
+.confirm-overlay {
+    z-index: 1210;
+}
+.confirm-modal {
+    width: min(460px, 100%);
+    max-height: min(90dvh, 560px);
+    align-items: center;
+    padding: 28px;
+    overflow-y: auto;
+    text-align: center;
+}
+.confirm-modal footer {
+    position: static;
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 20px;
+    padding-top: 16px;
+}
+.notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    padding: 11px 14px;
+    font-size: 12px;
+    line-height: 1.5;
+}
+.notice.success {
+    border-color: #bbf7d0;
+}
+.notice.error {
+    border-color: #fecaca;
+}
+@media (max-width: 640px) {
+    .overlay {
+        align-items: flex-start;
+        padding: 10px;
+    }
+    .modal,
+    .modal.large,
+    .detail-modal {
+        width: 100%;
+        max-width: none;
+        max-height: calc(100dvh - 20px);
+        padding: 18px;
+        border-radius: 18px;
+    }
+    .modal > header {
+        margin-bottom: 14px;
+        padding-bottom: 13px;
+    }
+    .modal > form > footer,
+    .modal > footer {
+        gap: 9px;
+        margin-top: 14px;
+        padding-top: 12px;
+    }
+    .modal > form > footer .btn,
+    .modal > footer .btn,
+    .confirm-modal footer .btn {
+        min-height: 42px;
+        flex: 1 1 0;
+        justify-content: center;
+    }
+    .confirm-modal {
+        align-self: center;
+        padding: 24px 18px;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .overlay,
+    .modal {
+        scroll-behavior: auto;
+        transition: none !important;
+        animation: none !important;
+    }
+}
+
 </style>
