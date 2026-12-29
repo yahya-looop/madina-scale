@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
+import Swal from 'sweetalert2';
 import { Head } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
@@ -68,6 +69,11 @@ const events = ref<Event[]>([]);
 const eventModal = ref(false);
 const saving = ref(false);
 const statusForm = reactive({ status: '', reason: '' });
+
+const shippingToast = Swal.mixin({ toast: true, position: 'top-end', showConfirmButton: false, timer: 4200, timerProgressBar: true, customClass: { popup: 'ms-swal-toast' } });
+watch(error, (message) => { if (message) shippingToast.fire({ icon: 'error', title: 'Something went wrong', text: message }); });
+watch(success, (message) => { if (message) shippingToast.fire({ icon: 'success', title: 'Completed', text: message }); });
+
 const statuses = [
     'queued',
     'booking',
@@ -451,7 +457,7 @@ onMounted(load);
                                     >
                                 </td>
                                 <td class="px-4 py-4 text-right">
-                                    <div class="flex justify-end gap-2">
+                                    <div class="ms-modal-footer flex justify-end gap-2">
                                         <button
                                             class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
                                             @click="showEvents(s)"
@@ -518,15 +524,15 @@ onMounted(load);
         </section>
         <div
             v-if="statusModal && selected"
-            class="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 p-4"
+            class="ms-modal-overlay"
         >
-            <div class="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
-                <h2 class="text-lg font-bold">Update delivery status</h2>
+            <div class="ms-modal ms-modal--form">
+                <div class="ms-modal-header"><div><span class="ms-modal-eyebrow">SHIPMENT WORKFLOW</span><h2 class="text-lg font-bold">Update delivery status</h2>
                 <p class="mt-1 text-sm text-slate-500">
                     {{ selected.order?.order_number }} ·
                     {{ selected.provider.toUpperCase() }}
-                </p>
-                <form class="mt-5 space-y-4" @submit.prevent="saveStatus">
+                </p></div><button type="button" class="ms-modal-close" aria-label="Close dialog" @click="statusModal = false"><Icon name="x" :size="18" /></button></div>
+                <form class="ms-modal-body mt-5 space-y-4" @submit.prevent="saveStatus">
                     <label class="block text-sm font-medium"
                         >New status<select
                             v-model="statusForm.status"
@@ -557,7 +563,7 @@ onMounted(load);
                             placeholder="Record why this status is being changed…"
                         />
                     </label>
-                    <div class="flex justify-end gap-2">
+                    <div class="ms-modal-footer flex justify-end gap-2">
                         <button
                             type="button"
                             class="rounded-xl border px-4 py-2"
@@ -576,23 +582,22 @@ onMounted(load);
         </div>
         <div
             v-if="eventModal && selected"
-            class="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 p-4"
+            class="ms-modal-overlay"
         >
             <div
-                class="max-h-[80vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
+                class="ms-modal ms-modal--detail"
             >
-                <div class="flex justify-between">
+                <div class="ms-modal-header">
                     <div>
-                        <h2 class="text-lg font-bold">Shipment history</h2>
+                        <span class="ms-modal-eyebrow">AUDIT TRAIL</span><h2 class="text-lg font-bold">Shipment history</h2>
                         <p class="text-sm text-slate-500">
                             {{ selected.order?.order_number }} ·
                             {{ selected.tracking_code || selected.provider }}
                         </p>
                     </div>
-                    <button class="text-slate-500" @click="eventModal = false">
-                        ✕
-                    </button>
+                    <button type="button" class="ms-modal-close" aria-label="Close dialog" @click="eventModal = false"><Icon name="x" :size="18" /></button>
                 </div>
+                <div class="ms-modal-body">
                 <div
                     v-if="!events.length"
                     class="py-10 text-center text-slate-500"
@@ -621,6 +626,7 @@ onMounted(load);
                         </p>
                     </li>
                 </ol>
+                </div>
             </div>
         </div>
     </ErpLayout>
@@ -754,5 +760,426 @@ onMounted(load);
  .shipping-header-actions { justify-content:flex-start; width:100%; }
  .shipping-filter-grid { grid-template-columns:1fr; }
 }
+
+/* Shared MADINA Scale modal + SweetAlert2 notification system */
+:global(.ms-modal-overlay) { position:fixed; inset:0; z-index:1000; display:flex; align-items:center; justify-content:center; overflow-y:auto; padding:clamp(12px,2.4vw,34px); background:rgb(9 18 32 / 62%); backdrop-filter:blur(10px) saturate(125%); }
+:global(.ms-modal) { display:flex; flex-direction:column; width:min(760px,calc(100vw - 24px)); max-height:92dvh; overflow:hidden; border:1px solid #e2e8f0; border-radius:22px; background:#fff; color:#182230; box-shadow:0 36px 100px rgba(2,8,23,.28); }
+:global(.ms-modal--detail) { width:min(920px,calc(100vw - 24px)); max-height:94dvh; }
+:global(.ms-modal-header) { display:flex; align-items:center; justify-content:space-between; gap:16px; flex:none; padding:22px 26px; border-bottom:1px solid #e8edf3; background:linear-gradient(120deg,#f1fbf6 0%,#fff 58%); }
+:global(.ms-modal-eyebrow) { display:block; margin-bottom:5px; color:#078765; font-size:9px; font-weight:800; letter-spacing:.14em; }
+:global(.ms-modal-header h2) { margin:0; color:#182230; font-size:21px; font-weight:780; letter-spacing:-.035em; }
+:global(.ms-modal-header p) { margin:5px 0 0; color:#667487; font-size:12px; }
+:global(.ms-modal-close) { display:grid; width:40px; height:40px; flex:0 0 40px; place-items:center; border:1px solid #e2e8f0; border-radius:12px; background:#fff; color:#667487; transition:.18s ease; }
+:global(.ms-modal-close:hover) { border-color:#a7e5ca; background:#effaf4; color:#078765; }
+:global(.ms-modal-body) { min-height:0; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; padding:24px 26px; scrollbar-gutter:stable; }
+:global(.ms-modal-footer) { position:sticky; bottom:0; flex:none; padding:14px 24px; border-top:1px solid #e8edf3; background:rgba(255,255,255,.96); backdrop-filter:blur(12px); }
+:global(.ms-modal input:not([type=checkbox]),.ms-modal select,.ms-modal textarea) { border:1px solid #dfe5ef; border-radius:10px; }
+:global(.ms-modal input:focus,.ms-modal select:focus,.ms-modal textarea:focus) { outline:none; border-color:#078765; box-shadow:0 0 0 3px rgba(7,135,101,.12); }
+:global(.ms-swal-toast) { border:1px solid #dce9e2!important; border-radius:15px!important; box-shadow:0 16px 44px rgba(15,35,25,.18)!important; font-family:inherit!important; }
+:global(.swal2-container) { z-index:3000!important; }
+@media(max-width:640px) { :global(.ms-modal-overlay){padding:10px;align-items:center} :global(.ms-modal), :global(.ms-modal--detail){width:100%;max-height:94dvh;border-radius:18px} :global(.ms-modal-header){padding:18px} :global(.ms-modal-body){padding:18px} :global(.ms-modal-footer){padding:12px 18px calc(12px + env(safe-area-inset-bottom))} }
+
+
+/* Premium theme-aware modal refinement — visual layer only */
+:global(.ms-modal-overlay) {
+    background: color-mix(in srgb, var(--ms-overlay, #0b1728) 68%, transparent);
+    backdrop-filter: blur(12px) saturate(135%);
+    -webkit-backdrop-filter: blur(12px) saturate(135%);
+}
+:global(.ms-modal) {
+    background: var(--ms-surface, #fff);
+    color: var(--ms-text, #182230);
+    border: 1px solid var(--ms-border, #e2e8f0);
+    border-radius: 24px;
+    box-shadow: 0 32px 90px rgba(2, 8, 23, .24), 0 8px 24px rgba(2, 8, 23, .10);
+}
+:global(.ms-modal-header) {
+    background: linear-gradient(135deg,
+        color-mix(in srgb, var(--ms-primary, #078765) 7%, var(--ms-surface, #fff)),
+        var(--ms-surface, #fff) 68%);
+    border-bottom: 1px solid var(--ms-border, #e8edf3);
+}
+:global(.ms-modal-eyebrow) {
+    color: var(--ms-primary, #078765);
+    letter-spacing: .16em;
+}
+:global(.ms-modal-header h2) { color: var(--ms-text, #182230); }
+:global(.ms-modal-header p) { color: var(--ms-text-secondary, #667487); }
+:global(.ms-modal-close) {
+    border: 1px solid var(--ms-border, #e2e8f0);
+    background: var(--ms-surface, #fff);
+    color: var(--ms-text-secondary, #667487);
+    transition: transform .18s ease, background .18s ease, border-color .18s ease, color .18s ease;
+}
+:global(.ms-modal-close:hover) {
+    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--ms-primary, #078765) 35%, var(--ms-border, #e2e8f0));
+    background: color-mix(in srgb, var(--ms-primary, #078765) 9%, var(--ms-surface, #fff));
+    color: var(--ms-primary, #078765);
+}
+:global(.ms-modal-body) {
+    color: var(--ms-text, #182230);
+    background: var(--ms-surface, #fff);
+}
+:global(.ms-modal-footer) {
+    border-top: 1px solid var(--ms-border, #e8edf3);
+    background: color-mix(in srgb, var(--ms-surface, #fff) 94%, transparent);
+}
+:global(.ms-modal input:not([type=checkbox]):not([type=radio]),
+.ms-modal select,
+.ms-modal textarea) {
+    min-height: 42px;
+    border: 1px solid var(--ms-input-border, #dfe5ef) !important;
+    border-radius: 11px !important;
+    background: var(--ms-input-bg, var(--ms-surface, #fff)) !important;
+    color: var(--ms-text, #182230) !important;
+    box-shadow: inset 0 1px 1px rgba(15, 23, 42, .025);
+    transition: border-color .16s ease, box-shadow .16s ease, background .16s ease;
+}
+:global(.ms-modal textarea) { min-height: 96px; }
+:global(.ms-modal input::placeholder,.ms-modal textarea::placeholder) {
+    color: var(--ms-text-tertiary, #98a3b3);
+}
+:global(.ms-modal input:focus,.ms-modal select:focus,.ms-modal textarea:focus) {
+    outline: none !important;
+    border-color: var(--ms-primary, #078765) !important;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ms-primary, #078765) 14%, transparent) !important;
+}
+:global(.ms-modal .orders-primary),
+:global(.ms-modal-footer .bg-indigo-600) {
+    border-radius: 11px;
+    font-weight: 700;
+    box-shadow: 0 5px 14px color-mix(in srgb, var(--ms-primary, #078765) 18%, transparent);
+    transition: transform .16s ease, box-shadow .16s ease, filter .16s ease;
+}
+:global(.ms-modal .orders-primary:hover),
+:global(.ms-modal-footer .bg-indigo-600:hover) {
+    transform: translateY(-1px);
+    filter: brightness(.97);
+}
+:global(.ms-modal .orders-secondary) {
+    border-radius: 11px;
+    border-color: var(--ms-border, #e2e8f0);
+    background: var(--ms-surface, #fff);
+    color: var(--ms-text-secondary, #667487);
+}
+:global(.ms-modal .orders-secondary:hover) {
+    border-color: color-mix(in srgb, var(--ms-primary, #078765) 28%, var(--ms-border, #e2e8f0));
+    background: color-mix(in srgb, var(--ms-primary, #078765) 7%, var(--ms-surface, #fff));
+    color: var(--ms-primary, #078765);
+}
+:global(.ms-swal-dialog), :global(.ms-swal-toast) {
+    color: var(--ms-text, #182230) !important;
+    background: var(--ms-surface, #fff) !important;
+    border: 1px solid var(--ms-border, #e2e8f0) !important;
+    font-family: inherit !important;
+}
+:global(.ms-swal-dialog) {
+    border-radius: 22px !important;
+    box-shadow: 0 30px 90px rgba(2,8,23,.22) !important;
+    padding: 1.5rem !important;
+}
+:global(.ms-swal-toast) {
+    border-radius: 16px !important;
+    box-shadow: 0 16px 44px rgba(15,35,25,.16) !important;
+}
+:global(.swal2-title), :global(.swal2-html-container) {
+    color: var(--ms-text, #182230) !important;
+}
+:global(.swal2-input), :global(.swal2-textarea) {
+    border: 1px solid var(--ms-input-border, #dfe5ef) !important;
+    border-radius: 11px !important;
+    background: var(--ms-input-bg, var(--ms-surface, #fff)) !important;
+    color: var(--ms-text, #182230) !important;
+    box-shadow: none !important;
+}
+:global(.swal2-input:focus), :global(.swal2-textarea:focus) {
+    border-color: var(--ms-primary, #078765) !important;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ms-primary, #078765) 14%, transparent) !important;
+}
+:global(.dark .ms-modal) {
+    background: var(--ms-surface, #17212b);
+    color: var(--ms-text, #e7edf4);
+    border-color: var(--ms-border, #334155);
+    box-shadow: 0 32px 90px rgba(0,0,0,.48);
+}
+:global(.dark .ms-modal-header) {
+    background: linear-gradient(135deg, color-mix(in srgb, var(--ms-primary, #10a77c) 12%, var(--ms-surface, #17212b)), var(--ms-surface, #17212b) 72%);
+    border-color: var(--ms-border, #334155);
+}
+:global(.dark .ms-modal-header h2),
+:global(.dark .ms-modal-body) { color: var(--ms-text, #e7edf4); }
+:global(.dark .ms-modal-header p) { color: var(--ms-text-secondary, #aab7c6); }
+:global(.dark .ms-modal-footer) {
+    background: color-mix(in srgb, var(--ms-surface, #17212b) 94%, transparent);
+    border-color: var(--ms-border, #334155);
+}
+:global(.dark .ms-modal-close) {
+    background: var(--ms-surface, #17212b);
+    border-color: var(--ms-border, #334155);
+    color: var(--ms-text-secondary, #aab7c6);
+}
+:global(.dark .ms-modal input:not([type=checkbox]):not([type=radio]),
+.dark .ms-modal select,.dark .ms-modal textarea) {
+    background: var(--ms-input-bg, #111a24) !important;
+    border-color: var(--ms-input-border, #3a4858) !important;
+    color: var(--ms-text, #e7edf4) !important;
+}
+@media (prefers-reduced-motion: reduce) {
+    :global(.ms-modal-close), :global(.ms-modal input), :global(.ms-modal select),
+    :global(.ms-modal textarea), :global(.ms-modal button) { transition: none !important; }
+}
+@media (max-width: 640px) {
+    :global(.ms-modal) { border-radius: 19px; }
+    :global(.ms-modal-header) { gap: 12px; }
+    :global(.ms-modal-header h2) { font-size: 18px; line-height: 1.35; }
+    :global(.ms-modal-body) { padding: 18px; }
+    :global(.ms-modal-footer) { display: flex; flex-wrap: wrap; gap: 8px; }
+    :global(.ms-modal-footer > button) { min-height: 40px; }
+}
+
 </style>
 
+
+
+
+/* MADINA Scale · premium modal system refinement */
+:global(.ms-modal-overlay) {
+  padding: clamp(14px, 3vw, 42px);
+  background: rgba(12, 24, 36, .58);
+  -webkit-backdrop-filter: blur(14px) saturate(118%);
+  backdrop-filter: blur(14px) saturate(118%);
+}
+:global(.ms-modal),
+:global(.ms-modal--large),
+:global(.ms-modal--detail) {
+  width: min(960px, calc(100vw - 28px));
+  max-height: min(92dvh, 900px);
+  border: 1px solid var(--ms-border, #e6ecef);
+  border-radius: 24px;
+  background: var(--ms-surface, #fff);
+  color: var(--ms-text, #17232d);
+  box-shadow: 0 28px 90px rgba(15, 31, 42, .22), 0 4px 16px rgba(15, 31, 42, .08);
+}
+:global(.ms-modal-header) {
+  min-height: 104px;
+  padding: 23px 28px;
+  border-bottom: 1px solid var(--ms-border, #e8eef0);
+  background: linear-gradient(115deg, var(--ms-modal-header-tint, #f2faf6), var(--ms-surface, #fff) 72%);
+}
+:global(.ms-modal-eyebrow) {
+  margin-bottom: 7px;
+  color: var(--ms-primary, #078765);
+  font-size: 10px;
+  letter-spacing: .16em;
+}
+:global(.ms-modal-header h2) {
+  color: var(--ms-text, #17232d);
+  font-size: clamp(19px, 2vw, 23px);
+  line-height: 1.25;
+  font-weight: 750;
+  letter-spacing: -.025em;
+}
+:global(.ms-modal-header p) {
+  margin-top: 6px;
+  color: var(--ms-text-secondary, #71808b);
+  font-size: 13px;
+  line-height: 1.5;
+}
+:global(.ms-modal-close) {
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--ms-border, #e5ebee);
+  border-radius: 14px;
+  background: var(--ms-surface-raised, #fff);
+  color: var(--ms-text-secondary, #71808b);
+  transition: background .18s ease, border-color .18s ease, color .18s ease, transform .18s ease;
+}
+:global(.ms-modal-close:hover) {
+  transform: rotate(3deg);
+  border-color: color-mix(in srgb, var(--ms-primary, #078765) 24%, var(--ms-border, #e5ebee));
+  background: var(--ms-primary-soft, #eff8f3);
+  color: var(--ms-primary, #078765);
+}
+:global(.ms-modal-body) {
+  padding: clamp(18px, 2.5vw, 30px);
+  background: var(--ms-surface, #fff);
+  color: var(--ms-text, #17232d);
+  scrollbar-color: var(--ms-scroll-thumb, #cbd7d8) transparent;
+}
+:global(.ms-modal-footer) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 15px clamp(18px, 2.5vw, 28px);
+  border-top: 1px solid var(--ms-border, #e8eef0);
+  background: color-mix(in srgb, var(--ms-surface, #fff) 94%, transparent);
+}
+:global(.ms-modal-body .rounded-xl.border),
+:global(.ms-modal-body .rounded-lg.border),
+:global(.ms-modal-body .grid.rounded-lg.border),
+:global(.ms-modal-body .grid.rounded-xl.border) {
+  border: 1px solid var(--ms-card-border, #e5eceb) !important;
+  border-radius: 15px !important;
+  background: var(--ms-card-surface, #fbfdfc);
+  box-shadow: 0 1px 2px rgba(19, 42, 34, .025);
+}
+:global(.ms-modal-body .rounded-xl.border:hover),
+:global(.ms-modal-body .rounded-lg.border:hover) {
+  border-color: var(--ms-card-border-hover, #d3e4dc) !important;
+}
+:global(.ms-modal-body label) {
+  color: var(--ms-text, #273640);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+:global(.ms-modal input:not([type=checkbox]):not([type=radio]),
+.ms-modal select,
+.ms-modal textarea) {
+  min-height: 42px;
+  width: 100%;
+  border: 1px solid var(--ms-input-border, #e0e8e8) !important;
+  border-radius: 12px !important;
+  background: var(--ms-input-bg, #fff) !important;
+  color: var(--ms-text, #17232d) !important;
+  padding: 9px 12px;
+  font-size: 13px;
+  box-shadow: inset 0 1px 1px rgba(15, 31, 42, .02);
+  transition: border-color .16s ease, box-shadow .16s ease, background .16s ease;
+}
+:global(.ms-modal textarea) { min-height: 96px; }
+:global(.ms-modal input::placeholder, .ms-modal textarea::placeholder) {
+  color: var(--ms-placeholder, #9aa8ad);
+}
+:global(.ms-modal input:focus, .ms-modal select:focus, .ms-modal textarea:focus) {
+  outline: none;
+  border-color: var(--ms-primary, #078765) !important;
+  box-shadow: 0 0 0 3px var(--ms-focus-ring, rgba(7, 135, 101, .12)) !important;
+}
+:global(.ms-modal input[type=checkbox], .ms-modal input[type=radio]) {
+  accent-color: var(--ms-primary, #078765);
+}
+:global(.ms-modal button) {
+  transition: background .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease, transform .16s ease;
+}
+:global(.ms-modal .rounded-lg.border),
+:global(.ms-modal-footer button.border) {
+  border-color: var(--ms-border-strong, #dce5e4) !important;
+  border-radius: 12px !important;
+}
+:global(.ms-modal-footer .bg-indigo-600),
+:global(.ms-modal-footer .orders-primary) {
+  border: 1px solid var(--ms-primary, #078765) !important;
+  border-radius: 12px !important;
+  background: var(--ms-primary, #078765) !important;
+  box-shadow: 0 5px 14px rgba(7, 135, 101, .16);
+}
+:global(.ms-modal-footer .bg-indigo-600:hover),
+:global(.ms-modal-footer .orders-primary:hover) {
+  filter: brightness(.96);
+  transform: translateY(-1px);
+}
+:global(.ms-modal .bg-indigo-600) {
+  border-radius: 11px;
+  background: var(--ms-primary, #078765);
+}
+:global(.ms-swal-dialog),
+:global(.ms-swal-toast) {
+  font-family: inherit !important;
+  border: 1px solid var(--ms-border, #e4ebea) !important;
+  background: var(--ms-surface, #fff) !important;
+  color: var(--ms-text, #17232d) !important;
+}
+:global(.ms-swal-dialog) {
+  width: min(440px, calc(100vw - 28px)) !important;
+  padding: 26px 24px 22px !important;
+  border-radius: 22px !important;
+  box-shadow: 0 26px 80px rgba(15, 31, 42, .2) !important;
+}
+:global(.ms-swal-toast) {
+  border-radius: 15px !important;
+  box-shadow: 0 14px 42px rgba(15, 31, 42, .16) !important;
+}
+:global(.swal2-title) {
+  color: var(--ms-text, #17232d) !important;
+  font-size: 19px !important;
+  font-weight: 750 !important;
+}
+:global(.swal2-html-container) {
+  color: var(--ms-text-secondary, #71808b) !important;
+  font-size: 13px !important;
+}
+:global(.swal2-input), :global(.swal2-textarea) {
+  border: 1px solid var(--ms-input-border, #e0e8e8) !important;
+  border-radius: 11px !important;
+  background: var(--ms-input-bg, #fff) !important;
+  color: var(--ms-text, #17232d) !important;
+  box-shadow: none !important;
+}
+:global(.swal2-input:focus), :global(.swal2-textarea:focus) {
+  border-color: var(--ms-primary, #078765) !important;
+  box-shadow: 0 0 0 3px var(--ms-focus-ring, rgba(7, 135, 101, .12)) !important;
+}
+:global(.swal2-confirm) {
+  border-radius: 11px !important;
+  font-weight: 700 !important;
+}
+:global(.swal2-cancel) {
+  border-radius: 11px !important;
+}
+:global(.swal2-container) { z-index: 3000 !important; }
+:global(.dark .ms-modal),
+:global(.dark .ms-modal-body) {
+  --ms-surface: #111b24;
+  --ms-surface-raised: #18242e;
+  --ms-card-surface: #15212a;
+  --ms-card-border: #2a3942;
+  --ms-card-border-hover: #3a554b;
+  --ms-border: #293841;
+  --ms-border-strong: #34464e;
+  --ms-input-bg: #17242d;
+  --ms-input-border: #34464e;
+  --ms-text: #e7eef1;
+  --ms-text-secondary: #9aabb2;
+  --ms-placeholder: #71848c;
+  --ms-modal-header-tint: #142a25;
+  --ms-primary-soft: #17382e;
+  --ms-focus-ring: rgba(36, 190, 139, .18);
+  --ms-scroll-thumb: #43565e;
+  background: var(--ms-surface);
+}
+:global(.dark .ms-modal-header),
+:global(.dark .ms-modal-footer) {
+  background: #14212a;
+  border-color: #293841;
+}
+:global(.dark .ms-modal-header h2),
+:global(.dark .ms-modal-body),
+:global(.dark .ms-modal-body label) { color: #e7eef1; }
+:global(.dark .ms-modal-header p) { color: #9aabb2; }
+:global(.dark .ms-modal-close) {
+  background: #1a2932;
+  border-color: #34464e;
+  color: #a9b8bd;
+}
+:global(.dark .ms-modal-body .rounded-xl.border),
+:global(.dark .ms-modal-body .rounded-lg.border) {
+  background: #15212a;
+  border-color: #2a3942 !important;
+}
+@media (max-width: 680px) {
+  :global(.ms-modal-overlay) { align-items: center; padding: 8px; }
+  :global(.ms-modal), :global(.ms-modal--large), :global(.ms-modal--detail) {
+    width: 100%;
+    max-height: 96dvh;
+    border-radius: 19px;
+  }
+  :global(.ms-modal-header) { min-height: 88px; padding: 17px 18px; }
+  :global(.ms-modal-close) { width: 38px; height: 38px; flex-basis: 38px; }
+  :global(.ms-modal-body) { padding: 16px; }
+  :global(.ms-modal-footer) { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :global(.ms-modal *), :global(.ms-swal-dialog *) { transition: none !important; animation: none !important; }
+}

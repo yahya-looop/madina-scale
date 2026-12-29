@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import Swal from 'sweetalert2';
 import { Head } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
@@ -132,6 +133,75 @@ const loading = ref(false);
 const saving = ref(false);
 const error = ref('');
 const success = ref('');
+
+const paymentToast = Swal.mixin({
+    toast: true,
+    position: 'top-end',
+    showConfirmButton: false,
+    timer: 4600,
+    timerProgressBar: true,
+    customClass: { popup: 'ms-swal-toast' },
+});
+watch(success, (message) => {
+    if (message) paymentToast.fire({ icon: 'success', title: message });
+});
+watch(error, (message) => {
+    if (message) paymentToast.fire({ icon: 'error', title: message, timer: 6500 });
+});
+async function confirmPaymentAction(options: {
+    title: string;
+    text: string;
+    confirmText?: string;
+    destructive?: boolean;
+    warning?: boolean;
+}): Promise<boolean> {
+    const result = await Swal.fire({
+        title: options.title,
+        text: options.text,
+        icon: options.destructive ? 'warning' : options.warning ? 'warning' : 'question',
+        showCancelButton: true,
+        confirmButtonText: options.confirmText || 'Confirm',
+        cancelButtonText: 'Cancel',
+        reverseButtons: true,
+        focusCancel: true,
+        buttonsStyling: true,
+        confirmButtonColor: options.destructive ? '#dc3939' : options.warning ? '#c58a22' : '#078765',
+        cancelButtonColor: '#64748b',
+        customClass: { popup: 'ms-swal-dialog' },
+    });
+    return result.isConfirmed;
+}
+async function requestPaymentText(options: {
+    title: string;
+    text: string;
+    inputLabel: string;
+    placeholder?: string;
+    minLength: number;
+}): Promise<string | null> {
+    const result = await Swal.fire({
+        title: options.title,
+        text: options.text,
+        input: 'textarea',
+        inputLabel: options.inputLabel,
+        inputPlaceholder: options.placeholder || '',
+        inputAttributes: { maxlength: '1000', 'aria-label': options.inputLabel },
+        inputValidator: (value) => {
+            if (!value || value.trim().length < options.minLength) {
+                return `Please enter at least ${options.minLength} characters.`;
+            }
+            return undefined;
+        },
+        showCancelButton: true,
+        confirmButtonText: 'Continue',
+        cancelButtonText: 'Cancel',
+        reverseButtons: true,
+        focusCancel: true,
+        confirmButtonColor: '#078765',
+        customClass: { popup: 'ms-swal-dialog' },
+    });
+    return result.isConfirmed && typeof result.value === 'string' ? result.value.trim() : null;
+}
+
 const payments = ref<Payment[]>([]);
 const bankTransfers = ref<BankTransfer[]>([]);
 const gatewayAttempts = ref<GatewayAttempt[]>([]);
@@ -166,6 +236,16 @@ const filterLocation = ref('');
 const showModal = ref(false);
 const showRefundResolution = ref(false);
 const showRefundRequest = ref(false);
+
+const previousBodyOverflow = typeof document !== 'undefined' ? document.body.style.overflow : '';
+watch([showModal, showRefundRequest, showRefundResolution], ([receiptOpen, refundOpen, resolutionOpen]) => {
+    if (typeof document === 'undefined') return;
+    document.body.style.overflow = receiptOpen || refundOpen || resolutionOpen ? 'hidden' : previousBodyOverflow;
+}, { flush: 'sync' });
+onBeforeUnmount(() => {
+    if (typeof document !== 'undefined') document.body.style.overflow = previousBodyOverflow;
+});
+
 const selectedGatewayAttempt = ref<GatewayAttempt | null>(null);
 const refundRequest = reactive({
     amount: '',
@@ -394,7 +474,7 @@ async function receiveBankTransfer(order: BankTransfer): Promise<void> {
 async function saveGatewayConfig(): Promise<void> {
     if (!props.canManagePayments) return;
     if (gatewayConfigForm.is_enabled && gatewayConfigForm.environment === 'live') {
-        if (!window.confirm('Enable LIVE SSLCommerz checkout? Real customer payments will be processed. Confirm that merchant approval and sandbox testing are complete.')) return;
+        if (!(await confirmPaymentAction({ title: 'Enable live checkout?', text: 'Real customer payments will be processed. Confirm that merchant approval and sandbox testing are complete.', confirmText: 'Enable live checkout', warning: true }))) return;
     }
     saving.value = true;
     error.value = '';
@@ -424,7 +504,7 @@ async function saveGatewayConfig(): Promise<void> {
 }
 async function approveGatewayRisk(attempt: GatewayAttempt): Promise<void> {
     if (!attempt.financial_transaction_id) return;
-    if (!window.confirm(`Approve the verified SSLCommerz risk review for ${attempt.transaction_id}? The payment receipt is already posted.`)) return;
+    if (!(await confirmPaymentAction({ title: 'Approve payment risk review?', text: `Approve the verified SSLCommerz risk review for ${attempt.transaction_id}? The payment receipt is already posted.`, confirmText: 'Approve review' }))) return;
     saving.value = true;
     error.value = '';
     success.value = '';
@@ -459,11 +539,15 @@ async function refreshGatewayAttempt(attempt: GatewayAttempt): Promise<void> {
     }
 }
 async function resolveGatewayAttempt(attempt: GatewayAttempt): Promise<void> {
-    const evidence = window.prompt(
-        'Enter the SSLCommerz merchant-portal evidence confirming that this payment was not processed (minimum 12 characters).',
-    );
-    if (!evidence || evidence.trim().length < 12) return;
-    if (!window.confirm(`Mark ${attempt.transaction_id} as failed after checking SSLCommerz and recording this evidence?`)) return;
+    const evidence = await requestPaymentText({
+        title: 'Reconcile failed payment',
+        text: 'Enter the SSLCommerz merchant-portal evidence confirming that this payment was not processed.',
+        inputLabel: 'Merchant portal evidence (minimum 12 characters)',
+        placeholder: 'Record the verified provider status and reference…',
+        minLength: 12,
+    });
+    if (!evidence) return;
+    if (!(await confirmPaymentAction({ title: 'Mark payment as failed?', text: `Mark ${attempt.transaction_id} as failed after checking SSLCommerz and recording this evidence?`, confirmText: 'Confirm failed status', destructive: true }))) return;
 
     saving.value = true;
     error.value = '';
@@ -633,9 +717,15 @@ async function importSettlement(): Promise<void> {
 }
 async function voidSettlement(settlement: Settlement): Promise<void> {
     if (settlement.status !== 'draft') return;
-    const reason = window.prompt('Why are you discarding this draft settlement? (minimum 5 characters)');
-    if (!reason || reason.trim().length < 5) return;
-    if (!window.confirm(`Discard draft ${settlement.settlement_reference}? No ledger entry has been posted.`)) return;
+    const reason = await requestPaymentText({
+        title: 'Discard draft settlement',
+        text: `Provide a reason for discarding ${settlement.settlement_reference}. No ledger entry has been posted.`,
+        inputLabel: 'Reason (minimum 5 characters)',
+        placeholder: 'Enter the reason for discarding this draft…',
+        minLength: 5,
+    });
+    if (!reason) return;
+    if (!(await confirmPaymentAction({ title: 'Discard this settlement draft?', text: `Discard draft ${settlement.settlement_reference}? No ledger entry has been posted.`, confirmText: 'Discard draft', destructive: true }))) return;
     saving.value = true;
     error.value = '';
     success.value = '';
@@ -654,7 +744,7 @@ async function voidSettlement(settlement: Settlement): Promise<void> {
 }
 async function reconcileSettlement(settlement: Settlement): Promise<void> {
     if (settlement.status !== 'draft') return;
-    if (!window.confirm(`Reconcile ${settlement.settlement_reference} and post its journal entry to the general ledger? This action cannot be undone.`)) return;
+    if (!(await confirmPaymentAction({ title: 'Reconcile settlement?', text: `Reconcile ${settlement.settlement_reference} and post its journal entry to the general ledger? This action cannot be undone.`, confirmText: 'Reconcile settlement', warning: true }))) return;
     saving.value = true;
     error.value = '';
     success.value = '';
@@ -719,19 +809,6 @@ onMounted(load);
                     </button>
                 </div>
             </header>
-
-            <div
-                v-if="error"
-                class="payments-alert payments-alert-error"
-            >
-                {{ error }}
-            </div>
-            <div
-                v-if="success"
-                class="payments-alert payments-alert-success"
-            >
-                {{ success }}
-            </div>
 
             <div class="payments-metrics-grid">
                 <div class="payments-metric-card">
@@ -1180,17 +1257,18 @@ onMounted(load);
             </p>
         </div>
 
+        <Teleport to="body">
         <div
             v-if="showRefundRequest"
-            class="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4"
+            class="payments-modal-overlay fixed inset-0 z-[110] flex items-center justify-center p-4" role="presentation"
         >
-            <form class="w-full max-w-xl rounded-2xl bg-white p-6 shadow-2xl" @submit.prevent="submitRefundRequest">
+            <form class="payments-modal-form w-full max-w-xl rounded-2xl bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="refund-request-title" @submit.prevent="submitRefundRequest">
                 <div class="flex items-start justify-between gap-4">
                     <div>
-                        <h2 class="text-lg font-bold text-slate-900">Request SSLCommerz refund</h2>
+                        <h2 id="refund-request-title" class="text-lg font-bold text-slate-900">Request SSLCommerz refund</h2>
                         <p class="mt-1 text-sm text-slate-500">The requested amount is reserved immediately. A request is not complete until SSLCommerz confirms the refund as refunded.</p>
                     </div>
-                    <button type="button" class="text-2xl text-slate-400" @click="showRefundRequest = false">×</button>
+                    <button type="button" class="payments-modal-close" aria-label="Close refund request dialog" @click="showRefundRequest = false"><Icon name="x" :size="17" /></button>
                 </div>
                 <div class="mt-5 grid gap-4">
                     <label class="grid gap-1 text-sm font-medium text-slate-700">
@@ -1209,18 +1287,20 @@ onMounted(load);
                 </div>
             </form>
         </div>
+        </Teleport>
 
+        <Teleport to="body">
         <div
             v-if="showRefundResolution"
-            class="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4"
+            class="payments-modal-overlay fixed inset-0 z-[110] flex items-center justify-center p-4" role="presentation"
         >
-            <form class="w-full max-w-xl rounded-2xl bg-white p-6 shadow-2xl" @submit.prevent="submitRefundResolution">
+            <form class="payments-modal-form w-full max-w-xl rounded-2xl bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="refund-resolution-title" @submit.prevent="submitRefundResolution">
                 <div class="flex items-start justify-between gap-4">
                     <div>
-                        <h2 class="text-lg font-bold text-slate-900">Manually reconcile refund</h2>
+                        <h2 id="refund-resolution-title" class="text-lg font-bold text-slate-900">Manually reconcile refund</h2>
                         <p class="mt-1 text-sm text-slate-500">Only proceed after checking the SSLCommerz merchant portal. This action changes the reserved refund balance and may post a finance journal.</p>
                     </div>
-                    <button type="button" class="text-2xl text-slate-400" @click="showRefundResolution = false">×</button>
+                    <button type="button" class="payments-modal-close" aria-label="Close refund reconciliation dialog" @click="showRefundResolution = false"><Icon name="x" :size="17" /></button>
                 </div>
                 <div class="mt-5 grid gap-4">
                     <label class="grid gap-1 text-sm font-medium text-slate-700">
@@ -1245,15 +1325,17 @@ onMounted(load);
                 </div>
             </form>
         </div>
+        </Teleport>
 
+        <Teleport to="body">
         <div
             v-if="showModal"
-            class="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4"
+            class="payments-modal-overlay fixed inset-0 z-[100] flex items-center justify-center p-4" role="presentation"
         >
-            <div class="w-full max-w-xl rounded-2xl bg-white p-6 shadow-2xl">
+            <div class="payments-modal-card w-full max-w-xl rounded-2xl bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="receive-payment-title">
                 <div class="flex items-start justify-between">
                     <div>
-                        <h2 class="text-xl font-bold text-slate-900">
+                        <h2 id="receive-payment-title" class="text-xl font-bold text-slate-900">
                             Receive customer payment
                         </h2>
                         <p class="mt-1 text-sm text-slate-500">
@@ -1262,10 +1344,12 @@ onMounted(load);
                         </p>
                     </div>
                     <button
-                        class="text-2xl text-slate-400"
+                        class="payments-modal-close"
+                        type="button"
+                        aria-label="Close receive payment dialog"
                         @click="showModal = false"
                     >
-                        ×
+                        <Icon name="x" :size="17" />
                     </button>
                 </div>
                 <div class="mt-5 grid gap-4 sm:grid-cols-2">
@@ -1408,6 +1492,7 @@ onMounted(load);
                 </div>
             </div>
         </div>
+        </Teleport>
     </ErpLayout>
 </template>
 
@@ -1888,9 +1973,9 @@ onMounted(load);
 .payments-enterprise-page .payments-metric-icon {
     display: grid;
     place-items: center;
-    width: 40px;
-    height: 40px;
-    flex: 0 0 40px;
+    width: 44px;
+    height: 42px;
+    flex: 0 0 44px;
     border-radius: 13px;
 }
 .payments-enterprise-page .payments-metric-icon.icon-blue {
@@ -2206,5 +2291,489 @@ onMounted(load);
     .payments-enterprise-page .payments-metric-value { font-size: 23px; }
     .payments-enterprise-page .payments-panel table { min-width: 760px; }
 }
+
+
+/* MADINA Scale · Payments modal, confirmation and notification system */
+.payments-enterprise-page .payments-modal-overlay {
+    z-index: 1000;
+    padding: clamp(12px, 2.4vw, 34px);
+    overflow-y: auto;
+    isolation: isolate;
+    background: rgba(7, 13, 24, .80);
+    -webkit-backdrop-filter: blur(14px) saturate(112%);
+    backdrop-filter: blur(14px) saturate(112%);
+}
+.payments-enterprise-page .payments-modal-form,
+.payments-enterprise-page .payments-modal-card {
+    display: flex;
+    flex-direction: column;
+    width: min(760px, calc(100vw - 24px));
+    max-height: 92dvh;
+    min-height: 0;
+    overflow: hidden;
+    padding: 0;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 22px;
+    background-color: #ffffff !important;
+    background-image: none !important;
+    opacity: 1 !important;
+    color: var(--foreground, #182230);
+    box-shadow: 0 34px 96px rgba(2, 8, 23, .34), 0 8px 24px rgba(2, 8, 23, .12);
+}
+.payments-enterprise-page .payments-modal-form > div:first-child,
+.payments-enterprise-page .payments-modal-card > div:first-child {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 18px;
+    flex: 0 0 auto;
+    padding: 22px 26px;
+    border-bottom: 1px solid var(--border, #e8edf3);
+    background: color-mix(in srgb, var(--card, #fff) 94%, #078765 6%);
+}
+.payments-enterprise-page .payments-modal-form h2,
+.payments-enterprise-page .payments-modal-card h2 {
+    margin: 0;
+    color: var(--foreground, #182230);
+    font-size: clamp(19px, 2vw, 23px);
+    line-height: 1.3;
+    font-weight: 780;
+    letter-spacing: -.025em;
+}
+.payments-enterprise-page .payments-modal-form > div:first-child p,
+.payments-enterprise-page .payments-modal-card > div:first-child p {
+    max-width: 650px;
+    margin-top: 7px;
+    color: var(--muted-foreground, #667487);
+    font-size: 12px;
+    line-height: 1.6;
+}
+.payments-enterprise-page .payments-modal-close {
+    display: inline-grid;
+    place-items: center;
+    width: 44px;
+    height: 42px;
+    flex: 0 0 44px;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 12px;
+    background: #ffffff;
+    color: #667085;
+    font-size: 0;
+    line-height: 1;
+    cursor: pointer;
+    transition: .18s ease;
+}
+.payments-enterprise-page .payments-modal-close:hover {
+    border-color: #b9dfcf;
+    background: #effaf4;
+    color: #078765;
+}
+.payments-enterprise-page .payments-modal-form > div:nth-child(2),
+.payments-enterprise-page .payments-modal-card > div:nth-child(2) {
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    padding: 23px 26px;
+    scrollbar-gutter: stable;
+}
+.payments-enterprise-page .payments-modal-form > div:last-child,
+.payments-enterprise-page .payments-modal-card > div:last-child {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex: 0 0 auto;
+    gap: 9px;
+    margin: 0;
+    padding: 14px 26px;
+    border-top: 1px solid var(--border, #e8edf3);
+    background: color-mix(in srgb, var(--card, #fff) 96%, transparent);
+}
+.payments-enterprise-page .payments-modal-form label,
+.payments-enterprise-page .payments-modal-card label {
+    color: var(--foreground, #344054);
+    font-size: 12px;
+    font-weight: 650;
+    line-height: 1.5;
+}
+.payments-enterprise-page .payments-modal-form input:not([type=checkbox]):not([type=radio]),
+.payments-enterprise-page .payments-modal-form select,
+.payments-enterprise-page .payments-modal-form textarea,
+.payments-enterprise-page .payments-modal-card input:not([type=checkbox]):not([type=radio]),
+.payments-enterprise-page .payments-modal-card select,
+.payments-enterprise-page .payments-modal-card textarea {
+    width: 100%;
+    min-height: 42px;
+    border: 1px solid var(--border, #dfe5ef) !important;
+    border-radius: 10px !important;
+    background: var(--background, #fff) !important;
+    color: var(--foreground, #182230) !important;
+    padding: 9px 12px;
+    font-size: 13px;
+    outline: none;
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, .025);
+    transition: border-color .16s ease, box-shadow .16s ease;
+}
+.payments-enterprise-page .payments-modal-form textarea,
+.payments-enterprise-page .payments-modal-card textarea { min-height: 96px; }
+.payments-enterprise-page .payments-modal-form input:focus,
+.payments-enterprise-page .payments-modal-form select:focus,
+.payments-enterprise-page .payments-modal-form textarea:focus,
+.payments-enterprise-page .payments-modal-card input:focus,
+.payments-enterprise-page .payments-modal-card select:focus,
+.payments-enterprise-page .payments-modal-card textarea:focus {
+    border-color: #078765 !important;
+    box-shadow: 0 0 0 3px rgba(7, 135, 101, .12) !important;
+}
+.payments-enterprise-page .payments-modal-form .bg-slate-50 {
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 13px;
+    background: var(--muted, #f8fafc);
+}
+.payments-enterprise-page .payments-modal-form button:not(.payments-modal-close),
+.payments-enterprise-page .payments-modal-card button {
+    min-height: 40px;
+    border-radius: 10px;
+    font-size: 12px;
+    font-weight: 700;
+    transition: .16s ease;
+}
+.payments-enterprise-page .payments-modal-form button:disabled,
+.payments-enterprise-page .payments-modal-card button:disabled {
+    cursor: not-allowed;
+    opacity: .52;
+}
+.payments-enterprise-page .payments-modal-form button.bg-emerald-700,
+.payments-enterprise-page .payments-modal-card button.bg-emerald-600 {
+    background: #078765;
+    box-shadow: 0 5px 14px rgba(7, 135, 101, .15);
+}
+.payments-enterprise-page .payments-modal-form button.bg-amber-700 {
+    background: #bd8424;
+}
+.payments-enterprise-page .payments-modal-form button.border,
+.payments-enterprise-page .payments-modal-card button.border {
+    border-color: var(--border, #dfe5ef);
+    background: var(--card, #fff);
+    color: var(--foreground, #344054);
+}
+.payments-enterprise-page .payments-modal-form button.border:hover,
+.payments-enterprise-page .payments-modal-card button.border:hover {
+    background: var(--muted, #f8fafc);
+}
+.payments-enterprise-page .payments-alert { display: none; }
+
+/* SweetAlert2 confirmations and top-right toast alerts */
+:global(.swal2-container) { z-index: 2200 !important; }
+:global(.ms-swal-dialog),
+:global(.ms-swal-toast) {
+    border: 1px solid var(--border, #e2e8f0) !important;
+    background: var(--card, #fff) !important;
+    color: var(--foreground, #182230) !important;
+    font-family: inherit !important;
+}
+:global(.ms-swal-dialog) {
+    width: min(480px, calc(100vw - 28px)) !important;
+    padding: 24px !important;
+    border-radius: 20px !important;
+    box-shadow: 0 30px 90px rgba(2, 8, 23, .26) !important;
+}
+:global(.ms-swal-toast) {
+    width: min(410px, calc(100vw - 28px)) !important;
+    padding: 13px 14px !important;
+    border-radius: 15px !important;
+    box-shadow: 0 16px 44px rgba(15, 35, 25, .18) !important;
+}
+:global(.swal2-title) {
+    color: var(--foreground, #182230) !important;
+    font-size: 18px !important;
+    font-weight: 780 !important;
+    letter-spacing: -.02em !important;
+}
+:global(.swal2-html-container),
+:global(.swal2-validation-message) {
+    color: var(--muted-foreground, #667487) !important;
+    font-size: 13px !important;
+    line-height: 1.55 !important;
+}
+:global(.swal2-input-label) {
+    color: var(--foreground, #344054) !important;
+    font-size: 12px !important;
+    font-weight: 650 !important;
+}
+:global(.swal2-textarea) {
+    min-height: 112px !important;
+    border: 1px solid var(--border, #dfe5ef) !important;
+    border-radius: 11px !important;
+    background: var(--background, #fff) !important;
+    color: var(--foreground, #182230) !important;
+    font: inherit !important;
+    font-size: 13px !important;
+    box-shadow: none !important;
+}
+:global(.swal2-textarea:focus) {
+    border-color: #078765 !important;
+    box-shadow: 0 0 0 3px rgba(7, 135, 101, .12) !important;
+}
+:global(.swal2-actions button) {
+    min-height: 40px !important;
+    border-radius: 10px !important;
+    padding-inline: 17px !important;
+    font-size: 12px !important;
+    font-weight: 700 !important;
+}
+:global(.dark .payments-modal-form),
+:global(.dark .payments-modal-card) {
+    --card: #111b24;
+    --background: #17242d;
+    --foreground: #e7eef1;
+    --muted: #1a2932;
+    --muted-foreground: #9aabb2;
+    --border: #2b3b44;
+    background-color: #111b24 !important;
+    background-image: none !important;
+    opacity: 1 !important;
+    color: var(--foreground);
+}
+:global(.dark .payments-modal-form > div:first-child),
+:global(.dark .payments-modal-card > div:first-child),
+:global(.dark .payments-modal-form > div:last-child),
+:global(.dark .payments-modal-card > div:last-child) {
+    border-color: #2b3b44;
+    background: #14212a;
+}
+:global(.dark .payments-modal-form h2),
+:global(.dark .payments-modal-card h2),
+:global(.dark .payments-modal-form label),
+:global(.dark .payments-modal-card label) { color: #e7eef1; }
+:global(.dark .payments-modal-form > div:first-child p),
+:global(.dark .payments-modal-card > div:first-child p) { color: #9aabb2; }
+:global(.dark .payments-modal-close) {
+    border-color: #34464e;
+    background: #1a2932;
+    color: #a9b8bd;
+}
+:global(.dark .payments-modal-form .bg-slate-50) {
+    border-color: #2b3b44;
+    background: #17242d;
+}
+@media (max-width: 680px) {
+    .payments-enterprise-page .payments-modal-overlay { padding: 8px; }
+    .payments-enterprise-page .payments-modal-form,
+    .payments-enterprise-page .payments-modal-card {
+        width: calc(100vw - 16px);
+        max-height: 94dvh;
+        border-radius: 18px;
+    }
+    .payments-enterprise-page .payments-modal-form > div:first-child,
+    .payments-enterprise-page .payments-modal-card > div:first-child {
+        padding: 17px 18px;
+    }
+    .payments-enterprise-page .payments-modal-form > div:nth-child(2),
+    .payments-enterprise-page .payments-modal-card > div:nth-child(2) { padding: 17px 18px; }
+    .payments-enterprise-page .payments-modal-form > div:last-child,
+    .payments-enterprise-page .payments-modal-card > div:last-child {
+        flex-wrap: wrap;
+        padding: 12px 18px calc(12px + env(safe-area-inset-bottom));
+    }
+    .payments-enterprise-page .payments-modal-form > div:last-child button,
+    .payments-enterprise-page .payments-modal-card > div:last-child button { flex: 1 1 auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .payments-enterprise-page .payments-modal-form *,
+    .payments-enterprise-page .payments-modal-card * { transition: none !important; animation: none !important; }
+}
+
+
+
+/* Payments modal viewport layer — align with the Customers modal system.
+   Teleport keeps the overlay outside page stacking/overflow contexts. */
+:global(.payments-modal-overlay) {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 1500 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+    padding: 20px !important;
+    background: rgb(15 23 42 / 54%) !important;
+    -webkit-backdrop-filter: blur(7px) !important;
+    backdrop-filter: blur(7px) !important;
+}
+:global(.payments-modal-form),
+:global(.payments-modal-card) {
+    position: relative;
+    display: flex !important;
+    flex: 0 1 auto;
+    flex-direction: column !important;
+    width: min(760px, 100%) !important;
+    max-width: 760px !important;
+    max-height: calc(100dvh - 40px) !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+    padding: 0 !important;
+    border: 1px solid #dfe5ef !important;
+    border-radius: 16px !important;
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    background-image: none !important;
+    opacity: 1 !important;
+    color: #172033 !important;
+    box-shadow: 0 24px 80px rgb(2 6 23 / 22%) !important;
+    isolation: isolate;
+}
+:global(.payments-modal-form > div:first-child),
+:global(.payments-modal-card > div:first-child) {
+    display: flex !important;
+    flex: 0 0 auto !important;
+    align-items: flex-start !important;
+    justify-content: space-between !important;
+    gap: 12px !important;
+    padding: 18px 22px 14px !important;
+    border-bottom: 1px solid #e8edf4 !important;
+    background: linear-gradient(115deg, #ffffff 0%, #f8fbff 100%) !important;
+}
+:global(.payments-modal-form h2),
+:global(.payments-modal-card h2) {
+    margin: 0 !important;
+    color: #172033 !important;
+    font-size: 20px !important;
+    font-weight: 750 !important;
+    letter-spacing: -.025em !important;
+    line-height: 1.25 !important;
+}
+:global(.payments-modal-form > div:first-child p),
+:global(.payments-modal-card > div:first-child p) {
+    margin-top: 5px !important;
+    color: #788397 !important;
+    font-size: 12px !important;
+    line-height: 1.5 !important;
+}
+:global(.payments-modal-close) {
+    display: grid !important;
+    flex: 0 0 36px !important;
+    place-items: center !important;
+    width: 36px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 !important;
+    border: 1px solid #e2e8f0 !important;
+    border-radius: 10px !important;
+    background: #ffffff !important;
+    color: #788397 !important;
+    cursor: pointer;
+    transition: background 150ms ease, color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+:global(.payments-modal-close:hover) {
+    transform: rotate(3deg);
+    border-color: #cbd5e1 !important;
+    background: #f1f5f9 !important;
+    color: #3159c9 !important;
+}
+:global(.payments-modal-close:focus-visible) {
+    outline: 3px solid rgb(49 89 201 / 18%) !important;
+    outline-offset: 2px;
+}
+:global(.payments-modal-form > div:nth-child(2)),
+:global(.payments-modal-card > div:nth-child(2)) {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    overscroll-behavior: contain;
+    padding: 20px 22px !important;
+    background: #ffffff !important;
+    scrollbar-color: #cbd5e1 transparent;
+    scrollbar-width: thin;
+}
+:global(.payments-modal-form > div:last-child),
+:global(.payments-modal-card > div:last-child) {
+    display: flex !important;
+    flex: 0 0 auto !important;
+    align-items: center !important;
+    justify-content: flex-end !important;
+    gap: 9px !important;
+    margin: 0 !important;
+    padding: 12px 22px !important;
+    border-top: 1px solid #e8edf4 !important;
+    background: #ffffff !important;
+}
+:global(.payments-modal-form input:not([type="checkbox"]):not([type="radio"])),
+:global(.payments-modal-form select),
+:global(.payments-modal-form textarea),
+:global(.payments-modal-card input:not([type="checkbox"]):not([type="radio"])),
+:global(.payments-modal-card select),
+:global(.payments-modal-card textarea) {
+    background-color: #ffffff !important;
+    color: #172033 !important;
+}
+:global(.dark .payments-modal-form),
+:global(.dark .payments-modal-card) {
+    border-color: #2b3b44 !important;
+    background: #111b24 !important;
+    color: #e7eef1 !important;
+}
+:global(.dark .payments-modal-form > div:first-child),
+:global(.dark .payments-modal-card > div:first-child),
+:global(.dark .payments-modal-form > div:last-child),
+:global(.dark .payments-modal-card > div:last-child) {
+    border-color: #2b3b44 !important;
+    background: #14212a !important;
+}
+:global(.dark .payments-modal-form > div:nth-child(2)),
+:global(.dark .payments-modal-card > div:nth-child(2)) {
+    background: #111b24 !important;
+}
+:global(.dark .payments-modal-form h2),
+:global(.dark .payments-modal-card h2),
+:global(.dark .payments-modal-form label),
+:global(.dark .payments-modal-card label) {
+    color: #e7eef1 !important;
+}
+:global(.dark .payments-modal-form > div:first-child p),
+:global(.dark .payments-modal-card > div:first-child p) {
+    color: #9aabb2 !important;
+}
+:global(.dark .payments-modal-close) {
+    border-color: #34464e !important;
+    background: #1a2932 !important;
+    color: #a9b8bd !important;
+}
+@media (max-width: 680px) {
+    :global(.payments-modal-overlay) {
+        align-items: center !important;
+        padding: 10px !important;
+    }
+    :global(.payments-modal-form),
+    :global(.payments-modal-card) {
+        width: 100% !important;
+        max-width: 100% !important;
+        max-height: calc(100dvh - 20px) !important;
+        border-radius: 15px !important;
+    }
+    :global(.payments-modal-form > div:first-child),
+    :global(.payments-modal-card > div:first-child) {
+        padding: 14px 15px !important;
+    }
+    :global(.payments-modal-form > div:nth-child(2)),
+    :global(.payments-modal-card > div:nth-child(2)) {
+        padding: 15px !important;
+    }
+    :global(.payments-modal-form > div:last-child),
+    :global(.payments-modal-card > div:last-child) {
+        flex-wrap: wrap;
+        padding: 11px 14px calc(11px + env(safe-area-inset-bottom)) !important;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    :global(.payments-modal-form *),
+    :global(.payments-modal-card *) {
+        transition: none !important;
+        animation: none !important;
+    }
+}
+
 </style>
 
