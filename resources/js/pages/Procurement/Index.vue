@@ -1387,36 +1387,58 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleProcurementMod
                             <td class="p-3">
                                 <div class="orders-row-actions">
                                     <button
-                                        v-if="['draft', 'rejected'].includes(r.status)"
+                                        v-if="
+                                            ['draft', 'rejected'].includes(
+                                                r.status,
+                                            )
+                                        "
+                                        class="text-[var(--ms-primary)]"
+                                        @click="submitRequisition(r)"
                                         type="button"
                                         title="Submit requisition"
                                         aria-label="Submit requisition"
-                                        @click="submitRequisition(r)"
-                                    ><Icon name="arrow-up-right" :size="16" /></button>
-                                    <button
-                                        v-if="['draft', 'submitted'].includes(r.status)"
+                                    >
+                                        <Icon name="list-check" :size="16" />
+                                    </button
+                                    ><button
+                                        v-if="
+                                            ['draft', 'submitted'].includes(
+                                                r.status,
+                                            )
+                                        "
                                         type="button"
                                         title="Approve requisition"
                                         aria-label="Approve requisition"
-                                        class="action-approve"
                                         @click="approveRequisition(r)"
-                                    ><Icon name="check" :size="16" /></button>
-                                    <button
-                                        v-if="['draft', 'submitted'].includes(r.status)"
+                                    >
+                                        <Icon name="check" :size="16" />
+                                    </button
+                                    ><button
+                                        v-if="
+                                            ['draft', 'submitted'].includes(
+                                                r.status,
+                                            )
+                                        "
                                         type="button"
                                         title="Reject requisition"
                                         aria-label="Reject requisition"
-                                        class="action-reject"
                                         @click="rejectRequisition(r)"
-                                    ><Icon name="x" :size="16" /></button>
-                                    <button
-                                        v-if="['draft', 'rejected'].includes(r.status)"
+                                    >
+                                        <Icon name="clipboard-x" :size="16" />
+                                    </button
+                                    ><button
+                                        v-if="
+                                            ['draft', 'rejected'].includes(
+                                                r.status,
+                                            )
+                                        "
                                         type="button"
                                         title="Cancel requisition"
                                         aria-label="Cancel requisition"
-                                        class="action-muted"
                                         @click="cancelRequisition(r)"
-                                    ><Icon name="ban" :size="16" /></button>
+                                    >
+                                        <Icon name="x" :size="16" />
+                                    </button>
                                 </div>
                             </td>
                         </tr>
@@ -1457,57 +1479,86 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleProcurementMod
                             <td class="p-3">
                                 <div class="orders-row-actions">
                                     <button
-                                        v-if="['draft', 'rejected'].includes(po.status)"
+                                        v-if="
+                                            ['draft', 'rejected'].includes(
+                                                po.status,
+                                            )
+                                        "
                                         type="button"
                                         title="Submit purchase order"
                                         aria-label="Submit purchase order"
                                         @click="submitOrder(po)"
-                                    ><Icon name="arrow-up-right" :size="16" /></button>
-                                    <button
-                                        v-if="['draft', 'submitted'].includes(po.status)"
+                                    >
+                                        <Icon name="list-check" :size="16" />
+                                    </button
+                                    ><button
+                                        v-if="
+                                            ['draft', 'submitted'].includes(
+                                                po.status,
+                                            )
+                                        "
                                         type="button"
                                         title="Approve purchase order"
                                         aria-label="Approve purchase order"
-                                        class="action-approve"
                                         @click="approveOrder(po)"
-                                    ><Icon name="check" :size="16" /></button>
-                                    <button
-                                        v-if="['draft', 'submitted'].includes(po.status)"
+                                    >
+                                        <Icon name="check" :size="16" />
+                                    </button
+                                    ><button
+                                        v-if="
+                                            ['draft', 'submitted'].includes(
+                                                po.status,
+                                            )
+                                        "
                                         type="button"
                                         title="Reject purchase order"
                                         aria-label="Reject purchase order"
-                                        class="action-reject"
                                         @click="rejectOrder(po)"
-                                    ><Icon name="x" :size="16" /></button>
-                                    <button
-                                        v-if="['draft', 'rejected'].includes(po.status)"
+                                    >
+                                        <Icon name="clipboard-x" :size="16" />
+                                    </button
+                                    ><button
+                                        v-if="
+                                            ['draft', 'rejected'].includes(
+                                                po.status,
+                                            )
+                                        "
                                         type="button"
                                         title="Cancel purchase order"
                                         aria-label="Cancel purchase order"
-                                        class="action-muted"
                                         @click="cancelOrder(po)"
-                                    ><Icon name="ban" :size="16" /></button>
-                                    <button
+                                    >
+                                        <Icon name="x" :size="16" />
+                                    </button
+                                    ><button
                                         v-if="po.status === 'approved'"
-                                        type="button"
-                                        title="Request purchase order revision"
-                                        aria-label="Request purchase order revision"
+                                        class="cursor-pointer text-[var(--ms-primary)] hover:underline"
                                         @click="openRevision(po)"
-                                    ><Icon name="file-edit" :size="16" /></button>
-                                    <button
-                                        v-if="['approved', 'partially_received'].includes(po.status)"
-                                        type="button"
-                                        title="Receive goods"
-                                        aria-label="Receive goods"
+                                    >
+                                        Request revision</button
+                                    ><button
+                                        v-if="
+                                            [
+                                                'approved',
+                                                'partially_received',
+                                            ].includes(po.status)
+                                        "
+                                        class="cursor-pointer text-[var(--ms-primary)] hover:underline"
                                         @click="openReceive(po)"
-                                    ><Icon name="package" :size="16" /></button>
-                                    <button
-                                        v-if="['partially_received', 'received'].includes(po.status)"
-                                        type="button"
-                                        title="Add supplier invoice"
-                                        aria-label="Add supplier invoice"
+                                    >
+                                        Receive</button
+                                    ><button
+                                        v-if="
+                                            [
+                                                'partially_received',
+                                                'received',
+                                            ].includes(po.status)
+                                        "
+                                        class="cursor-pointer text-[var(--ms-primary)] hover:underline"
                                         @click="openInvoice(po)"
-                                    ><Icon name="file-plus" :size="16" /></button>
+                                    >
+                                        Add invoice
+                                    </button>
                                 </div>
                                 <div
                                     v-if="(po.revisions ?? []).length"
@@ -1551,22 +1602,27 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleProcurementMod
                                             v-if="
                                                 revision.status === 'submitted'
                                             "
-                                            class="mt-2 orders-row-actions"
+                                            class="orders-row-actions mt-2"
                                         >
                                             <button
                                                 type="button"
                                                 title="Approve revision"
                                                 aria-label="Approve revision"
-                                                class="action-approve"
-                                                @click="approveRevision(revision)"
-                                            ><Icon name="check" :size="16" /></button>
-                                            <button
+                                                @click="
+                                                    approveRevision(revision)
+                                                "
+                                            >
+                                                <Icon name="check" :size="16" />
+                                            </button><button
                                                 type="button"
                                                 title="Reject revision"
                                                 aria-label="Reject revision"
-                                                class="action-reject"
-                                                @click="rejectRevision(revision)"
-                                            ><Icon name="x" :size="16" /></button>
+                                                @click="
+                                                    rejectRevision(revision)
+                                                "
+                                            >
+                                                <Icon name="clipboard-x" :size="16" />
+                                            </button>
                                         </div>
                                         <p
                                             v-if="
@@ -1648,30 +1704,37 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleProcurementMod
                             <td class="p-3">{{ money(inv.paid_total) }}</td>
                             <td class="p-3"><span class="procurement-status-badge" :data-status="inv.status">{{ inv.status.replaceAll('_', ' ') }}</span></td>
                             <td class="p-3">
-                                <div class="orders-row-actions">
+                                <div class="flex gap-2">
                                     <button
                                         v-if="inv.status === 'draft'"
-                                        type="button"
-                                        title="Post supplier invoice"
-                                        aria-label="Post supplier invoice"
-                                        class="action-approve"
+                                        class="text-[var(--ms-primary)]"
                                         @click="postInvoice(inv)"
-                                    ><Icon name="file-check" :size="16" /></button>
-                                    <button
-                                        v-if="['posted', 'partially_paid'].includes(inv.status)"
-                                        type="button"
-                                        title="Record invoice payment"
-                                        aria-label="Record invoice payment"
+                                    >
+                                        Post</button
+                                    ><button
+                                        v-if="
+                                            [
+                                                'posted',
+                                                'partially_paid',
+                                            ].includes(inv.status)
+                                        "
+                                        class="text-[var(--ms-primary)]"
                                         @click="openPayment(inv)"
-                                    ><Icon name="credit-card" :size="16" /></button>
-                                    <button
-                                        v-if="['posted', 'partially_paid', 'paid'].includes(inv.status)"
-                                        type="button"
-                                        title="Create goods return"
-                                        aria-label="Create goods return"
-                                        class="action-reject"
+                                    >
+                                        Pay</button
+                                    ><button
+                                        v-if="
+                                            [
+                                                'posted',
+                                                'partially_paid',
+                                                'paid',
+                                            ].includes(inv.status)
+                                        "
+                                        class="text-[var(--ms-danger)]"
                                         @click="openReturn(inv)"
-                                    ><Icon name="package-import" :size="16" /></button>
+                                    >
+                                        Return goods
+                                    </button>
                                 </div>
                             </td>
                         </tr>
@@ -3870,21 +3933,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleProcurementMod
 }
 .erp-content .procurement-page .procurement-table td:last-child button {
     display: inline-flex;
-    flex: 0 0 35px;
     align-items: center;
     justify-content: center;
-    width: 35px;
-    min-width: 35px;
-    height: 35px;
-    min-height: 35px;
-    padding: 0;
+    min-height: 33px;
+    padding: 6px 10px;
     border: 1px solid var(--ms-border);
-    border-radius: 10px;
+    border-radius: 9px;
     background: var(--ms-surface);
     color: var(--ms-text-secondary);
-    line-height: 1;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
     cursor: pointer;
-    transition: border-color .15s ease, background .15s ease, color .15s ease, transform .15s ease, box-shadow .15s ease;
+    transition: border-color .15s ease, background .15s ease, color .15s ease, transform .15s ease;
 }
 .erp-content .procurement-page .procurement-table td:last-child button:hover {
     transform: translateY(-1px);
@@ -3892,36 +3954,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleProcurementMod
     background: var(--ms-primary-soft);
     color: var(--ms-primary);
 }
-.erp-content .procurement-page .procurement-table td:last-child .orders-row-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 7px;
-}
-.erp-content .procurement-page .procurement-table td:last-child button.action-approve {
-    color: #07865e;
-    border-color: #ccebdd;
-    background: #f0fbf6;
-}
-.erp-content .procurement-page .procurement-table td:last-child button.action-reject {
-    color: #c2414b;
-    border-color: #f3d5d8;
-    background: #fff6f6;
-}
-.erp-content .procurement-page .procurement-table td:last-child button.action-muted {
-    color: #64748b;
-    background: #f8fafc;
-}
-.erp-content .procurement-page .procurement-table td:last-child button.action-approve:hover {
-    color: #fff;
-    border-color: #07865e;
-    background: #07865e;
-}
-.erp-content .procurement-page .procurement-table td:last-child button.action-reject:hover {
-    color: #fff;
-    border-color: #c2414b;
-    background: #c2414b;
+.erp-content .procurement-page .procurement-table td:last-child .orders-row-actions button {
+    width: 35px;
+    height: 35px;
+    padding: 0;
 }
 .erp-content .procurement-page .procurement-table td:last-child {
     min-width: 132px;

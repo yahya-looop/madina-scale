@@ -14,6 +14,7 @@ import icon_data_clipboard_heart from '@iconify/icons-tabler/clipboard-heart';
 import icon_data_clipboard_copy from '@iconify/icons-tabler/clipboard-copy';
 import icon_data_clipboard_text from '@iconify/icons-tabler/clipboard-text';
 import icon_data_list_check from '@iconify/icons-tabler/list-check';
+import icon_data_clipboard_x from '@iconify/icons-tabler/clipboard-x';
 import icon_data_list_details from '@iconify/icons-tabler/list-details';
 import icon_data_list_numbers from '@iconify/icons-tabler/list-numbers';
 import icon_data_receipt_2 from '@iconify/icons-tabler/receipt-2';
@@ -118,6 +119,7 @@ export const iconData06 = {
     'clipboard-copy': icon_data_clipboard_copy,
     'clipboard-text': icon_data_clipboard_text,
     'list-check': icon_data_list_check,
+    'clipboard-x': icon_data_clipboard_x,
     'list-details': icon_data_list_details,
     'list-numbers': icon_data_list_numbers,
     'receipt-2': icon_data_receipt_2,
