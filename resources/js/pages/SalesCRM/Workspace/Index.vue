@@ -15,11 +15,13 @@ const props = withDefaults(defineProps<{
     userEmail?: string;
     canCreate?: boolean;
     canUpdate?: boolean;
+    canCreateService?: boolean;
 }>(), {
     userName: '',
     userEmail: '',
     canCreate: false,
     canUpdate: false,
+    canCreateService: false,
 });
 
 const pageMeta = computed(() => ({
@@ -438,7 +440,7 @@ function clearFilters() {
                     </table>
 
                     <table v-else>
-                        <thead><tr><th>TICKET</th><th>ORDER / CUSTOMER</th><th>SUBJECT</th><th>PRIORITY</th><th>ASSIGNED TO</th><th>STATUS</th><th class="align-right">ACTION</th></tr></thead>
+                        <thead><tr><th>TICKET</th><th>ORDER / CUSTOMER</th><th>SUBJECT</th><th>PRIORITY</th><th>ASSIGNED TO</th><th>STATUS</th><th>SERVICE TICKET</th><th class="align-right">ACTION</th></tr></thead>
                         <tbody>
                             <tr v-for="record in rows" :key="record.id">
                                 <td><strong class="primary-cell">{{ record.ticket_number }}</strong><small>{{ date(record.created_at) }}</small></td>
@@ -447,9 +449,18 @@ function clearFilters() {
                                 <td><span class="status-tag" :class="record.priority">{{ statusLabel(record.priority) }}</span></td>
                                 <td>{{ record.assignee?.name || 'Unassigned' }}</td>
                                 <td><span class="status-tag" :class="record.status">{{ statusLabel(record.status) }}</span></td>
+                                <td>
+                                    <a v-if="record.service_ticket" class="linked-service-ticket" href="/backend/warranty-service">
+                                        {{ record.service_ticket.ticket_number }} · {{ statusLabel(record.service_ticket.status) }}
+                                    </a>
+                                    <a v-else-if="canCreateService && ['warranty', 'service'].includes(record.category)" class="linked-service-ticket linked-service-ticket-create" :href="`/backend/warranty-service?support_ticket_id=${record.id}`">
+                                        <Icon name="wrench" :size="13" /> Create service ticket
+                                    </a>
+                                    <span v-else class="muted-cell">Not linked</span>
+                                </td>
                                 <td class="align-right"><button v-if="canUpdate" class="row-action" @click="openTicketUpdate(record)"><Icon name="sliders-horizontal" :size="15" /> Manage</button><span v-else class="muted-cell">View only</span></td>
                             </tr>
-                            <tr v-if="!loading && !rows.length"><td colspan="7" class="empty-cell"><Icon name="messages-square" :size="25" /><strong>No support tickets found</strong><span>Create a ticket when a delivered order needs customer care.</span></td></tr>
+                            <tr v-if="!loading && !rows.length"><td colspan="8" class="empty-cell"><Icon name="messages-square" :size="25" /><strong>No support tickets found</strong><span>Create a ticket when a delivered order needs customer care.</span></td></tr>
                         </tbody>
                     </table>
                     <div v-if="loading" class="table-loading"><span class="spinner"></span> Loading records…</div>
@@ -506,6 +517,8 @@ function clearFilters() {
                             <div><span>Ticket</span><strong>{{ selected.ticket_number }}</strong></div>
                             <div><span>Order</span><strong>{{ selected.order?.order_number || '—' }}</strong></div>
                             <div><span>Customer</span><strong>{{ selected.customer?.name || '—' }}</strong></div>
+                            <div v-if="selected.service_ticket"><span>Linked service ticket</span><strong>{{ selected.service_ticket.ticket_number }} · {{ statusLabel(selected.service_ticket.status) }}</strong></div>
+                            <div v-else-if="canCreateService && ['warranty', 'service'].includes(selected.category)"><span>After-sales workflow</span><a class="linked-service-ticket linked-service-ticket-create" :href="`/backend/warranty-service?support_ticket_id=${selected.id}`"><Icon name="wrench" :size="13" /> Create service ticket</a></div>
                         </div>
                         <div class="form-grid">
                             <label>Status<select v-model="updateForm.status"><option value="open">Open</option><option value="in_progress">In progress</option><option value="waiting_customer">Waiting customer</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select></label>

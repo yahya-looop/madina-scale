@@ -83,12 +83,12 @@ class SalesCrmWorkspaceController extends Controller
 
     public function supportIndex(Request $request): JsonResponse
     {
-        $query = SalesCrmSupportTicket::query()->with(['order:id,order_number,status', 'customer:id,name,phone', 'assignee:id,name']);
+        $query = SalesCrmSupportTicket::query()->with(['order:id,order_number,status', 'customer:id,name,phone', 'assignee:id,name', 'serviceTicket:id,ticket_number,status,priority,assigned_to']);
         if ($request->filled('status') && $request->input('status') !== 'all') $query->where('status', $request->input('status'));
         if ($request->filled('priority') && $request->input('priority') !== 'all') $query->where('priority', $request->input('priority'));
         if ($request->filled('search')) {
             $term = '%'.$request->string('search')->toString().'%';
-            $query->where(fn ($q) => $q->where('ticket_number', 'like', $term)->orWhere('subject', 'like', $term)->orWhereHas('order', fn ($o) => $o->where('order_number', 'like', $term))->orWhereHas('customer', fn ($c) => $c->where('name', 'like', $term)->orWhere('phone', 'like', $term)));
+            $query->where(fn ($q) => $q->where('ticket_number', 'like', $term)->orWhere('subject', 'like', $term)->orWhereHas('order', fn ($o) => $o->where('order_number', 'like', $term))->orWhereHas('customer', fn ($c) => $c->where('name', 'like', $term)->orWhere('phone', 'like', $term))->orWhereHas('serviceTicket', fn ($service) => $service->where('ticket_number', 'like', $term)));
         }
         return response()->json([
             'stats' => ['open' => SalesCrmSupportTicket::whereIn('status', ['open', 'in_progress'])->count(), 'waiting' => SalesCrmSupportTicket::where('status', 'waiting_customer')->count(), 'resolved' => SalesCrmSupportTicket::where('status', 'resolved')->count(), 'urgent' => SalesCrmSupportTicket::where('priority', 'urgent')->whereNotIn('status', ['resolved', 'closed'])->count()],
@@ -144,7 +144,7 @@ class SalesCrmWorkspaceController extends Controller
 
     public function supportDetail(SalesCrmSupportTicket $ticket): JsonResponse
     {
-        return response()->json(['data' => $ticket->load(['order', 'customer', 'assignee:id,name', 'creator:id,name', 'updates.user:id,name'])]);
+        return response()->json(['data' => $ticket->load(['order', 'customer', 'assignee:id,name', 'creator:id,name', 'updates.user:id,name', 'serviceTicket:id,ticket_number,status,priority,assigned_to,received_at,resolved_at'])]);
     }
 
     private function searchOrders($query, Request $request): void

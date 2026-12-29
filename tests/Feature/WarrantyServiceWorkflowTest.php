@@ -194,4 +194,21 @@ class WarrantyServiceWorkflowTest extends TestCase
             'status' => 'open',
         ]);
     }
+
+    public function test_ticket_status_and_priority_filters_are_applied_server_side(): void
+    {
+        ['user' => $user, 'ticket_id' => $ticketId] = $this->fixture('open');
+
+        $this->actingAs($user)
+            ->getJson('/api/v1/backend/warranty-service?per_page=25&ticket_status=open&ticket_priority=normal')
+            ->assertOk()
+            ->assertJsonPath('tickets.meta.total', 1)
+            ->assertJsonPath('tickets.data.0.id', $ticketId);
+
+        $this->actingAs($user)
+            ->getJson('/api/v1/backend/warranty-service?per_page=25&ticket_status=resolved')
+            ->assertOk()
+            ->assertJsonPath('tickets.meta.total', 0);
+    }
+
 }

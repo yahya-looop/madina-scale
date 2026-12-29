@@ -375,6 +375,7 @@ Route::prefix('backend')->middleware('auth')->group(function () {
             'userEmail' => $user->email,
             'canCreate' => $user->can('system.crm.support.create'),
             'canUpdate' => $user->can('system.crm.support.update'),
+            'canCreateService' => $user->can('system.warranty.create'),
         ]);
     })->name('sales-crm.support.index');
 

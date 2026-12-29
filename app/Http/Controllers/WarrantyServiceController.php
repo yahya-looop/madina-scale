@@ -53,6 +53,12 @@ class WarrantyServiceController extends Controller
         $perPage = min(max($request->integer('per_page', 15), 1), 100);
         $locationId = $request->integer('location_id');
         $term = trim($request->string('search')->toString());
+        $warrantyStatus = $request->string('warranty_status')->toString();
+        $ticketStatus = $request->string('ticket_status')->toString();
+        $ticketPriority = $request->string('ticket_priority')->toString();
+        $warrantyStatuses = ['active', 'expired', 'inactive', 'void'];
+        $ticketStatuses = ['open', 'diagnosing', 'waiting_parts', 'in_repair', 'resolved', 'closed', 'rejected'];
+        $ticketPriorities = ['low', 'normal', 'high', 'urgent'];
 
         $warranties = DB::table('product_warranties as w')
             ->join('sales_order_items as soi', 'soi.id', '=', 'w.sales_order_item_id')
@@ -70,6 +76,15 @@ class WarrantyServiceController extends Controller
                     ->orWhere('so.order_number', 'like', "%{$term}%")
                     ->orWhere('soi.sku', 'like', "%{$term}%");
             }))
+            ->when(in_array($warrantyStatus, $warrantyStatuses, true), function ($q) use ($warrantyStatus): void {
+                if ($warrantyStatus === 'expired') {
+                    $q->where('w.status', 'active')->whereDate('w.warranty_end', '<', now()->toDateString());
+                } elseif ($warrantyStatus === 'active') {
+                    $q->where('w.status', 'active')->whereDate('w.warranty_end', '>=', now()->toDateString());
+                } else {
+                    $q->where('w.status', $warrantyStatus);
+                }
+            })
             ->orderByDesc('w.id')
             ->select([
                 'w.*', DB::raw("CASE WHEN w.status = 'active' AND w.warranty_end < CURRENT_DATE THEN 'expired' ELSE w.status END AS display_status"), 'c.name as customer_name', 'c.phone as customer_phone',
@@ -82,6 +97,7 @@ class WarrantyServiceController extends Controller
             ->join('customers as c', 'c.id', '=', 't.customer_id')
             ->join('locations as l', 'l.id', '=', 't.location_id')
             ->leftJoin('users as u', 'u.id', '=', 't.assigned_to')
+            ->leftJoin('sales_crm_support_tickets as crm', 'crm.service_ticket_id', '=', 't.id')
             ->when($locationId > 0, function ($q) use ($request, $locationId): void {
                 $this->locationAccess->assertView($request->user(), $locationId);
                 $q->where('t.location_id', $locationId);
@@ -89,11 +105,16 @@ class WarrantyServiceController extends Controller
             ->when($term !== '', fn ($q) => $q->where(function ($sub) use ($term): void {
                 $sub->where('t.ticket_number', 'like', "%{$term}%")
                     ->orWhere('t.issue', 'like', "%{$term}%")
-                    ->orWhere('c.name', 'like', "%{$term}%");
+                    ->orWhere('c.name', 'like', "%{$term}%")
+                    ->orWhere('w.warranty_number', 'like', "%{$term}%")
+                    ->orWhere('w.serial_number', 'like', "%{$term}%")
+                    ->orWhere('u.name', 'like', "%{$term}%");
             }))
+            ->when(in_array($ticketStatus, $ticketStatuses, true), fn ($q) => $q->where('t.status', $ticketStatus))
+            ->when(in_array($ticketPriority, $ticketPriorities, true), fn ($q) => $q->where('t.priority', $ticketPriority))
             ->orderByDesc('t.id')
             ->select(['t.*', 'c.name as customer_name', 'c.phone as customer_phone',
-                'l.name as location_name', 'u.name as technician_name', 'w.warranty_number'])
+                'l.name as location_name', 'u.name as technician_name', 'w.warranty_number', 'w.serial_number', 'crm.ticket_number as crm_support_ticket_number'])
             ->paginate($perPage, ['*'], 'tickets_page')->withQueryString();
 
         $summary = [
@@ -121,7 +142,7 @@ class WarrantyServiceController extends Controller
         $manageableLocationIds = $locations->where('access_level', 'manage')->pluck('id')->all();
         $orderItems = SalesOrderItem::query()
             ->with(['order:id,order_number,customer_id,customer_name,location_id,status', 'order.customer:id,name', 'product:id,name'])
-            ->whereHas('order', fn ($q) => $q->whereIn('status', ['fulfilled', 'completed'])->whereNotNull('customer_id'))
+            ->whereHas('order', fn ($q) => $q->whereIn('status', ['fulfilled', 'completed', 'delivered'])->whereNotNull('customer_id'))
             ->withCount('warranties')
             ->whereHas('order', fn ($q) => $q->whereIn('location_id', $manageableLocationIds))
             ->latest('id')->limit(500)->get()
@@ -137,6 +158,46 @@ class WarrantyServiceController extends Controller
                 'quantity' => (string) $item->quantity,
             ]);
 
+        // Build the selected columns explicitly. Passing a column list to get() after
+        // addSelect() can be interpreted as a malformed aliased identifier by the
+        // PostgreSQL grammar in this query shape ("table as alias.*").
+        $supportTicketsQuery = DB::table('sales_crm_support_tickets as s')
+            ->join('sales_orders as so', 'so.id', '=', 's.sales_order_id')
+            ->whereIn('so.location_id', $manageableLocationIds)
+            ->whereIn('s.category', ['warranty', 'service'])
+            ->whereNotNull('s.customer_id')
+            ->whereNotIn('s.status', ['resolved', 'closed'])
+            ->whereNull('s.service_ticket_id')
+            ->orderByDesc('s.id')
+            ->limit(500)
+            ->select([
+                's.id', 's.ticket_number', 's.sales_order_id', 's.customer_id',
+                's.subject', 's.description', 's.category', 's.priority',
+                's.status', 'so.location_id', 'so.order_number',
+            ])
+            ->addSelect([
+                'warranty_id' => DB::table('product_warranties as pw')
+                    ->select('pw.id')
+                    ->whereColumn('pw.sales_order_id', 's.sales_order_id')
+                    ->whereColumn('pw.customer_id', 's.customer_id')
+                    ->orderByDesc('pw.id')
+                    ->limit(1),
+            ]);
+
+        $supportTickets = $supportTicketsQuery->get();
+
+        $warrantyOptions = DB::table('product_warranties as w')
+            ->join('customers as c', 'c.id', '=', 'w.customer_id')
+            ->whereIn('w.location_id', $manageableLocationIds)
+            ->orderByDesc('w.id')
+            ->limit(1000)
+            ->get([
+                'w.id', 'w.warranty_number', 'w.customer_id', 'w.location_id',
+                'w.serial_number', 'w.warranty_start', 'w.warranty_end', 'w.status',
+                'c.name as customer_name',
+            ])
+            ->map(fn ($warranty): array => (array) $warranty);
+
         $technicians = User::query()->where('status', 'active')
             ->when(! $request->user()->can('system.locations.manage'), fn ($q) => $q->whereHas('locations', fn ($locations) => $locations
                 ->whereIn('locations.id', $manageableLocationIds)
@@ -147,7 +208,15 @@ class WarrantyServiceController extends Controller
         $customers = Customer::query()->whereHas('orders', fn ($q) => $this->locationAccess->scopeViewable($q, $request->user()))
             ->orderBy('name')->limit(500)->get(['id', 'name', 'phone']);
 
-        return response()->json(['locations' => $locations, 'order_items' => $orderItems, 'technicians' => $technicians, 'parts' => $parts, 'customers' => $customers]);
+        return response()->json([
+            'locations' => $locations,
+            'order_items' => $orderItems,
+            'warranties' => $warrantyOptions,
+            'crm_support_tickets' => $supportTickets,
+            'technicians' => $technicians,
+            'parts' => $parts,
+            'customers' => $customers,
+        ]);
     }
 
     public function registerWarranty(Request $request): JsonResponse
@@ -165,7 +234,7 @@ class WarrantyServiceController extends Controller
             /** @var SalesOrderItem $item */
             $item = SalesOrderItem::query()->with('order')->lockForUpdate()->findOrFail($data['sales_order_item_id']);
             $order = $item->order;
-            abort_unless($order && in_array($order->status, ['fulfilled', 'completed'], true), 422, 'Warranty can only be registered for fulfilled or completed sales order items.');
+            abort_unless($order && in_array($order->status, ['fulfilled', 'completed', 'delivered'], true), 422, 'Warranty can only be registered for fulfilled, completed or delivered sales order items.');
             $this->locationAccess->assertManage($request->user(), (int) $order->location_id);
             $registeredUnits = DB::table('product_warranties')->where('sales_order_item_id', $item->id)->count();
             if ($registeredUnits >= (int) floor((float) $item->quantity)) {
@@ -203,6 +272,7 @@ class WarrantyServiceController extends Controller
         abort_unless($request->user()->can('system.warranty.create'), 403);
         $data = $request->validate([
             'warranty_id' => ['nullable', 'integer', 'exists:product_warranties,id'],
+            'crm_support_ticket_id' => ['nullable', 'integer', 'exists:sales_crm_support_tickets,id'],
             'customer_id' => ['required', 'integer', 'exists:customers,id'],
             'location_id' => ['required', 'integer', 'exists:locations,id'],
             'issue' => ['required', 'string', 'min:5', 'max:5000'],
@@ -217,6 +287,26 @@ class WarrantyServiceController extends Controller
         }
 
         $ticket = DB::transaction(function () use ($request, $data) {
+            $crmSupport = null;
+            if (! empty($data['crm_support_ticket_id'])) {
+                $crmSupport = DB::table('sales_crm_support_tickets as s')
+                    ->join('sales_orders as so', 'so.id', '=', 's.sales_order_id')
+                    ->where('s.id', $data['crm_support_ticket_id'])
+                    ->lockForUpdate()
+                    ->select(['s.*', 'so.location_id as order_location_id'])
+                    ->first();
+                abort_unless($crmSupport !== null, 404);
+                abort_unless(
+                    (int) $crmSupport->customer_id === (int) $data['customer_id']
+                    && (int) $crmSupport->order_location_id === (int) $data['location_id']
+                    && in_array($crmSupport->category, ['warranty', 'service'], true)
+                    && ! in_array($crmSupport->status, ['resolved', 'closed'], true)
+                    && empty($crmSupport->service_ticket_id),
+                    422,
+                    'The selected CRM support ticket is not eligible or does not match this customer and location.'
+                );
+            }
+
             if (! empty($data['warranty_id'])) {
                 $warranty = DB::table('product_warranties')->where('id', $data['warranty_id'])->lockForUpdate()->first();
                 abort_unless(
@@ -246,6 +336,24 @@ class WarrantyServiceController extends Controller
                 'updated_at' => now(),
             ]);
             $ticket = DB::table('service_tickets')->where('id', $id)->first();
+            if ($crmSupport) {
+                $linked = DB::table('sales_crm_support_tickets')
+                    ->where('id', $crmSupport->id)
+                    ->whereNull('service_ticket_id')
+                    ->update(['service_ticket_id' => $id, 'updated_at' => now()]);
+                if ($linked !== 1) {
+                    throw ValidationException::withMessages(['crm_support_ticket_id' => 'This CRM support ticket has already been linked to a service ticket.']);
+                }
+                DB::table('sales_crm_support_updates')->insert([
+                    'ticket_id' => $crmSupport->id,
+                    'user_id' => $request->user()->id,
+                    'event' => 'service_ticket_linked',
+                    'note' => 'Linked service ticket '.$ticket->ticket_number.' from Warranty & Service.',
+                    'meta' => json_encode(['service_ticket_id' => $id, 'service_ticket_number' => $ticket->ticket_number]),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
             $this->activityLog->recordForUser($request->user(), 'created', 'warranty', 'Created service ticket '.$ticket->ticket_number, null, null, (array) $ticket);
 
             return $ticket;
@@ -441,6 +549,45 @@ class WarrantyServiceController extends Controller
             ];
             DB::table('service_tickets')->where('id', $ticket)->update($changes);
             $new = (array) DB::table('service_tickets')->where('id', $ticket)->first();
+
+            $crmSupport = DB::table('sales_crm_support_tickets')
+                ->where('service_ticket_id', $ticket)
+                ->lockForUpdate()
+                ->first();
+            if ($crmSupport) {
+                $crmStatus = match ($data['status']) {
+                    'open' => 'open',
+                    'resolved' => 'resolved',
+                    'closed', 'rejected' => 'closed',
+                    default => 'in_progress',
+                };
+                $crmOldStatus = $crmSupport->status;
+                DB::table('sales_crm_support_tickets')->where('id', $crmSupport->id)->update([
+                    'status' => $crmStatus,
+                    'priority' => $changes['priority'],
+                    'assigned_to' => $changes['assigned_to'],
+                    'resolution' => $changes['resolution'],
+                    'resolved_at' => in_array($crmStatus, ['resolved', 'closed'], true)
+                        ? ($crmSupport->resolved_at ?? now())
+                        : null,
+                    'updated_at' => now(),
+                ]);
+                if ($crmOldStatus !== $crmStatus || $old['priority'] !== $changes['priority'] || $old['assigned_to'] !== $changes['assigned_to']) {
+                    DB::table('sales_crm_support_updates')->insert([
+                        'ticket_id' => $crmSupport->id,
+                        'user_id' => $request->user()->id,
+                        'event' => 'service_ticket_synced',
+                        'note' => 'Service ticket '.$row->ticket_number.' updated; CRM support status is now '.$crmStatus.'.',
+                        'meta' => json_encode([
+                            'service_ticket_id' => $ticket,
+                            'service_ticket_status' => $data['status'],
+                            'crm_status' => $crmStatus,
+                        ]),
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+            }
             $this->activityLog->recordForUser($request->user(), 'updated', 'warranty', 'Updated service ticket '.$row->ticket_number, null, $old, $new);
 
             return $new;
