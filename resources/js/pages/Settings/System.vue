@@ -1,6 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { Head } from '@inertiajs/vue3';
+import Swal from 'sweetalert2';
+
+const settingsToast = Swal.mixin({
+    toast: true,
+    position: 'top-end',
+    showConfirmButton: false,
+    timer: 4200,
+    timerProgressBar: true,
+    customClass: { popup: 'madina-settings-toast' },
+});
 
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import { useAuthorization } from '@/composables/useAuthorization';
@@ -1103,6 +1113,7 @@ async function fetchSettings(): Promise<void> {
             error instanceof Error
                 ? error.message
                 : 'Unable to load system settings.';
+        void settingsToast.fire({ icon: 'error', title: operationMessage.value });
     } finally {
         isLoading.value = false;
     }
@@ -1170,12 +1181,14 @@ async function saveSettings(): Promise<void> {
             changedSettings.length === 1
                 ? 'Setting updated successfully.'
                 : `${changedSettings.length} settings updated successfully.`;
+        void settingsToast.fire({ icon: 'success', title: operationMessage.value });
     } catch (error) {
         operationMessageType.value = 'error';
         operationMessage.value =
             error instanceof Error
                 ? error.message
                 : 'Unable to update system settings.';
+        void settingsToast.fire({ icon: 'error', title: operationMessage.value });
     } finally {
         isSaving.value = false;
     }
@@ -5880,4 +5893,24 @@ onBeforeUnmount(() => {
     }
 }
 
+
+/* Settings notification polish */
+:global(.madina-settings-toast) {
+    width: min(420px, calc(100vw - 28px)) !important;
+    padding: 14px 16px !important;
+    border: 1px solid #dce9e3 !important;
+    border-radius: 14px !important;
+    box-shadow: 0 18px 48px rgba(15, 23, 42, .16) !important;
+    font-family: inherit !important;
+}
+:global(.madina-settings-toast .swal2-title) {
+    color: #172b25 !important;
+    font-size: 13px !important;
+    font-weight: 650 !important;
+}
+:global(.dark .madina-settings-toast) {
+    background: #17231f !important;
+    border-color: #344a40 !important;
+}
+:global(.dark .madina-settings-toast .swal2-title) { color: #e5f2eb !important; }
 </style>

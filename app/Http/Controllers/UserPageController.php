@@ -149,7 +149,7 @@ class UserPageController extends Controller
      * Build the frontend capability contract from the central authorization
      * service so the UI cannot drift from backend permission decisions.
      *
-     * @return array{canView: bool, canCreate: bool, canUpdate: bool, isDeveloper: bool}
+     * @return array{canView: bool, canCreate: bool, canUpdate: bool, canDelete: bool, isDeveloper: bool}
      */
     private function capabilities(User $user): array
     {
@@ -157,6 +157,7 @@ class UserPageController extends Controller
             'canView' => $this->authorization->can($user, 'system.users.view'),
             'canCreate' => $this->authorization->can($user, 'system.users.create'),
             'canUpdate' => $this->authorization->can($user, 'system.users.update'),
+            'canDelete' => $this->authorization->canDeleteUsers($user),
             'isDeveloper' => $this->authorization->isDeveloper($user),
         ];
     }

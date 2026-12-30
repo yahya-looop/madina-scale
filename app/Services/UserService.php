@@ -280,6 +280,16 @@ class UserService
         });
     }
 
+    /** Permanently delete a user and detach role/location assignments. */
+    public function delete(User $user): void
+    {
+        DB::transaction(function () use ($user): void {
+            $user->locations()->detach();
+            $user->roles()->detach();
+            $user->delete();
+        });
+    }
+
     /**
      * Change the user's application status.
      */

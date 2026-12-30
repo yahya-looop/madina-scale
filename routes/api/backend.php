@@ -405,6 +405,8 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::put('/users/{user}', [UserController::class, 'update'])
         ->middleware('permission:system.users.update');
 
+    Route::delete('/users/{user}', [UserController::class, 'destroy']);
+
     /*
     |--------------------------------------------------------------------------
     | Roles
@@ -422,6 +424,9 @@ Route::middleware(['web', 'auth'])->group(function () {
 
     Route::put('/roles/{role}', [RoleController::class, 'update'])
         ->middleware('permission:system.roles.update');
+
+    Route::delete('/roles/{role}', [RoleController::class, 'destroy'])
+        ->middleware('permission:system.roles.delete');
 
     Route::put('/roles/{role}/permissions', [RoleController::class, 'syncPermissions'])
         ->middleware('permission:system.roles.manage_permissions');

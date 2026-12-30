@@ -61,9 +61,11 @@ test('report export requires both view and export permissions', function () {
         ->assertForbidden();
 });
 
-test('authorized report user can export csv', function () {
+test('authorized report user can open a professional PDF-ready report', function () {
     $user = reportUserWithPermissions(['system.reports.view', 'system.reports.export']);
     $response = $this->actingAs($user)->get('/api/v1/backend/reports/export?from='.now()->toDateString().'&to='.now()->toDateString().'&dataset=daily_sales');
     $response->assertOk();
-    expect($response->headers->get('content-type'))->toContain('text/csv');
+    $response->assertSee('Executive KPI Overview');
+    $response->assertSee('Management Insights & Decision Signals', false);
+    $response->assertSee('Detailed Daily Sales Performance');
 });

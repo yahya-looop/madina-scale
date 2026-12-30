@@ -376,6 +376,58 @@ class UserManagementTest extends TestCase
         ]);
     }
 
+
+    public function test_admin_role_can_delete_a_user_account(): void
+    {
+        $admin = User::factory()->create();
+        $adminRole = Role::query()->create([
+            'name' => 'Admin',
+            'slug' => 'admin',
+            'is_system' => true,
+            'is_active' => true,
+        ]);
+        $admin->roles()->attach($adminRole);
+
+        $target = User::factory()->create();
+
+        $response = $this->actingAs($admin)
+            ->deleteJson('/api/v1/backend/users/'.$target->id);
+
+        $response->assertOk()->assertJsonPath('message', 'User deleted successfully.');
+        $this->assertDatabaseMissing('users', ['id' => $target->id]);
+    }
+
+    public function test_user_without_privileged_role_cannot_delete_users_even_with_other_permissions(): void
+    {
+        $manager = User::factory()->create();
+        $this->grantPermission($manager, 'system.users.update');
+        $target = User::factory()->create();
+
+        $this->actingAs($manager)
+            ->deleteJson('/api/v1/backend/users/'.$target->id)
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('users', ['id' => $target->id]);
+    }
+
+    public function test_privileged_user_cannot_delete_their_own_account(): void
+    {
+        $admin = User::factory()->create();
+        $adminRole = Role::query()->create([
+            'name' => 'Admin',
+            'slug' => 'admin',
+            'is_system' => true,
+            'is_active' => true,
+        ]);
+        $admin->roles()->attach($adminRole);
+
+        $this->actingAs($admin)
+            ->deleteJson('/api/v1/backend/users/'.$admin->id)
+            ->assertUnprocessable();
+
+        $this->assertDatabaseHas('users', ['id' => $admin->id]);
+    }
+
     private function grantPermission(
         User $user,
         string $permissionSlug,

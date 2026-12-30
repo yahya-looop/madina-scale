@@ -1,7 +1,17 @@
 <script setup lang="ts">
-import { computed, defineComponent, h, onMounted, ref } from 'vue';
+import { computed, defineComponent, h, onMounted, ref , watch} from 'vue';
+import Swal from 'sweetalert2';
 import { Head, router } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
+const teamUsersToast = Swal.mixin({
+    toast: true,
+    position: 'top-end',
+    showConfirmButton: false,
+    timer: 4500,
+    timerProgressBar: true,
+    customClass: { popup: 'madina-team-users-toast' },
+});
+
 interface Role {
     id: number;
     name: string;
@@ -28,6 +38,7 @@ interface Capabilities {
     canCreate: boolean;
     canUpdate: boolean;
     canView: boolean;
+    canDelete?: boolean;
     isDeveloper?: boolean;
 }
 interface Props {
@@ -49,7 +60,8 @@ type IconName =
     | 'eye'
     | 'edit'
     | 'chevron-right'
-    | 'developer';
+    | 'developer'
+    | 'trash';
 const iconPaths: Record<IconName, ReturnType<typeof h>[]> = {
     users: [
         h('path', {
@@ -147,6 +159,12 @@ const iconPaths: Record<IconName, ReturnType<typeof h>[]> = {
             d: 'm9 18 6-6-6-6',
         }),
     ],
+    trash: [
+        h('path', { d: 'M3 6h18' }),
+        h('path', { d: 'M8 6V4h8v2' }),
+        h('path', { d: 'm19 6-1 14H6L5 6' }),
+        h('path', { d: 'M10 11v5M14 11v5' }),
+    ],
     developer: [
         h('path', {
             d: 'M8 3h8l3 3v15H5V3h3Z',
@@ -205,6 +223,7 @@ const props = withDefaults(defineProps<Props>(), {
         canCreate: false,
         canUpdate: false,
         canView: false,
+        canDelete: false,
         isDeveloper: false,
     }),
     userName: '',
@@ -215,6 +234,14 @@ const statusFilter = ref<'all' | 'active' | 'inactive'>('all');
 const isLoading = ref(false);
 const operationMessage = ref('');
 const operationMessageType = ref<'success' | 'error'>('success');
+
+watch(operationMessage, (message) => {
+    if (!message) return;
+    const icon = operationMessageType.value === 'error'
+        ? 'error'
+        : operationMessageType.value === 'success' ? 'success' : 'info';
+    void teamUsersToast.fire({ icon, title: message });
+});
 const localUsers = ref<User[]>([...props.users]);
 const filteredUsers = computed(() => {
     const query = search.value.trim().toLowerCase();
@@ -331,6 +358,47 @@ function editUser(user: User): void {
     }
     router.visit(`/backend/users/${user.id}/edit`);
 }
+
+async function deleteUser(user: User): Promise<void> {
+    if (!props.capabilities.canDelete) return;
+
+    const confirmation = await Swal.fire({
+        icon: 'warning',
+        title: 'Delete user account?',
+        html: `<p style="margin:0;color:#64748b">You are about to permanently delete <strong>${user.name.replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c] ?? c))}</strong> and remove their role and location assignments.</p>`,
+        showCancelButton: true,
+        confirmButtonText: 'Yes, delete user',
+        cancelButtonText: 'Keep user',
+        reverseButtons: true,
+        focusCancel: true,
+        confirmButtonColor: '#b42318',
+        cancelButtonColor: '#64748b',
+    });
+
+    if (!confirmation.isConfirmed) return;
+
+    try {
+        const csrf = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '';
+        const response = await fetch(`/api/v1/backend/users/${user.id}`, {
+            method: 'DELETE',
+            credentials: 'same-origin',
+            headers: {
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}),
+            },
+        });
+        const payload = await response.json().catch(() => ({})) as { message?: string };
+        if (!response.ok) throw new Error(payload.message ?? 'Unable to delete user.');
+
+        localUsers.value = localUsers.value.filter((item) => item.id !== user.id);
+        operationMessageType.value = 'success';
+        operationMessage.value = payload.message ?? 'User deleted successfully.';
+    } catch (error) {
+        operationMessageType.value = 'error';
+        operationMessage.value = error instanceof Error ? error.message : 'Unable to delete user.';
+    }
+}
 function clearFilters(): void {
     search.value = '';
     statusFilter.value = 'all';
@@ -397,18 +465,7 @@ onMounted(() => {
             <!-- =========================================================
         OPERATION MESSAGE
         ========================================================= -->
-            <div
-                v-if="operationMessage"
-                class="operation-message"
-                :class="operationMessageType"
-                role="status"
-            >
-                <AppIcon
-                    :name="operationMessageType === 'error' ? 'close' : 'check'"
-                    :size="15"
-                />
-                <span>{{ operationMessage }}</span>
-            </div>
+            
             <!-- =========================================================
         STATISTICS
         ========================================================= -->
@@ -637,6 +694,16 @@ onMounted(() => {
                                             @click.stop="editUser(user)"
                                         >
                                             <AppIcon name="edit" :size="15" />
+                                        </button>
+                                        <button
+                                            v-if="props.capabilities.canDelete"
+                                            class="icon-btn danger"
+                                            type="button"
+                                            title="Delete user"
+                                            :aria-label="`Delete ${user.name}`"
+                                            @click.stop="deleteUser(user)"
+                                        >
+                                            <AppIcon name="trash" :size="15" />
                                         </button>
                                     </div>
                                 </td>
@@ -1201,6 +1268,12 @@ tbody tr.is-clickable:focus-visible {
         background 140ms ease,
         transform 140ms ease;
 }
+.icon-btn.danger { color: #b42318; }
+.icon-btn.danger:hover {
+    color: #ffffff;
+    border-color: #b42318;
+    background: #b42318;
+}
 .icon-btn:hover {
     color: var(--primary, #1f8f68);
     border-color: color-mix(
@@ -1515,6 +1588,12 @@ tbody tr:hover {
         background-color 150ms ease,
         transform 150ms ease,
         box-shadow 150ms ease;
+}
+.icon-btn.danger { color: #b42318; }
+.icon-btn.danger:hover {
+    color: #ffffff;
+    border-color: #b42318;
+    background: #b42318;
 }
 .icon-btn:hover {
     box-shadow: 0 4px 12px rgb(15 23 42 / 7%);
@@ -2117,7 +2196,13 @@ tbody tr:hover {
     border-radius: 10px;
     background: var(--surface, #fff);
 }
-.users-directory-card .icon-btn:hover {
+.users-directory-card .icon-btn.danger { color: #b42318; }
+.icon-btn.danger:hover {
+    color: #ffffff;
+    border-color: #b42318;
+    background: #b42318;
+}
+.icon-btn:hover {
     color: var(--users-green);
     border-color: color-mix(in srgb, var(--users-green) 30%, var(--users-line));
     background: color-mix(in srgb, var(--users-green) 5%, var(--surface, #fff));
@@ -2174,4 +2259,9 @@ tbody tr:hover {
     }
 }
 
+
+:global(.swal2-container) { z-index: 32000 !important; }
+:global(.swal2-container.swal2-top-end) { padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 14px 14px !important; }
+:global(.madina-team-users-toast) { width: min(420px, calc(100vw - 28px)) !important; border: 1px solid #e4eaf0 !important; border-radius: 14px !important; box-shadow: 0 16px 42px rgba(15,23,42,.20) !important; padding: 13px 16px !important; }
+:global(.madina-team-users-toast .swal2-title) { margin: 0 !important; color: #172033 !important; font-size: 13px !important; font-weight: 650 !important; line-height: 1.5 !important; text-align: left !important; }
 </style>

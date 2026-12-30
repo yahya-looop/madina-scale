@@ -1,9 +1,19 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, watch , onBeforeUnmount} from 'vue';
+import Swal from 'sweetalert2';
 import { Head, router, usePage } from '@inertiajs/vue3';
 
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
+
+const teamUsersToast = Swal.mixin({
+    toast: true,
+    position: 'top-end',
+    showConfirmButton: false,
+    timer: 4500,
+    timerProgressBar: true,
+    customClass: { popup: 'madina-team-users-toast' },
+});
 
 interface User {
     id: number;
@@ -234,6 +244,11 @@ const statusFilter = ref<RoleStatusFilter>('all');
 const activeTab = ref<ActiveTab>('permissions');
 
 const showRoleModal = ref(false);
+watch(showRoleModal, (open) => {
+    document.body.style.overflow = open ? 'hidden' : '';
+});
+onBeforeUnmount(() => { document.body.style.overflow = ''; });
+
 const roleModalMode = ref<RoleModalMode>('create');
 
 const expandedModules = ref<number[]>([]);
@@ -241,11 +256,21 @@ const expandedModules = ref<number[]>([]);
 const isSelectingRole = ref(false);
 const isSavingRole = ref(false);
 const isSavingPermissions = ref(false);
+const isDeletingRole = ref(false);
 
 const roleFormErrors = ref<Record<string, string>>({});
+const isRoleSlugManuallyEdited = ref(false);
 
 const operationMessage = ref('');
 const operationMessageType = ref<'success' | 'error' | 'info'>('info');
+
+watch(operationMessage, (message) => {
+    if (!message) return;
+    const icon = operationMessageType.value === 'error'
+        ? 'error'
+        : operationMessageType.value === 'success' ? 'success' : 'info';
+    void teamUsersToast.fire({ icon, title: message });
+});
 
 const permissionDirty = ref(false);
 
@@ -322,6 +347,10 @@ const canEditSelectedRole = computed<boolean>(
         hasSelectedRole.value &&
         !selectedRoleIsSystem.value &&
         props.capabilities.canUpdateRole,
+);
+
+const canDeleteSelectedRole = computed<boolean>(
+    () => hasSelectedRole.value && !selectedRoleIsSystem.value && props.capabilities.canDeleteRole === true,
 );
 
 const canManageSelectedPermissions = computed<boolean>(
@@ -542,7 +571,7 @@ function moduleIcon(module: PermissionModule): string {
 /* Role selection                                                             */
 /* -------------------------------------------------------------------------- */
 
-function selectRole(roleId: number): void {
+async function selectRole(roleId: number): Promise<void> {
     if (roleId === selectedRoleId.value) {
         return;
     }
@@ -551,13 +580,23 @@ function selectRole(roleId: number): void {
      * Never silently discard permission changes.
      */
     if (permissionDirty.value) {
-        const shouldDiscard = window.confirm(
-            'You have unsaved permission changes. Discard them and switch roles?',
-        );
-
-        if (!shouldDiscard) {
-            return;
-        }
+        const confirmation = await Swal.fire({
+            title: 'Discard unsaved changes?',
+            text: 'Your permission changes have not been saved. Switch roles and discard them?',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'Discard changes',
+            cancelButtonText: 'Stay here',
+            reverseButtons: true,
+            focusCancel: true,
+            buttonsStyling: false,
+            customClass: {
+                popup: 'madina-team-users-confirm',
+                confirmButton: 'madina-team-users-confirm-primary',
+                cancelButton: 'madina-team-users-confirm-cancel',
+            },
+        });
+        if (!confirmation.isConfirmed) return;
     }
 
     activeTab.value = 'permissions';
@@ -684,6 +723,7 @@ function resetRoleForm(): void {
     roleForm.slug = '';
     roleForm.description = '';
     roleForm.isActive = true;
+    isRoleSlugManuallyEdited.value = false;
 
     roleFormErrors.value = {};
 }
@@ -697,9 +737,20 @@ function slugify(value: string): string {
 }
 
 function handleRoleNameInput(): void {
-    if (!roleForm.slug) {
+    if (!isRoleSlugManuallyEdited.value) {
         roleForm.slug = slugify(roleForm.name);
     }
+}
+
+function handleRoleSlugInput(): void {
+    isRoleSlugManuallyEdited.value = true;
+}
+
+function regenerateRoleSlug(): void {
+    if (isSavingRole.value) return;
+    roleForm.slug = slugify(roleForm.name);
+    isRoleSlugManuallyEdited.value = false;
+    delete roleFormErrors.value.slug;
 }
 
 function openCreateRole(): void {
@@ -720,6 +771,7 @@ function openEditRole(): void {
 
     roleForm.name = selectedRole.value.name;
     roleForm.slug = selectedRole.value.slug;
+    isRoleSlugManuallyEdited.value = true;
     roleForm.description = selectedRole.value.description ?? '';
     roleForm.isActive = selectedRole.value.isActive;
 
@@ -880,6 +932,52 @@ async function submitRole(): Promise<void> {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Role deletion                                                              */
+/* -------------------------------------------------------------------------- */
+
+async function deleteSelectedRole(): Promise<void> {
+    const role = selectedRole.value;
+    if (!role || !canDeleteSelectedRole.value || isDeletingRole.value) return;
+
+    const confirmation = await Swal.fire({
+        title: `Delete "${role.name}"?`,
+        text: 'This action cannot be undone. Roles assigned to users cannot be deleted.',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Yes, delete role',
+        cancelButtonText: 'Cancel',
+        reverseButtons: true,
+        focusCancel: true,
+        buttonsStyling: false,
+        customClass: {
+            popup: 'madina-team-users-confirm',
+            confirmButton: 'madina-team-users-confirm-primary',
+            cancelButton: 'madina-team-users-confirm-cancel',
+        },
+    });
+    if (!confirmation.isConfirmed) return;
+
+    isDeletingRole.value = true;
+    operationMessage.value = '';
+    try {
+        await apiRequest<unknown>(`/api/v1/backend/roles/${role.id}`, 'DELETE');
+        operationMessageType.value = 'success';
+        operationMessage.value = 'Role deleted successfully.';
+        router.get('/backend/settings/roles-permissions', {}, {
+            only: ['roles', 'modules', 'selectedRoleId', 'capabilities'],
+            preserveScroll: true,
+            preserveState: true,
+            replace: true,
+        });
+    } catch (error) {
+        operationMessageType.value = 'error';
+        operationMessage.value = errorMessage(error, 'Unable to delete this role. Please try again.');
+    } finally {
+        isDeletingRole.value = false;
+    }
+}
+
+/* -------------------------------------------------------------------------- */
 /* Export                                                                     */
 /* -------------------------------------------------------------------------- */
 
@@ -1028,37 +1126,7 @@ const roleSubmitLabel = computed<string>(() => {
             <!-- Operation feedback                                                -->
             <!-- ---------------------------------------------------------------- -->
 
-            <Transition name="message">
-                <div
-                    v-if="operationMessage"
-                    class="operation-message"
-                    :class="operationMessageType"
-                    role="status"
-                >
-                    <Icon
-                        :name="
-                            operationMessageType === 'success'
-                                ? 'check'
-                                : operationMessageType === 'error'
-                                  ? 'close'
-                                  : 'settings'
-                        "
-                        :size="14"
-                    />
-
-                    <span>{{ operationMessage }}</span>
-
-                    <button
-                        type="button"
-                        aria-label="Dismiss message"
-                        @click="operationMessage = ''"
-                    >
-                        ×
-                    </button>
-                </div>
-            </Transition>
-
-            <!-- ---------------------------------------------------------------- -->
+<!-- ---------------------------------------------------------------- -->
             <!-- KPI cards                                                         -->
             <!-- ---------------------------------------------------------------- -->
 
@@ -1344,6 +1412,19 @@ const roleSubmitLabel = computed<string>(() => {
                                     <Icon name="settings" :size="14" />
 
                                     Edit Role
+                                </button>
+
+                                <button
+                                    v-if="canDeleteSelectedRole"
+                                    class="access-btn access-btn-danger compact"
+                                    type="button"
+                                    :disabled="isDeletingRole"
+                                    :title="isDeletingRole ? 'Deleting role...' : 'Delete role'"
+                                    @click="deleteSelectedRole"
+                                >
+                                    <span v-if="isDeletingRole" class="mini-spinner"></span>
+                                    <Icon v-else name="trash" :size="14" />
+                                    {{ isDeletingRole ? 'Deleting...' : 'Delete Role' }}
                                 </button>
                             </div>
                         </div>
@@ -1789,6 +1870,7 @@ const roleSubmitLabel = computed<string>(() => {
         <!-- Role modal                                                          -->
         <!-- ------------------------------------------------------------------ -->
 
+        <Teleport to="body">
         <Transition name="modal">
             <div
                 v-if="showRoleModal"
@@ -1940,20 +2022,35 @@ const roleSubmitLabel = computed<string>(() => {
                             </small>
                         </label>
 
-                        <label class="form-field">
-                            <span>
-                                Slug
-                                <em>*</em>
+                        <label class="form-field role-slug-field">
+                            <span class="role-field-label">
+                                <span>Role slug <em>*</em></span>
+                                <button
+                                    class="slug-regenerate-btn"
+                                    type="button"
+                                    :disabled="isSavingRole || !roleForm.name.trim()"
+                                    @click="regenerateRoleSlug"
+                                >
+                                    <Icon name="refresh-cw" :size="12" />
+                                    Auto-generate
+                                </button>
                             </span>
 
-                            <input
-                                v-model="roleForm.slug"
-                                type="text"
-                                autocomplete="off"
-                                placeholder="warehouse-supervisor"
-                                :disabled="isSavingRole"
-                            />
+                            <div class="slug-input-wrap">
+                                <span class="slug-prefix">/</span>
+                                <input
+                                    v-model="roleForm.slug"
+                                    type="text"
+                                    autocomplete="off"
+                                    placeholder="warehouse-supervisor"
+                                    :disabled="isSavingRole"
+                                    @input="handleRoleSlugInput"
+                                />
+                            </div>
 
+                            <small class="field-hint">
+                                Generated from the role name. You can edit it any time.
+                            </small>
                             <small
                                 v-if="roleFormErrors.slug"
                                 class="field-error"
@@ -2055,6 +2152,7 @@ const roleSubmitLabel = computed<string>(() => {
                 </section>
             </div>
         </Transition>
+        </Teleport>
     </ErpLayout>
 </template>
 
@@ -2230,6 +2328,18 @@ const roleSubmitLabel = computed<string>(() => {
     min-height: 34px;
     padding: 0 10px;
     font-size: 11px;
+}
+
+.access-btn-danger {
+    border-color: color-mix(in srgb, #dc2626 32%, var(--border));
+    background: color-mix(in srgb, #dc2626 7%, var(--surface));
+    color: #dc2626;
+}
+
+.access-btn-danger:hover:not(:disabled) {
+    border-color: color-mix(in srgb, #dc2626 60%, var(--border));
+    background: color-mix(in srgb, #dc2626 12%, var(--surface));
+    color: #b91c1c;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -3246,7 +3356,7 @@ const roleSubmitLabel = computed<string>(() => {
 .modal-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 100;
+    z-index: 12000;
     display: grid;
     place-items: center;
     padding: 20px;
@@ -3255,9 +3365,12 @@ const roleSubmitLabel = computed<string>(() => {
 }
 
 .role-modal {
-    width: min(500px, 100%);
-    max-height: min(760px, calc(100vh - 40px));
-    overflow: auto;
+    width: min(680px, 100%);
+    max-height: min(90dvh, 900px);
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     border: 1px solid var(--border);
     border-radius: 15px;
     background: var(--surface);
@@ -3265,6 +3378,8 @@ const roleSubmitLabel = computed<string>(() => {
 }
 
 .role-modal-header {
+    flex: 0 0 auto;
+    display: flex;
     align-items: flex-start;
     justify-content: space-between;
     gap: 15px;
@@ -3296,6 +3411,11 @@ const roleSubmitLabel = computed<string>(() => {
 
 .role-modal-body,
 .role-details-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
     display: grid;
     gap: 13px;
     padding: 17px 18px;
@@ -3468,6 +3588,9 @@ const roleSubmitLabel = computed<string>(() => {
 }
 
 .role-modal-footer {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
     justify-content: flex-end;
     gap: 7px;
     padding: 12px 18px;
@@ -3996,4 +4119,220 @@ const roleSubmitLabel = computed<string>(() => {
     }
 }
 
+
+:global(.swal2-container) { z-index: 32000 !important; }
+:global(.swal2-container.swal2-top-end) { padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 14px 14px !important; }
+:global(.madina-team-users-toast) { width: min(420px, calc(100vw - 28px)) !important; border: 1px solid #e4eaf0 !important; border-radius: 14px !important; box-shadow: 0 16px 42px rgba(15,23,42,.20) !important; padding: 13px 16px !important; }
+:global(.madina-team-users-toast .swal2-title) { margin: 0 !important; color: #172033 !important; font-size: 13px !important; font-weight: 650 !important; line-height: 1.5 !important; text-align: left !important; }
+:global(.madina-team-users-confirm) { width: min(440px, calc(100vw - 28px)) !important; padding: 26px 24px 22px !important; border: 1px solid #e4eaf0 !important; border-radius: 20px !important; box-shadow: 0 24px 70px rgba(15,23,42,.24) !important; }
+:global(.madina-team-users-confirm-primary), :global(.madina-team-users-confirm-cancel) { min-height: 40px !important; padding: 0 18px !important; border: 0 !important; border-radius: 10px !important; font-size: 13px !important; font-weight: 750 !important; }
+:global(.madina-team-users-confirm-primary) { background: #087a52 !important; color: #fff !important; }
+:global(.madina-team-users-confirm-cancel) { background: #eef2f6 !important; color: #344054 !important; }
+@media (max-width: 640px) {
+  .modal-backdrop { padding: 10px; }
+  .role-modal { width: 100%; max-height: calc(100dvh - 20px); border-radius: 14px; }
+  .role-modal-header, .role-modal-body, .role-details-body, .role-modal-footer { padding-left: 16px; padding-right: 16px; }
+}
+
+/* Settings modal refinement — fixed header/footer, contained scrolling */
+.role-modal {
+    width: min(1120px, calc(100vw - 48px));
+    max-height: min(92dvh, 980px);
+    border: 1px solid rgba(203, 213, 225, .78);
+    border-radius: 22px;
+    box-shadow: 0 28px 90px rgba(15, 23, 42, .24);
+}
+.role-modal-header {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background: var(--surface, #fff);
+    border-bottom: 1px solid var(--border, #e5eaf0);
+}
+.role-modal-body, .role-details-body {
+    min-height: 0;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+}
+.role-modal-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    background: var(--surface, #fff);
+    border-top: 1px solid var(--border, #e5eaf0);
+}
+:global(.madina-team-users-toast) {
+    width: min(420px, calc(100vw - 28px)) !important;
+    padding: 14px 16px !important;
+    border: 1px solid #dce9e3 !important;
+    border-radius: 14px !important;
+    box-shadow: 0 18px 48px rgba(15, 23, 42, .16) !important;
+    font-family: inherit !important;
+}
+:global(.madina-team-users-toast .swal2-title) { color: #172b25 !important; font-size: 13px !important; font-weight: 650 !important; }
+@media (max-width: 720px) {
+    .role-modal { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); border-radius: 16px; }
+}
+
+/* Create / Edit Role — refreshed responsive modal */
+.modal-backdrop {
+    padding: clamp(12px, 2.5vw, 36px);
+    background: rgba(7, 17, 29, .64);
+    backdrop-filter: blur(9px) saturate(115%);
+}
+.role-modal {
+    width: min(1120px, calc(100vw - 48px));
+    max-height: min(92dvh, 940px);
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    overflow: hidden;
+    border: 1px solid rgba(206, 220, 213, .9);
+    border-radius: 24px;
+    background: var(--surface, #fff);
+    box-shadow: 0 32px 100px rgba(5, 20, 15, .28);
+}
+.role-modal-header {
+    position: relative;
+    z-index: 2;
+    padding: 24px 28px 20px;
+    background: linear-gradient(135deg, #fff 0%, #f7fbf9 100%);
+    border-bottom: 1px solid #e6eee9;
+}
+.role-modal-header::after {
+    position: absolute;
+    right: 0;
+    bottom: -1px;
+    left: 0;
+    height: 3px;
+    background: linear-gradient(90deg, #07845a, #54c49a 48%, transparent);
+    content: '';
+}
+.role-modal-header h2 { font-size: clamp(19px, 2vw, 24px); letter-spacing: -.025em; }
+.role-modal-header p { margin-top: 7px; font-size: 12px; line-height: 1.55; }
+.role-modal-body, .role-details-body {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    align-content: start;
+    gap: 19px;
+    padding: 26px 28px;
+    background: var(--surface, #fff);
+}
+.role-modal-body .form-field > span {
+    margin-bottom: 8px;
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 700;
+}
+.role-modal-body .form-field input,
+.role-modal-body .form-field textarea {
+    min-height: 46px;
+    padding: 12px 14px;
+    border-radius: 11px;
+    background: var(--surface-muted, #f8fafc);
+    font-size: 13px;
+}
+.role-modal-body .form-field textarea { min-height: 112px; }
+.role-modal-body .form-field input:focus,
+.role-modal-body .form-field textarea:focus {
+    border-color: #2aa77c;
+    box-shadow: 0 0 0 4px rgba(16, 163, 112, .11);
+}
+.role-field-label {
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+.slug-regenerate-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 7px;
+    background: rgba(8, 132, 90, .08);
+    color: #087a52;
+    font: inherit;
+    font-size: 10px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.slug-regenerate-btn:disabled { opacity: .45; cursor: not-allowed; }
+.slug-input-wrap {
+    display: flex;
+    align-items: center;
+    min-height: 46px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    background: var(--surface-muted, #f8fafc);
+}
+.slug-input-wrap:focus-within {
+    border-color: #2aa77c;
+    box-shadow: 0 0 0 4px rgba(16, 163, 112, .11);
+}
+.slug-prefix {
+    padding-left: 14px;
+    color: var(--text-muted);
+    font-size: 14px;
+    font-weight: 700;
+}
+.slug-input-wrap input {
+    min-width: 0;
+    min-height: 44px !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+.field-hint {
+    display: block;
+    margin-top: 6px;
+    color: var(--text-muted);
+    font-size: 10px;
+    line-height: 1.45;
+}
+.role-modal-body .form-switch-field {
+    min-height: 64px;
+    padding: 14px 16px;
+    border-radius: 12px;
+}
+.role-modal-body .form-switch-field strong { font-size: 12px; }
+.role-modal-body .form-switch-field small { font-size: 10px; }
+.role-modal-footer {
+    position: relative;
+    z-index: 2;
+    min-height: 76px;
+    padding: 14px 28px;
+    background: #fbfdfc;
+    border-top: 1px solid #e6eee9;
+}
+.role-modal-footer .access-btn {
+    min-height: 44px;
+    padding: 0 19px;
+    border-radius: 11px;
+    font-size: 12px;
+}
+@media (max-width: 720px) {
+    .modal-backdrop { padding: 10px; }
+    .role-modal {
+        width: calc(100vw - 20px);
+        max-height: calc(100dvh - 20px);
+        border-radius: 17px;
+    }
+    .role-modal-header { padding: 18px 18px 16px; }
+    .role-modal-body, .role-details-body { padding: 19px 18px; gap: 15px; }
+    .role-modal-footer { min-height: 66px; padding: 11px 18px; }
+    .role-modal-footer .access-btn { flex: 1; justify-content: center; }
+}
+:global(.dark .role-modal-header) {
+    background: linear-gradient(135deg, #18251f 0%, #1b2d25 100%);
+    border-color: #31463b;
+}
+:global(.dark .role-modal-header::after) { opacity: .8; }
+:global(.dark .role-modal-body) { background: #17231f; }
+:global(.dark .role-modal-footer) { background: #192720; border-color: #31463b; }
+:global(.dark .slug-regenerate-btn) { background: rgba(63, 190, 137, .13); color: #71d6a9; }
 </style>

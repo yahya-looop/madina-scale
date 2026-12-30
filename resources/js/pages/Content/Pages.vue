@@ -1147,12 +1147,13 @@ watch(success, (message) => {
         @click.self="showPreview = false"
       >
         <section class="preview-modal" role="dialog" aria-modal="true" aria-labelledby="page-preview-title">
-          <header>
-            <div>
-              <p class="eyebrow">PAGE PREVIEW</p>
+          <header class="preview-dialog-header">
+            <div class="preview-heading">
+              <span class="preview-kicker">WEBSITE CONTENT · LIVE PREVIEW</span>
               <h2 id="page-preview-title">{{ previewTitle }}</h2>
+              <p>Review how this page will appear to visitors before publishing.</p>
             </div>
-            <button class="close" @click="showPreview = false">×</button>
+            <button class="preview-close" type="button" aria-label="Close page preview" @click="showPreview = false">×</button>
           </header>
           <div class="preview-browser">
             <div class="browser-bar">
@@ -1538,7 +1539,7 @@ footer {
 }
 .editor-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 600px);
   gap: 22px;
   align-items: start;
 }
@@ -1683,91 +1684,176 @@ footer {
 }
 .preview-overlay {
   z-index: 1100;
+  display: flex;
   justify-content: center;
   align-items: center;
-  padding: 24px;
+  padding: clamp(10px, 3vw, 36px);
 }
 .preview-modal {
-  width: min(860px, 100%);
-  max-height: 92vh;
-  overflow: auto;
-  background: #f8fafc;
-  border-radius: 16px;
-  box-shadow: 0 25px 80px #0003;
-}
-.preview-modal > header {
-  padding: 18px 22px;
-  background: #fff;
-  border-bottom: 1px solid #e5eaf0;
-}
-.preview-modal > header h2 {
-  margin: 0;
-}
-.preview-browser {
-  margin: 20px;
-  background: #fff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
+  width: 90vw;
+  height: 90dvh;
+  max-width: 1680px;
+  min-width: 0;
+  max-height: 90dvh;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
+  background: #f7f9fc;
+  border: 1px solid rgba(226,232,240,.95);
+  border-radius: clamp(14px, 1.5vw, 24px);
+  box-shadow: 0 32px 100px rgba(2, 8, 23, .30), 0 4px 18px rgba(2,8,23,.08);
 }
-.browser-bar {
+.preview-modal > .preview-dialog-header {
+  flex: 0 0 auto;
+  min-height: 104px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 10px 14px;
-  background: #f8fafc;
-  border-bottom: 1px solid #e2e8f0;
+  justify-content: space-between;
+  gap: 20px;
+  padding: clamp(16px, 2vw, 26px) clamp(18px, 2.4vw, 36px);
+  background: linear-gradient(135deg, #ffffff 0%, #f7fbf9 100%);
+  border-bottom: 1px solid #e7edf2;
 }
-.browser-bar i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #cbd5e1;
+.preview-heading { min-width: 0; }
+.preview-kicker {
+  display: block;
+  margin-bottom: 7px;
+  color: #07845b;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .14em;
 }
+.preview-dialog-header h2 {
+  margin: 0;
+  color: #172033;
+  font-size: clamp(18px, 1.5vw, 24px);
+  font-weight: 780;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.preview-dialog-header p {
+  margin: 6px 0 0;
+  color: #718096;
+  font-size: clamp(11px, .9vw, 13px);
+  line-height: 1.5;
+}
+.preview-close {
+  flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #fff;
+  color: #475569;
+  font-size: 25px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease, color .18s ease, transform .18s ease;
+}
+.preview-close:hover { background: #f1f5f9; border-color: #cbd5e1; color: #0f172a; transform: translateY(-1px); }
+.preview-close:focus-visible { outline: 3px solid rgba(5,150,105,.25); outline-offset: 2px; }
+.preview-browser {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: clamp(12px, 1.7vw, 24px);
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  box-shadow: 0 8px 28px rgba(15,23,42,.045);
+}
+.browser-bar {
+  flex: 0 0 auto;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 16px;
+  background: linear-gradient(180deg, #fff, #f8fafc);
+  border-bottom: 1px solid #e8edf2;
+}
+.browser-bar i { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: #cbd5e1; }
+.browser-bar i:first-child { background: #fda4af; }
+.browser-bar i:nth-child(2) { background: #fcd34d; }
+.browser-bar i:nth-child(3) { background: #86efac; }
 .browser-bar span {
-  font-size: 11px;
-  color: #64748b;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   margin-left: 8px;
+  color: #64748b;
+  font-size: 12px;
 }
 .preview-browser article {
-  padding: 34px;
-  max-width: 720px;
-  margin: auto;
+  width: min(100%, 1040px);
+  min-width: 0;
+  margin: 0 auto;
+  padding: clamp(22px, 4vw, 64px);
+  color: #172033;
 }
 .preview-browser article > img {
+  display: block;
   width: 100%;
-  max-height: 260px;
+  max-height: min(42vh, 460px);
   object-fit: cover;
-  border-radius: 10px;
-  margin-bottom: 20px;
+  border-radius: 16px;
+  margin: 0 0 clamp(20px, 2.5vw, 34px);
 }
 .preview-browser article h1 {
-  font-size: 30px;
-  margin: 0 0 10px;
-  color: #0f172a;
+  margin: 0 0 14px;
+  color: #101828;
+  font-size: clamp(28px, 3.2vw, 46px);
+  font-weight: 780;
+  letter-spacing: -.035em;
+  line-height: 1.12;
+  overflow-wrap: anywhere;
 }
 .preview-excerpt {
-  font-size: 16px;
+  max-width: 820px;
+  margin: 0;
   color: #64748b;
-  line-height: 1.6;
+  font-size: clamp(15px, 1.35vw, 19px);
+  line-height: 1.7;
 }
 .preview-content {
+  margin-top: clamp(22px, 3vw, 40px);
+  color: #344054;
+  font-size: 15px;
+  line-height: 1.85;
   white-space: pre-wrap;
-  line-height: 1.8;
-  color: #334155;
-  margin-top: 24px;
+  overflow-wrap: anywhere;
 }
 .preview-section {
-  padding: 18px;
-  margin-top: 14px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
   display: grid;
-  gap: 4px;
+  gap: 8px;
+  margin-top: 18px;
+  padding: clamp(16px, 2vw, 24px);
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #fbfcfe;
 }
-.preview-section span {
-  font-size: 12px;
-  color: #64748b;
+.preview-section span { color: #64748b; font-size: 12px; }
+@media (max-width: 850px) {
+  .preview-overlay { padding: 10px; }
+  .preview-modal { width: calc(100vw - 20px); height: calc(100dvh - 20px); max-height: calc(100dvh - 20px); border-radius: 14px; }
+  .preview-modal > .preview-dialog-header { min-height: 84px; padding: 14px 16px; }
+  .preview-close { width: 38px; height: 38px; }
+  .preview-browser { margin: 10px; border-radius: 12px; }
+  .browser-bar { min-height: 40px; padding: 0 11px; }
+  .preview-browser article { padding: 22px 18px; }
+}
+@media (max-width: 480px) {
+  .preview-dialog-header p { max-width: 260px; }
+  .preview-browser article h1 { font-size: 28px; }
+  .preview-browser article { padding: 20px 15px; }
 }
 @media (max-width: 850px) {
   .editor-grid {
@@ -1775,6 +1861,7 @@ footer {
   }
   .editor-aside {
     order: -1;
+    width: 100%;
   }
   .preview-card {
     max-width: none;
@@ -1898,6 +1985,13 @@ footer {
   background: #fff !important; box-shadow: 0 28px 90px rgba(15,23,42,.28) !important;
 }
 .editor > header { flex: 0 0 auto !important; padding: 20px 24px !important; border-bottom: 1px solid #e8edf2; }
+.page-editor-modal {
+  width: 95vw !important;
+  max-width: 1800px !important;
+  height: 95dvh !important;
+  max-height: 95dvh !important;
+  margin: auto !important;
+}
 .page-editor-modal > form {
   display: flex !important; flex: 1 1 auto !important; flex-direction: column !important;
   min-height: 0 !important; overflow: hidden !important;
@@ -1916,7 +2010,8 @@ footer {
 .page-revision-modal .revision { margin: 0 0 10px; }
 .page-revision-modal > .revision { flex: 0 0 auto; }
 .preview-modal {
-  width: min(900px, 100%) !important; max-height: 92dvh !important; min-height: 0 !important;
+  width: 90vw !important; height: 90dvh !important;
+  max-width: 90vw !important; max-height: 90dvh !important; min-height: 0 !important;
   display: flex !important; flex-direction: column !important; overflow: hidden !important;
   border: 1px solid #e3e9ee !important; border-radius: 20px !important; background: #fff !important;
 }

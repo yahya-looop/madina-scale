@@ -1,16 +1,50 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import Swal from 'sweetalert2';
 import { Head } from '@inertiajs/vue3';
 
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
 const props = defineProps<{ view: string }>();
+
+const marketingToast = Swal.mixin({
+    toast: true,
+    position: 'top-end',
+    showConfirmButton: false,
+    timer: 4500,
+    timerProgressBar: true,
+    customClass: { popup: 'madina-marketing-toast' },
+});
+const notifySuccess = (title: string) => marketingToast.fire({ icon: 'success', title });
+const notifyError = (title: string) => marketingToast.fire({ icon: 'error', title });
+async function confirmMarketingAction(title: string, text: string): Promise<boolean> {
+    const result = await Swal.fire({
+        title,
+        text,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Continue',
+        cancelButtonText: 'Cancel',
+        reverseButtons: true,
+        focusCancel: true,
+        buttonsStyling: false,
+        customClass: {
+            popup: 'madina-marketing-confirm',
+            confirmButton: 'madina-marketing-confirm-primary',
+            cancelButton: 'madina-marketing-confirm-cancel',
+        },
+    });
+    return result.isConfirmed;
+}
 const campaigns = ref<any[]>([]),
     coupons = ref<any[]>([]),
     metrics = ref<any[]>([]),
     measurementHealth = ref<any>(null),
     loading = ref(false),
     error = ref('');
+watch(error, (message) => {
+    if (message) void notifyError(message);
+});
 async function api(method: string, url: string, data?: any) {
     const token = document.querySelector<HTMLMetaElement>(
         'meta[name=csrf-token]',
@@ -36,6 +70,13 @@ async function api(method: string, url: string, data?: any) {
 const showCampaign = ref(false),
     showCoupon = ref(false),
     editing = ref<number | null>(null);
+const anyMarketingDialogOpen = computed(() => showCampaign.value || showCoupon.value);
+watch(anyMarketingDialogOpen, (open) => {
+    document.body.style.overflow = open ? 'hidden' : '';
+});
+onBeforeUnmount(() => {
+    document.body.style.overflow = '';
+});
 const campaign = reactive<any>({
     name: '',
     channel: 'onsite',
@@ -167,15 +208,20 @@ async function saveCampaign() {
         await api(editing.value ? 'PUT' : 'POST', url, campaign);
         showCampaign.value = false;
         await load();
+        void notifySuccess(editing.value ? 'Campaign updated successfully.' : 'Campaign created successfully.');
     } catch (e: any) {
         error.value =
             e.response?.data?.message || 'Campaign could not be saved.';
     }
 }
 async function deleteCampaign(x: any) {
-    if (confirm(`Delete campaign “${x.name}”?`)) {
+    if (!(await confirmMarketingAction('Delete campaign?', `“${x.name}” will be permanently deleted.`))) return;
+    try {
         await api('DELETE', `/api/v1/backend/marketing/campaigns/${x.id}`);
         await load();
+        void notifySuccess('Campaign deleted successfully.');
+    } catch (e: any) {
+        error.value = e.response?.data?.message || 'Campaign could not be deleted.';
     }
 }
 function newCoupon() {
@@ -211,14 +257,19 @@ async function saveCoupon() {
         await api(editing.value ? 'PUT' : 'POST', url, coupon);
         showCoupon.value = false;
         await load();
+        void notifySuccess(editing.value ? 'Coupon updated successfully.' : 'Coupon created successfully.');
     } catch (e: any) {
         error.value = e.response?.data?.message || 'Coupon could not be saved.';
     }
 }
 async function deleteCoupon(x: any) {
-    if (confirm(`Delete coupon ${x.code}?`)) {
+    if (!(await confirmMarketingAction('Delete coupon?', `Coupon ${x.code} will be permanently deleted.`))) return;
+    try {
         await api('DELETE', `/api/v1/backend/marketing/coupons/${x.id}`);
         await load();
+        void notifySuccess('Coupon deleted successfully.');
+    } catch (e: any) {
+        error.value = e.response?.data?.message || 'Coupon could not be deleted.';
     }
 }
 onMounted(load);
@@ -267,11 +318,6 @@ onMounted(load);
                 </div>
             </header>
 
-            <div v-if="error" class="marketing-alert" role="alert">
-                <Icon name="alert-circle" :size="18" />
-                <span>{{ error }}</span>
-                <button type="button" aria-label="Dismiss error" @click="error = ''">×</button>
-            </div>
             <div v-if="loading" class="marketing-loading" role="status">
                 <span class="marketing-spinner"></span> Loading marketing data…
             </div>
@@ -522,6 +568,7 @@ onMounted(load);
                 </div>
             </section>
 
+            <Teleport to="body">
             <div v-if="showCampaign" class="marketing-overlay" @click.self="showCampaign = false">
                 <form class="marketing-dialog" @submit.prevent="saveCampaign">
                     <header class="marketing-dialog-head">
@@ -554,7 +601,8 @@ onMounted(load);
                     </footer>
                 </form>
             </div>
-
+            </Teleport>
+            <Teleport to="body">
             <div v-if="showCoupon" class="marketing-overlay" @click.self="showCoupon = false">
                 <form class="marketing-dialog marketing-dialog-compact" @submit.prevent="saveCoupon">
                     <header class="marketing-dialog-head">
@@ -588,6 +636,7 @@ onMounted(load);
                     </footer>
                 </form>
             </div>
+            </Teleport>
         </main>
     </ErpLayout>
 </template>
@@ -804,22 +853,22 @@ onMounted(load);
 .measurement-status span { color: var(--muted-foreground, #788397); font-size: 11px; }
 .measurement-status strong { color: var(--foreground, #172033); font-size: 20px; font-weight: 750; }
 .measurement-foot { margin: 0; color: var(--muted-foreground, #788397); font-size: 11px; line-height: 1.6; }
-.marketing-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 18px; background: #07101f9c; backdrop-filter: blur(7px); }
-.marketing-dialog { width: min(720px, 100%); max-height: min(90dvh, 900px); display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border, #dfe5ef); border-radius: 20px; background: var(--card, #fff); box-shadow: 0 30px 100px #02081750; }
-.marketing-dialog-compact { width: min(650px, 100%); }
-.marketing-dialog-head { display: flex; justify-content: space-between; gap: 16px; padding: 21px 24px; border-bottom: 1px solid var(--border, #e8edf4); }
+.marketing-overlay { --marketing-green: var(--ms-primary, #079b70); --marketing-green-soft: var(--ms-primary-soft, #e9f8f2); position: fixed; inset: 0; z-index: 12000; display: flex; align-items: center; justify-content: center; padding: clamp(12px, 3vw, 36px); background: rgba(15, 23, 42, .58); backdrop-filter: blur(8px); }
+.marketing-dialog { width: min(760px, 100%); max-height: min(90dvh, 920px); min-height: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border, #e5eaf0); border-radius: 20px; background: var(--card, #fff); box-shadow: 0 30px 100px rgba(2, 8, 23, .30); }
+.marketing-dialog-compact { width: min(700px, 100%); }
+.marketing-dialog-head { flex: 0 0 auto; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 22px 26px; border-bottom: 1px solid var(--border, #e8edf4); background: linear-gradient(135deg, #fff, #f7fbf9); }
 .marketing-eyebrow { color: var(--marketing-green); font-size: 9px; font-weight: 800; letter-spacing: .14em; }
 .marketing-dialog-head h2 { margin: 5px 0 0; color: var(--foreground, #172033); font-size: 21px; font-weight: 750; }
 .marketing-dialog-head p { margin: 5px 0 0; color: var(--muted-foreground, #788397); font-size: 12px; }
 .marketing-close { width: 34px; height: 34px; border: 1px solid var(--border, #dfe5ef); border-radius: 10px; background: var(--card, #fff); color: var(--foreground, #172033); font-size: 22px; }
-.marketing-dialog-body { min-height: 0; overflow: auto; padding: 21px 24px; }
+.marketing-dialog-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 22px 26px; }
 .marketing-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .marketing-form-grid label { display: grid; gap: 7px; color: var(--foreground, #344054); font-size: 12px; font-weight: 650; }
 .marketing-form-grid .marketing-form-wide { grid-column: 1 / -1; }
 .marketing-form-grid textarea { resize: vertical; }
 .marketing-form-grid .marketing-check { display: flex; align-items: center; gap: 9px; }
 .marketing-form-grid .marketing-check input { width: 16px; height: 16px; accent-color: var(--marketing-green); }
-.marketing-dialog-footer { display: flex; justify-content: flex-end; gap: 9px; padding: 15px 24px; border-top: 1px solid var(--border, #e8edf4); }
+.marketing-dialog-footer { flex: 0 0 auto; display: flex; justify-content: flex-end; gap: 9px; padding: 15px 26px; border-top: 1px solid var(--border, #e8edf4); background: var(--card, #fff); box-shadow: 0 -8px 22px rgba(15,23,42,.035); }
 @media (max-width: 1100px) {
     .marketing-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .measurement-providers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -872,4 +921,23 @@ onMounted(load);
 :global(html[data-theme='dark']) .marketing-form-grid input,
 :global(html[data-theme='dark']) .marketing-form-grid select,
 :global(html[data-theme='dark']) .marketing-form-grid textarea { background: var(--ms-surface); border-color: var(--ms-border); color: var(--ms-text-body); }
+
+/* Marketing SweetAlert2 notifications and confirmation dialogs */
+:global(.swal2-container) { z-index: 32000 !important; }
+:global(.swal2-container.swal2-top-end) { padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 14px 14px !important; }
+:global(.madina-marketing-toast) { width: min(420px, calc(100vw - 28px)) !important; border: 1px solid #e4eaf0 !important; border-radius: 14px !important; box-shadow: 0 16px 42px rgba(15,23,42,.20) !important; padding: 13px 16px !important; }
+:global(.madina-marketing-toast .swal2-title) { margin: 0 !important; color: #172033 !important; font-size: 13px !important; font-weight: 650 !important; line-height: 1.5 !important; text-align: left !important; }
+:global(.madina-marketing-confirm) { width: min(440px, calc(100vw - 28px)) !important; padding: 26px 24px 22px !important; border: 1px solid #e4eaf0 !important; border-radius: 20px !important; box-shadow: 0 24px 70px rgba(15,23,42,.24) !important; }
+:global(.madina-marketing-confirm .swal2-title) { color: #172033 !important; font-size: 19px !important; font-weight: 800 !important; }
+:global(.madina-marketing-confirm .swal2-html-container) { color: #64748b !important; font-size: 13px !important; line-height: 1.6 !important; }
+:global(.madina-marketing-confirm-primary), :global(.madina-marketing-confirm-cancel) { min-height: 40px !important; padding: 0 18px !important; border: 0 !important; border-radius: 10px !important; font-size: 13px !important; font-weight: 750 !important; }
+:global(.madina-marketing-confirm-primary) { background: #079866 !important; color: #fff !important; }
+:global(.madina-marketing-confirm-cancel) { background: #eef2f6 !important; color: #344054 !important; }
+@media (max-width: 680px) {
+    .marketing-overlay { padding: 10px; }
+    .marketing-dialog, .marketing-dialog-compact { width: 100%; max-height: calc(100dvh - 20px); border-radius: 16px; }
+    .marketing-dialog-head { padding: 17px 18px; }
+    .marketing-dialog-body { padding: 18px; }
+    .marketing-dialog-footer { padding: 13px 18px; }
+}
 </style>

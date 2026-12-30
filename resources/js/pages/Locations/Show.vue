@@ -1471,4 +1471,40 @@ onMounted(() => {
         justify-content: center;
     }
 }
+
+/* Settings feedback surfaces */
+.assignment-alert,
+.form-alert,
+.page-alert,
+.operation-alert {
+    border-radius: 14px;
+    padding: 13px 16px;
+    border: 1px solid var(--border, #e2e8f0);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, .05);
+}
+.assignment-alert.success,
+.form-alert.success,
+.page-alert.success,
+.operation-alert.success {
+    background: #effaf4;
+    border-color: #b9e6cb;
+    color: #17633f;
+}
+.assignment-alert.error,
+.form-alert.error,
+.page-alert.error,
+.operation-alert.error {
+    background: #fff3f2;
+    border-color: #f2c4c0;
+    color: #a12b24;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .assignment-alert, .form-alert, .page-alert, .operation-alert {
+        animation: settings-feedback-in .22s ease-out both;
+    }
+}
+@keyframes settings-feedback-in {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
+}
 </style>

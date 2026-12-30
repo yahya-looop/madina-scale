@@ -167,6 +167,35 @@ class UserController extends Controller
     }
 
     /**
+     * Permanently delete a user account. Only Developer, Super Admin, and
+     * Admin role holders may perform this action. Self-deletion is blocked.
+     */
+    public function destroy(\Illuminate\Http\Request $request, User $user): JsonResponse
+    {
+        $actor = $request->user();
+
+        abort_unless($actor !== null && $this->authorization->canDeleteUsers($actor), 403,
+            'Only Developer, Super Admin, or Admin users can delete user accounts.');
+
+        abort_unless((int) $actor->id !== (int) $user->id, 422,
+            'You cannot delete your own account.');
+
+        $deletedUser = ['id' => $user->id, 'name' => $user->name, 'email' => $user->email];
+
+        $this->userService->delete($user);
+
+        $this->activityLog->recordForUser(
+            $actor, 'delete', 'users', 'User account permanently deleted.',
+            null, $deletedUser, $deletedUser,
+        );
+
+        return response()->json([
+            'message' => 'User deleted successfully.',
+            'data' => $deletedUser,
+        ]);
+    }
+
+    /**
      * Build the public payload used by user-management screens.
      *
      * Authentication secrets such as password and remember_token

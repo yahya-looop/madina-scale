@@ -110,4 +110,25 @@ class RoleService
                 ->get();
         });
     }
+    /**
+     * Delete a non-system role that is not assigned to any users.
+     *
+     * Assigned roles must be reassigned first to avoid unexpectedly changing access.
+     */
+    public function delete(Role $role): void
+    {
+        if ($role->is_system) {
+            abort(403, 'System roles cannot be deleted.');
+        }
+
+        if ($role->users()->exists()) {
+            abort(409, 'This role is assigned to users. Reassign those users before deleting the role.');
+        }
+
+        DB::transaction(function () use ($role): void {
+            $role->permissions()->detach();
+            $role->delete();
+        });
+    }
+
 }

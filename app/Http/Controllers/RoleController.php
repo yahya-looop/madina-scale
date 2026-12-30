@@ -108,4 +108,22 @@ class RoleController extends Controller
             'data' => $permissions,
         ]);
     }
+    /** Delete an eligible custom role. */
+    public function destroy(\Illuminate\Http\Request $request, Role $role): JsonResponse
+    {
+        $before = $role->only(['name', 'slug', 'description', 'is_system', 'is_active']);
+        $this->roles->delete($role);
+        $this->activityLog->recordForUser(
+            $request->user(),
+            'delete',
+            'roles',
+            'Role deleted.',
+            $role,
+            $before,
+            null,
+        );
+
+        return response()->json(['message' => 'Role deleted successfully.']);
+    }
+
 }

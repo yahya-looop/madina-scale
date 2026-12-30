@@ -1,11 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref , watch} from 'vue';
+import Swal from 'sweetalert2';
 
 import { Head, router, usePage } from '@inertiajs/vue3';
 
 import ErpLayout from '@/layouts/ErpLayout.vue';
 
 import Icon from '@/components/dashboard/Icon.vue';
+
+const teamUsersToast = Swal.mixin({
+    toast: true,
+    position: 'top-end',
+    showConfirmButton: false,
+    timer: 4500,
+    timerProgressBar: true,
+    customClass: { popup: 'madina-team-users-toast' },
+});
 
 interface Role {
     id: number;
@@ -164,6 +174,14 @@ const isLoading = ref(true);
 const operationMessage = ref('');
 
 const operationMessageType = ref<'success' | 'error'>('success');
+
+watch(operationMessage, (message) => {
+    if (!message) return;
+    const icon = operationMessageType.value === 'error'
+        ? 'error'
+        : operationMessageType.value === 'success' ? 'success' : 'info';
+    void teamUsersToast.fire({ icon, title: message });
+});
 
 function normalizeUser(payload: UserApiPayload): User {
     return {
@@ -505,23 +523,7 @@ onMounted(() => {
                         </div>
                     </header>
 
-                    <div
-                        v-if="operationMessage"
-                        class="operation-message"
-                        :class="operationMessageType"
-                        role="status"
-                    >
-                        <Icon
-                            :name="
-                                operationMessageType === 'success'
-                                    ? 'check'
-                                    : 'lock'
-                            "
-                            :size="15"
-                        />
-
-                        <span>{{ operationMessage }}</span>
-                    </div>
+                    
 
                     <section
                         class="summary-grid"
@@ -2094,4 +2096,9 @@ h1 {
         transition: none;
     }
 }
+
+:global(.swal2-container) { z-index: 32000 !important; }
+:global(.swal2-container.swal2-top-end) { padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 14px 14px !important; }
+:global(.madina-team-users-toast) { width: min(420px, calc(100vw - 28px)) !important; border: 1px solid #e4eaf0 !important; border-radius: 14px !important; box-shadow: 0 16px 42px rgba(15,23,42,.20) !important; padding: 13px 16px !important; }
+:global(.madina-team-users-toast .swal2-title) { margin: 0 !important; color: #172033 !important; font-size: 13px !important; font-weight: 650 !important; line-height: 1.5 !important; text-align: left !important; }
 </style>

@@ -490,3 +490,38 @@ test('system role cannot have its permissions synchronized', function () {
         $systemRole->refresh()->permissions()->exists()
     )->toBeFalse();
 });
+
+
+test('authenticated user without role delete permission cannot delete a role', function () {
+    $user = User::factory()->create();
+    $role = Role::create(['name' => 'Protected Test Role', 'slug' => 'protected-test-role', 'description' => null, 'is_system' => false, 'is_active' => true]);
+
+    $this->actingAs($user)->deleteJson("/api/v1/backend/roles/{$role->id}")->assertForbidden();
+    expect(Role::query()->whereKey($role->id)->exists())->toBeTrue();
+});
+
+test('user with role delete permission can delete an unassigned custom role', function () {
+    $fixture = createRoleManagementUser('Delete Roles', 'system.roles.delete');
+    $role = Role::create(['name' => 'Role To Delete', 'slug' => 'role-to-delete', 'description' => 'Temporary role.', 'is_system' => false, 'is_active' => true]);
+
+    $this->actingAs($fixture['user'])->deleteJson("/api/v1/backend/roles/{$role->id}")
+        ->assertOk()->assertJsonPath('message', 'Role deleted successfully.');
+    expect(Role::query()->whereKey($role->id)->exists())->toBeFalse();
+});
+
+test('role assigned to users cannot be deleted', function () {
+    $fixture = createRoleManagementUser('Delete Roles', 'system.roles.delete');
+    $role = Role::create(['name' => 'Assigned Role', 'slug' => 'assigned-role', 'description' => null, 'is_system' => false, 'is_active' => true]);
+    $role->users()->attach(User::factory()->create()->id);
+
+    $this->actingAs($fixture['user'])->deleteJson("/api/v1/backend/roles/{$role->id}")->assertStatus(409);
+    expect(Role::query()->whereKey($role->id)->exists())->toBeTrue();
+});
+
+test('system role cannot be deleted even with role delete permission', function () {
+    $fixture = createRoleManagementUser('Delete Roles', 'system.roles.delete');
+    $role = Role::create(['name' => 'System Role To Protect', 'slug' => 'system-role-to-protect', 'description' => null, 'is_system' => true, 'is_active' => true]);
+
+    $this->actingAs($fixture['user'])->deleteJson("/api/v1/backend/roles/{$role->id}")->assertForbidden();
+    expect(Role::query()->whereKey($role->id)->exists())->toBeTrue();
+});

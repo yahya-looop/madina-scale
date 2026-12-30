@@ -8,6 +8,28 @@ use App\Models\User;
 class AuthorizationService
 {
     /**
+     * User deletion is reserved for active Developer, Super Admin, and Admin
+     * role holders. This check is independent of ordinary user permissions.
+     */
+    public function canDeleteUsers(User $user): bool
+    {
+        if ($user->status !== 'active') {
+            return false;
+        }
+
+        return $user->roles()
+            ->where('roles.is_active', true)
+            ->whereIn('roles.slug', [
+                'developer',
+                'super-admin',
+                'super_admin',
+                'superadmin',
+                'admin',
+            ])
+            ->exists();
+    }
+
+    /**
      * Determine whether a user has a specific permission.
      *
      * A permission must exist and belong to a module before any role-based

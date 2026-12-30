@@ -46,7 +46,7 @@ class ReportController extends Controller
         return response()->json($this->buildReport($user, $validated['from'], $validated['to'], $locationId));
     }
 
-    public function export(Request $request): StreamedResponse
+    public function export(Request $request)
     {
         abort_unless($request->user()->can('system.reports.view') && $request->user()?->can('system.reports.export'), 403);
         $validated = $request->validate([
@@ -60,34 +60,27 @@ class ReportController extends Controller
         if ($locationId) {
             $this->locations->assertView($request->user(), $locationId);
         }
+
         $report = $this->buildReport($request->user(), $validated['from'], $validated['to'], $locationId);
-        $rows = $report[$validated['dataset']] ?? [];
-        $filename = 'madina-scale-'.$validated['dataset'].'-'.$validated['from'].'-'.$validated['to'].'.csv';
+        $labels = [
+            'daily_sales' => 'Daily Sales Performance', 'top_products' => 'Top Performing Products',
+            'order_status' => 'Order Status Breakdown', 'finance' => 'Financial Account Summary',
+            'inventory' => 'Inventory Position', 'delivery' => 'Delivery & COD Performance',
+            'returns' => 'Returns & Refunds', 'customers' => 'Top Customer Performance',
+        ];
+        $dataset = $validated['dataset'];
+        $locationLabel = $locationId
+            ? (string) (DB::table('locations')->where('id', $locationId)->value('name') ?? "Location #{$locationId}")
+            : 'All accessible locations';
 
-        return response()->streamDownload(function () use ($rows): void {
-            $out = fopen('php://output', 'w');
-            if ($out === false) {
-                throw new \RuntimeException('Unable to open the CSV output stream.');
-            }
-            fwrite($out, "\xEF\xBB\xBF");
-            if (count($rows) === 0) {
-                fputcsv($out, ['No records for selected filters']);
-            } else {
-                fputcsv($out, array_keys((array) $rows[0]));
-                foreach ($rows as $row) {
-                    $values = array_values((array) $row);
-                    $values = array_map(static function ($value) {
-                        if (is_string($value) && preg_match('/^[=+\\-@\\t\\r]/', $value)) {
-                            return "'".$value;
-                        }
-
-                        return $value;
-                    }, $values);
-                    fputcsv($out, $values);
-                }
-            }
-            fclose($out);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+        return response()->view('reports.professional-export', [
+            'report' => $report,
+            'dataset' => $dataset,
+            'datasetLabel' => $labels[$dataset],
+            'rows' => $report[$dataset] ?? [],
+            'locationLabel' => $locationLabel,
+            'generatedBy' => $request->user()->name ?? 'Authorized user',
+        ]);
     }
 
     /**

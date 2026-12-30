@@ -308,7 +308,7 @@ async function load(): Promise<void> {
     }
 }
 
-function exportCsv(dataset: string): void {
+function exportReport(dataset: string): void {
     if (!props.canExport) {
         return;
     }
@@ -323,7 +323,10 @@ function exportCsv(dataset: string): void {
         params.set('location_id', locationId.value);
     }
 
-    window.location.href = `/api/v1/backend/reports/export?${params.toString()}`;
+    const reportWindow = window.open(`/api/v1/backend/reports/export?${params.toString()}`, '_blank', 'noopener,noreferrer');
+    if (!reportWindow) {
+        error.value = 'The report window was blocked. Allow pop-ups for this site and try again.';
+    }
 }
 
 function currentExportDataset(): string {
@@ -569,11 +572,11 @@ onMounted(() => {
                     <button
                         v-if="canExport"
                         type="button"
-                        @click="exportCsv(currentExportDataset())"
+                        @click="exportReport(currentExportDataset())"
                         :disabled="!report || loading"
                         class="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                     >
-                        Export CSV
+                        Export Report
                     </button>
                 </section>
 

@@ -3,6 +3,16 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Head, router } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
+import Swal from 'sweetalert2';
+
+const locationsToast = Swal.mixin({
+    toast: true,
+    position: 'top-end',
+    showConfirmButton: false,
+    timer: 4200,
+    timerProgressBar: true,
+    customClass: { popup: 'madina-settings-toast' },
+});
 
 interface Props {
     userName?: string;
@@ -411,11 +421,13 @@ function countryLabel(code: string): string {
 function showSuccess(message: string): void {
     operationMessageType.value = 'success';
     operationMessage.value = message;
+    void locationsToast.fire({ icon: 'success', title: message });
 }
 
 function showError(message: string): void {
     operationMessageType.value = 'error';
     operationMessage.value = message;
+    void locationsToast.fire({ icon: 'error', title: message });
 }
 
 function clearMessage(): void {
@@ -1019,7 +1031,23 @@ onBeforeUnmount(() => {
                 </article>
             </section>
 
-            <section class="content-card">
+            <section class="content-card location-directory-card" aria-label="Location directory">
+                <div class="directory-heading">
+                    <div class="directory-heading-copy">
+                        <div class="directory-heading-icon">
+                            <Icon name="building" :size="17" />
+                        </div>
+                        <div>
+                            <h2>Location directory</h2>
+                            <p>Browse, search and manage every registered business location.</p>
+                        </div>
+                    </div>
+                    <div class="directory-count">
+                        <span class="directory-count-dot"></span>
+                        {{ totalLocations }} {{ totalLocations === 1 ? 'location' : 'locations' }} registered
+                    </div>
+                </div>
+
                 <div class="toolbar">
                     <label class="search-box">
                         <Icon name="search" :size="14" />
@@ -1162,187 +1190,145 @@ onBeforeUnmount(() => {
                     </button>
                 </div>
 
-                <div v-else class="table-wrap">
-                    <table class="locations-table">
-                        <thead>
-                            <tr>
-                                <th>Location</th>
+                <div v-else class="location-card-grid" aria-label="Business locations">
+                    <article
+                        v-for="location in paginatedLocations"
+                        :key="location.id"
+                        class="location-directory-card"
+                        :class="{
+                            'is-primary': location.is_primary,
+                            'is-inactive': !location.is_active,
+                        }"
+                    >
+                        <div class="location-card-top">
+                            <div class="location-card-identity">
+                                <div
+                                    class="location-avatar"
+                                    :class="{ primary: location.is_primary }"
+                                >
+                                    <Icon
+                                        :name="locationTypeIcon(location.type)"
+                                        :size="19"
+                                    />
+                                </div>
+                                <div class="location-main">
+                                    <div class="location-name-row">
+                                        <button
+                                            class="location-name-link"
+                                            type="button"
+                                            title="View location details"
+                                            @click.stop.prevent="openShowPage(location)"
+                                        >
+                                            {{ location.name }}
+                                        </button>
+                                        <span v-if="location.is_primary" class="primary-badge">
+                                            <Icon name="star" :size="10" />
+                                            Primary
+                                        </span>
+                                    </div>
+                                    <div class="location-card-code-row">
+                                        <span class="location-code">{{ location.code }}</span>
+                                        <span class="location-card-separator">·</span>
+                                        <span class="type-badge">{{ locationTypeLabel(location.type) }}</span>
+                                    </div>
+                                </div>
+                            </div>
 
-                                <th>Type</th>
-
-                                <th>Address</th>
-
-                                <th>Contact</th>
-
-                                <th>Status</th>
-
-                                <th class="actions-heading">Actions</th>
-                            </tr>
-                        </thead>
-
-                        <tbody>
-                            <tr
-                                v-for="location in paginatedLocations"
-                                :key="location.id"
+                            <span
+                                class="status-badge location-card-status"
+                                :class="{
+                                    active: location.is_active,
+                                    inactive: !location.is_active,
+                                }"
                             >
-                                <td>
-                                    <div class="location-cell">
-                                        <div
-                                            class="location-avatar"
-                                            :class="{
-                                                primary: location.is_primary,
-                                            }"
-                                        >
-                                            <Icon
-                                                :name="
-                                                    locationTypeIcon(
-                                                        location.type,
-                                                    )
-                                                "
-                                                :size="16"
-                                            />
-                                        </div>
+                                <span class="status-indicator"></span>
+                                {{ location.is_active ? 'Active' : 'Inactive' }}
+                            </span>
+                        </div>
 
-                                        <div class="location-main">
-                                            <div class="location-name-row">
-                                                <button
-                                                    class="location-name-link"
-                                                    type="button"
-                                                    title="View location"
-                                                    @click.stop.prevent="
-                                                        openShowPage(location)
-                                                    "
-                                                >
-                                                    {{ location.name }}
-                                                </button>
+                        <div class="location-card-body">
+                            <div class="location-card-info-block">
+                                <div class="location-card-info-label">
+                                    <Icon name="map-pin" :size="13" />
+                                    Location address
+                                </div>
+                                <strong class="location-card-address">
+                                    {{ formatLocationAddress(location) || 'Address not specified' }}
+                                </strong>
+                                <p class="location-card-address-detail">
+                                    {{ location.address || 'No operating address has been added yet.' }}
+                                </p>
+                            </div>
 
-                                                <span
-                                                    v-if="location.is_primary"
-                                                    class="primary-badge"
-                                                >
-                                                    Primary
-                                                </span>
-                                            </div>
-
-                                            <span class="location-code">
-                                                {{ location.code }}
-                                            </span>
-                                        </div>
-                                    </div>
-                                </td>
-
-                                <td>
-                                    <span class="type-badge">
-                                        {{ locationTypeLabel(location.type) }}
+                            <div class="location-card-info-block contact-info-block">
+                                <div class="location-card-info-label">
+                                    <Icon name="contact" :size="13" />
+                                    Contact information
+                                </div>
+                                <div class="location-card-contact-list">
+                                    <span v-if="location.phone" class="location-card-contact-item">
+                                        <Icon name="phone" :size="13" />
+                                        <span>{{ location.phone }}</span>
                                     </span>
-                                </td>
-
-                                <td>
-                                    <div class="address-cell">
-                                        <strong>
-                                            {{
-                                                formatLocationAddress(
-                                                    location,
-                                                ) || '—'
-                                            }}
-                                        </strong>
-
-                                        <span>
-                                            {{
-                                                location.address ||
-                                                'No operating address'
-                                            }}
-                                        </span>
-                                    </div>
-                                </td>
-
-                                <td>
-                                    <div class="contact-cell">
-                                        <span v-if="location.phone">
-                                            <Icon name="phone" :size="11" />
-
-                                            {{ location.phone }}
-                                        </span>
-
-                                        <span v-if="location.email">
-                                            <Icon name="mail" :size="11" />
-
-                                            {{ location.email }}
-                                        </span>
-
-                                        <span
-                                            v-if="
-                                                !location.phone &&
-                                                !location.email
-                                            "
-                                        >
-                                            —
-                                        </span>
-                                    </div>
-                                </td>
-
-                                <td>
-                                    <span
-                                        class="status-badge"
-                                        :class="{
-                                            active: location.is_active,
-                                            inactive: !location.is_active,
-                                        }"
-                                    >
-                                        {{
-                                            location.is_active
-                                                ? 'Active'
-                                                : 'Inactive'
-                                        }}
+                                    <span v-if="location.email" class="location-card-contact-item">
+                                        <Icon name="mail" :size="13" />
+                                        <span>{{ location.email }}</span>
                                     </span>
-                                </td>
+                                    <span v-if="!location.phone && !location.email" class="location-card-no-contact">
+                                        No contact information added
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
 
-                                <td>
-                                    <div class="row-actions">
-                                        <button
-                                            class="icon-only-btn"
-                                            type="button"
-                                            title="Edit location"
-                                            @click="openEditModal(location)"
-                                        >
-                                            <Icon name="edit" :size="14" />
-                                        </button>
-
-                                        <button
-                                            class="icon-only-btn status-action"
-                                            :class="{
-                                                danger: location.is_active,
-                                            }"
-                                            type="button"
-                                            :disabled="
-                                                isChangingStatus === location.id
-                                            "
-                                            :title="
-                                                location.is_active
-                                                    ? 'Deactivate location'
-                                                    : 'Activate location'
-                                            "
-                                            @click="changeStatus(location)"
-                                        >
-                                            <Icon
-                                                v-if="location.is_active"
-                                                name="shield-x"
-                                                :size="14"
-                                                :stroke-width="1.8"
-                                            />
-                                            <Icon
-                                                v-else
-                                                name="check"
-                                                :size="14"
-                                            />
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
+                        <div class="location-card-footer">
+                            <div class="location-card-updated">
+                                <Icon name="clock" :size="12" />
+                                <span>Updated {{ new Date(location.updated_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) }}</span>
+                            </div>
+                            <div class="location-card-actions">
+                                <button
+                                    class="location-card-action view-action"
+                                    type="button"
+                                    title="View location details"
+                                    :aria-label="`View ${location.name}`"
+                                    @click="openShowPage(location)"
+                                >
+                                    <Icon name="eye" :size="14" />
+                                    <span>View</span>
+                                </button>
+                                <button
+                                    class="location-card-action edit-action"
+                                    type="button"
+                                    :aria-label="`Edit ${location.name}`"
+                                    @click="openEditModal(location)"
+                                >
+                                    <Icon name="edit" :size="14" />
+                                    <span>Edit</span>
+                                </button>
+                                <button
+                                    class="location-card-action status-action"
+                                    :class="{ danger: location.is_active }"
+                                    type="button"
+                                    :disabled="isChangingStatus === location.id"
+                                    :title="location.is_active ? 'Deactivate location' : 'Activate location'"
+                                    :aria-label="`${location.is_active ? 'Deactivate' : 'Activate'} ${location.name}`"
+                                    @click="changeStatus(location)"
+                                >
+                                    <span v-if="isChangingStatus === location.id" class="mini-action-spinner"></span>
+                                    <Icon
+                                        v-else-if="location.is_active"
+                                        name="shield-x"
+                                        :size="14"
+                                        :stroke-width="1.8"
+                                    />
+                                    <Icon v-else name="check" :size="14" />
+                                    <span>{{ isChangingStatus === location.id ? 'Updating' : (location.is_active ? 'Deactivate' : 'Activate') }}</span>
+                                </button>
+                            </div>
+                        </div>
+                    </article>
                 </div>
-
                 <div v-if="filteredLocations.length > 0" class="pagination-bar">
                     <div class="pagination-summary">
                         Showing <strong>{{ firstVisible }}–{{ lastVisible }}</strong> of <strong>{{ filteredLocations.length }}</strong> locations
@@ -3677,4 +3663,682 @@ onBeforeUnmount(() => {
     }
 }
 
+
+/* Location editor modal: fixed chrome, fluid content and refined surface */
+.location-modal {
+    width: min(1040px, calc(100vw - 48px));
+    max-height: min(92dvh, 980px);
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    overflow: hidden;
+    border: 1px solid rgba(203, 213, 225, .78);
+    border-radius: 22px;
+    box-shadow: 0 28px 90px rgba(15, 23, 42, .24);
+}
+.location-modal .modal-header {
+    position: relative;
+    z-index: 2;
+    background: var(--surface, #fff);
+    border-bottom: 1px solid var(--border, #e5eaf0);
+}
+.location-modal .modal-body {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+}
+.location-modal .modal-footer {
+    position: relative;
+    z-index: 2;
+    background: var(--surface, #fff);
+    border-top: 1px solid var(--border, #e5eaf0);
+}
+@media (max-width: 720px) {
+    .location-modal {
+        width: calc(100vw - 20px);
+        max-height: calc(100dvh - 20px);
+        border-radius: 16px;
+    }
+}
+:global(.madina-settings-toast) {
+    width: min(420px, calc(100vw - 28px)) !important;
+    padding: 14px 16px !important;
+    border: 1px solid #dce9e3 !important;
+    border-radius: 14px !important;
+    box-shadow: 0 18px 48px rgba(15, 23, 42, .16) !important;
+    font-family: inherit !important;
+}
+:global(.madina-settings-toast .swal2-title) { color: #172b25 !important; font-size: 13px !important; font-weight: 650 !important; }
+:global(.dark .madina-settings-toast) { background: #17231f !important; border-color: #344a40 !important; }
+:global(.dark .madina-settings-toast .swal2-title) { color: #e5f2eb !important; }
+
+
+/* ==========================================================================
+   LOCATION DIRECTORY — refreshed enterprise list experience
+   ========================================================================== */
+.locations-page .stat-grid {
+    gap: 14px;
+    margin-bottom: 18px;
+}
+.locations-page .stat-card {
+    min-height: 86px;
+    padding: 15px 16px;
+    border-radius: 14px;
+    box-shadow: 0 3px 12px rgba(15, 23, 42, .035);
+    transition: border-color .18s ease, transform .18s ease, box-shadow .18s ease;
+}
+.locations-page .stat-card:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--primary) 24%, var(--border));
+    box-shadow: 0 8px 22px rgba(15, 23, 42, .055);
+}
+.locations-page .stat-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+}
+.locations-page .stat-card span {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: .01em;
+}
+.locations-page .stat-card strong {
+    margin-top: 5px;
+    font-size: 23px;
+    letter-spacing: -.035em;
+}
+.locations-page .location-directory-card {
+    border-radius: 16px;
+    box-shadow: 0 5px 22px rgba(15, 23, 42, .035);
+}
+.locations-page .directory-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 18px 20px;
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(110deg,
+        color-mix(in srgb, var(--primary) 4%, var(--surface)),
+        var(--surface) 58%);
+}
+.locations-page .directory-heading-copy {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+.locations-page .directory-heading-icon {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    flex: 0 0 auto;
+    border: 1px solid color-mix(in srgb, var(--primary) 18%, var(--border));
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+    color: var(--primary);
+}
+.locations-page .directory-heading h2 {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: 14px;
+    font-weight: 750;
+    letter-spacing: -.02em;
+}
+.locations-page .directory-heading p {
+    margin: 4px 0 0;
+    color: var(--text-tertiary);
+    font-size: 10px;
+    line-height: 1.5;
+}
+.locations-page .directory-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    flex: 0 0 auto;
+    padding: 8px 11px;
+    border: 1px solid color-mix(in srgb, var(--primary) 16%, var(--border));
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--primary) 5%, var(--surface));
+    color: var(--text-secondary);
+    font-size: 10px;
+    font-weight: 650;
+}
+.locations-page .directory-count-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--success, #0f9f6e);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--success, #0f9f6e) 12%, transparent);
+}
+.locations-page .toolbar {
+    align-items: center;
+    padding: 15px 18px;
+    gap: 12px;
+    background: var(--surface);
+}
+.locations-page .search-box {
+    width: min(360px, 100%);
+    height: 42px;
+    padding: 0 13px;
+    border-radius: 11px;
+    background: var(--surface-muted, var(--surface));
+}
+.locations-page .search-box input {
+    font-size: 11px;
+}
+.locations-page .toolbar-actions {
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.locations-page .filter-control {
+    height: 42px;
+    min-width: 132px;
+    border-radius: 10px;
+    font-size: 10px;
+}
+.locations-page .access-btn {
+    min-height: 42px;
+    padding-inline: 14px;
+    border-radius: 10px;
+    font-size: 10px;
+}
+.locations-page .table-meta {
+    min-height: 48px;
+    padding-inline: 19px;
+    background: color-mix(in srgb, var(--surface-muted) 45%, var(--surface));
+    font-size: 10px;
+}
+.locations-page .table-wrap {
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text-tertiary) 32%, transparent) transparent;
+}
+.locations-page .locations-table {
+    width: 100%;
+    min-width: 0;
+    table-layout: fixed;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+.locations-page .locations-table th {
+    padding: 13px 15px;
+    background: color-mix(in srgb, var(--surface-muted) 62%, var(--surface));
+    color: var(--text-tertiary);
+    font-size: 9px;
+    letter-spacing: .055em;
+}
+.locations-page .locations-table th:nth-child(1) { width: 25%; }
+.locations-page .locations-table th:nth-child(2) { width: 13%; }
+.locations-page .locations-table th:nth-child(3) { width: 23%; }
+.locations-page .locations-table th:nth-child(4) { width: 19%; }
+.locations-page .locations-table th:nth-child(5) { width: 10%; }
+.locations-page .locations-table th:nth-child(6) { width: 10%; }
+.locations-page .locations-table td {
+    padding: 15px;
+    font-size: 10px;
+    overflow-wrap: anywhere;
+}
+.locations-page .location-data-row {
+    transition: background-color .16s ease;
+}
+.locations-page .location-data-row:hover {
+    background: color-mix(in srgb, var(--primary) 3.5%, var(--surface));
+}
+.locations-page .location-cell {
+    gap: 11px;
+}
+.locations-page .location-avatar {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+}
+.locations-page .location-name-row {
+    flex-wrap: wrap;
+    gap: 7px;
+}
+.locations-page .location-name-link {
+    max-width: 100%;
+    color: var(--text-primary);
+    font-size: 11px;
+    line-height: 1.4;
+}
+.locations-page .location-name-link:hover {
+    color: var(--primary);
+}
+.locations-page .location-code {
+    margin-top: 5px;
+    font-size: 9px;
+    letter-spacing: .025em;
+}
+.locations-page .primary-badge,
+.locations-page .type-badge,
+.locations-page .status-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 23px;
+    padding: 4px 8px;
+    border-radius: 7px;
+    font-size: 9px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+.locations-page .type-badge {
+    border: 1px solid var(--border);
+    background: var(--surface-muted, var(--surface));
+    color: var(--text-secondary);
+}
+.locations-page .address-cell strong {
+    max-width: none;
+    color: var(--text-primary);
+    font-size: 10px;
+    line-height: 1.45;
+    white-space: normal;
+}
+.locations-page .address-cell .address-detail {
+    max-width: none;
+    margin-top: 5px;
+    color: var(--text-tertiary);
+    font-size: 9px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+.locations-page .contact-cell {
+    gap: 7px;
+}
+.locations-page .contact-cell span {
+    align-items: flex-start;
+    color: var(--text-secondary);
+    font-size: 9px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+.locations-page .contact-cell span :deep(svg) {
+    flex: 0 0 auto;
+    margin-top: 1px;
+}
+.locations-page .row-actions {
+    gap: 6px;
+}
+.locations-page .icon-only-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+}
+.locations-page .pagination-bar {
+    min-height: 60px;
+    padding: 12px 18px;
+    background: color-mix(in srgb, var(--surface-muted) 42%, var(--surface));
+}
+.locations-page .pagination-summary,
+.locations-page .page-size-control,
+.locations-page .page-indicator {
+    font-size: 10px;
+}
+.locations-page .pagination-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+}
+.locations-page .empty-state {
+    min-height: 280px;
+}
+.locations-page .loading-state {
+    min-height: 260px;
+}
+@media (max-width: 1120px) {
+    .locations-page .toolbar {
+        align-items: stretch;
+        flex-direction: column;
+    }
+    .locations-page .search-box {
+        width: 100%;
+        max-width: none;
+    }
+    .locations-page .toolbar-actions {
+        width: 100%;
+    }
+    .locations-page .filter-control {
+        flex: 1 1 145px;
+    }
+}
+@media (max-width: 820px) {
+    .locations-page .locations-table {
+        min-width: 780px;
+        table-layout: auto;
+    }
+    .locations-page .directory-heading {
+        align-items: flex-start;
+        flex-direction: column;
+        padding: 16px;
+    }
+}
+@media (max-width: 620px) {
+    .locations-page .stat-grid {
+        gap: 9px;
+    }
+    .locations-page .stat-card {
+        min-height: 74px;
+        padding: 11px;
+        gap: 8px;
+    }
+    .locations-page .stat-icon {
+        width: 35px;
+        height: 35px;
+    }
+    .locations-page .stat-card strong {
+        font-size: 20px;
+    }
+    .locations-page .toolbar-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .locations-page .filter-control,
+    .locations-page .toolbar-actions .access-btn {
+        width: 100%;
+        min-width: 0;
+    }
+    .locations-page .table-meta {
+        padding-inline: 13px;
+    }
+    .locations-page .pagination-bar {
+        align-items: flex-start;
+        flex-direction: column;
+        padding: 13px;
+    }
+    .locations-page .pagination-controls {
+        width: 100%;
+        justify-content: flex-end;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .locations-page .stat-card,
+    .locations-page .location-data-row {
+        transition: none;
+    }
+}
+
+
+/* Location directory: responsive card/grid presentation */
+.locations-page .location-card-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    padding: 18px;
+    background: #f8fafc;
+}
+.locations-page .location-directory-card {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid #e5eaf0;
+    border-radius: 17px;
+    background: #fff;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, .025);
+    transition: border-color .2s ease, box-shadow .2s ease, transform .2s ease;
+}
+.locations-page .location-directory-card:hover {
+    border-color: rgba(5, 160, 111, .32);
+    box-shadow: 0 12px 28px rgba(15, 23, 42, .075);
+    transform: translateY(-2px);
+}
+.locations-page .location-directory-card.is-primary {
+    border-color: rgba(5, 160, 111, .28);
+    background: linear-gradient(180deg, #fbfffd 0%, #fff 34%);
+}
+.locations-page .location-directory-card.is-inactive {
+    background: #fcfcfd;
+}
+.locations-page .location-card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 17px 17px 15px;
+    border-bottom: 1px solid #eef1f4;
+}
+.locations-page .location-card-identity {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+.locations-page .location-card-identity .location-avatar {
+    width: 45px;
+    height: 45px;
+    flex: 0 0 45px;
+    border-radius: 13px;
+}
+.locations-page .location-card-identity .location-main {
+    min-width: 0;
+}
+.locations-page .location-card-identity .location-name-row {
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+}
+.locations-page .location-card-identity .location-name-link {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    color: #172b25;
+    font-size: 14px;
+    font-weight: 750;
+    line-height: 1.45;
+    text-align: left;
+}
+.locations-page .location-card-identity .location-name-link:hover {
+    color: #07976a;
+}
+.locations-page .location-card-code-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-top: 5px;
+}
+.locations-page .location-card-separator {
+    color: #c2cbd3;
+}
+.locations-page .location-card-code-row .type-badge {
+    padding: 3px 8px;
+    font-size: 10px;
+}
+.locations-page .location-card-status {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 9px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+}
+.locations-page .status-indicator {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+}
+.locations-page .location-card-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr);
+    gap: 18px;
+    padding: 17px;
+    flex: 1;
+}
+.locations-page .location-card-info-block {
+    min-width: 0;
+}
+.locations-page .location-card-info-label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 9px;
+    color: #84909b;
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: .055em;
+    text-transform: uppercase;
+}
+.locations-page .location-card-info-label :deep(svg) {
+    color: #0b9d70;
+}
+.locations-page .location-card-address {
+    display: block;
+    color: #334155;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+.locations-page .location-card-address-detail {
+    margin: 5px 0 0;
+    color: #7c8794;
+    font-size: 11px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+.locations-page .contact-info-block {
+    padding-left: 16px;
+    border-left: 1px solid #edf0f3;
+}
+.locations-page .location-card-contact-list {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+.locations-page .location-card-contact-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+    color: #536273;
+    font-size: 11px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+.locations-page .location-card-contact-item :deep(svg) {
+    flex: 0 0 auto;
+    margin-top: 1px;
+    color: #8492a0;
+}
+.locations-page .location-card-no-contact {
+    color: #9aa4af;
+    font-size: 11px;
+}
+.locations-page .location-card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 17px;
+    border-top: 1px solid #eef1f4;
+    background: #fcfdfd;
+}
+.locations-page .location-card-updated {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    color: #98a1ab;
+    font-size: 10px;
+}
+.locations-page .location-card-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.locations-page .location-card-action {
+    min-height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 10px;
+    border: 1px solid #e6ebef;
+    border-radius: 9px;
+    background: #fff;
+    color: #647181;
+    font-size: 10px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background .18s ease, color .18s ease, border-color .18s ease;
+}
+.locations-page .location-card-action:hover:not(:disabled) {
+    border-color: #b8e4d3;
+    background: #effaf5;
+    color: #07885f;
+}
+.locations-page .location-card-action.status-action.danger:hover:not(:disabled) {
+    border-color: #fecaca;
+    background: #fff1f2;
+    color: #dc3545;
+}
+.locations-page .location-card-action:disabled {
+    opacity: .55;
+    cursor: wait;
+}
+.locations-page .mini-action-spinner {
+    width: 12px;
+    height: 12px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: location-card-spin .7s linear infinite;
+}
+@keyframes location-card-spin {
+    to { transform: rotate(360deg); }
+}
+@media (max-width: 1050px) {
+    .locations-page .location-card-grid {
+        grid-template-columns: 1fr;
+    }
+}
+@media (max-width: 620px) {
+    .locations-page .location-card-grid {
+        gap: 11px;
+        padding: 11px;
+    }
+    .locations-page .location-card-top {
+        padding: 13px;
+    }
+    .locations-page .location-card-body {
+        grid-template-columns: 1fr;
+        gap: 14px;
+        padding: 13px;
+    }
+    .locations-page .contact-info-block {
+        padding: 12px 0 0;
+        border-top: 1px solid #edf0f3;
+        border-left: 0;
+    }
+    .locations-page .location-card-footer {
+        align-items: flex-start;
+        flex-direction: column;
+        padding: 11px 13px;
+    }
+    .locations-page .location-card-actions {
+        width: 100%;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .locations-page .location-card-action {
+        padding-inline: 6px;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .locations-page .location-directory-card,
+    .locations-page .location-card-action {
+        transition: none;
+    }
+    .locations-page .mini-action-spinner {
+        animation-duration: 1.5s;
+    }
+}
 </style>
