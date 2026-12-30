@@ -112,6 +112,24 @@ class HandleInertiaRequests extends Middleware
                 ->all();
 
             $navigation = app(MenuRegistryService::class)->navigationFor($user, $permissions);
+
+            // The learning center is available to every authenticated role.
+            $navigation[] = [
+                'label' => 'User Guide',
+                'href' => '/backend/user-guide',
+                'icon' => 'clipboard-list',
+                'permission' => null,
+            ];
+
+            // Documentation authoring is a Developer-only capability.
+            if (app(AuthorizationService::class)->isDeveloper($user)) {
+                $navigation[] = [
+                    'label' => 'User Guide Management',
+                    'href' => '/backend/developer/user-guide',
+                    'icon' => 'clipboard-text',
+                    'permission' => null,
+                ];
+            }
         }
 
         return [

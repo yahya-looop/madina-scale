@@ -11,6 +11,7 @@ use App\Http\Controllers\ShippingDeliveryController;
 use App\Http\Controllers\CourierProviderController;
 use App\Http\Controllers\CourierCodSettlementController;
 use App\Http\Controllers\UserPageController;
+use App\Http\Controllers\UserGuideController;
 use App\Http\Controllers\WarrantyServiceController;
 use App\Services\AuthorizationService;
 use Illuminate\Support\Facades\Route;
@@ -34,6 +35,13 @@ Route::prefix('backend')->middleware('guest')->group(function () {
 */
 
 Route::prefix('backend')->middleware('auth')->group(function () {
+    // Role-based User Guide pages. Article visibility is enforced in the controller.
+    Route::get('/user-guide', [UserGuideController::class, 'index'])
+        ->name('user-guide.index');
+
+    // Only active Developer accounts can access the authoring workspace.
+    Route::get('/developer/user-guide', [UserGuideController::class, 'manage'])
+        ->name('developer.user-guide');
     Route::get('/profile', [\App\Http\Controllers\ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [\App\Http\Controllers\ProfileController::class, 'update'])->name('profile.update');
     Route::patch('/profile/password', [\App\Http\Controllers\ProfileController::class, 'updatePassword'])->name('profile.password');

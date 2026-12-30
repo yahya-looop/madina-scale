@@ -53,6 +53,7 @@ use App\Http\Controllers\CourierProviderController;
 use App\Http\Controllers\CourierCodSettlementController;
 use App\Http\Controllers\UnitController;
 use App\Http\Controllers\UserController;
+use App\Http\Controllers\UserGuideController;
 use App\Http\Controllers\WarrantyServiceController;
 use Illuminate\Support\Facades\Route;
 
@@ -837,5 +838,13 @@ Route::middleware(['web', 'auth'])->group(function () {
 
     Route::post('/inventory/reservations/{reservation}/fulfill', [InventoryReservationController::class, 'fulfill'])
         ->middleware('permission:system.inventory.reservations.manage');
+
+
+    // Role-based User Guide. All endpoints re-check role visibility in the controller.
+    Route::get('/user-guide/search', [UserGuideController::class, 'search']);
+    Route::get('/user-guide/manage', [UserGuideController::class, 'list']);
+    Route::post('/user-guide/manage', [UserGuideController::class, 'store']);
+    Route::put('/user-guide/manage/{article}', [UserGuideController::class, 'update']);
+    Route::delete('/user-guide/manage/{article}', [UserGuideController::class, 'destroy']);
 
 });

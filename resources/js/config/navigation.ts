@@ -11,6 +11,12 @@ export type NavigationItem = {
 
 export const primaryNavigation: NavigationItem[] = [
     {
+        label: 'User Guide',
+        href: '/backend/user-guide',
+        icon: 'clipboard-list',
+    },
+
+    {
         label: 'Dashboard',
         href: '/backend/dashboard',
         icon: 'layout-dashboard',
@@ -520,6 +526,11 @@ export const primaryNavigation: NavigationItem[] = [
                 href: '/backend/developer/modules',
                 icon: 'layout-list',
                 permission: 'system.modules.view',
+            },
+            {
+                label: 'User Guide Management',
+                href: '/backend/developer/user-guide',
+                icon: 'clipboard-text',
             },
         ],
     },
