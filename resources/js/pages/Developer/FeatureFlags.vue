@@ -3,6 +3,26 @@ import { computed, onMounted, ref } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
+import Swal from 'sweetalert2';
+
+function notifyDeveloper(
+    icon: 'success' | 'error' | 'warning' | 'info',
+    title: string,
+    text = '',
+): void {
+    void Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon,
+        title,
+        text: text || undefined,
+        showConfirmButton: false,
+        timer: icon === 'error' ? 4800 : 3200,
+        timerProgressBar: true,
+        customClass: { popup: 'madina-developer-toast' },
+    });
+}
+
 interface Flag {
     id: number;
     key: string;
@@ -75,7 +95,7 @@ async function load(): Promise<void> {
         flags.value = (await f.json()).data ?? [];
         modules.value = (await m.json()).data ?? [];
     } catch (e) {
-        error.value = e instanceof Error ? e.message : 'Unable to load flags.';
+        notifyDeveloper('error', 'Unable to load feature flags', e instanceof Error ? e.message : 'Unable to load flags.');
     } finally {
         loading.value = false;
     }
@@ -108,10 +128,10 @@ async function create(): Promise<void> {
             rollout_percentage: 100,
             environment: 'all',
         };
-        message.value = 'Feature flag created.';
+        notifyDeveloper('success', 'Feature flag created.');
         await load();
     } catch (e) {
-        error.value = e instanceof Error ? e.message : 'Unable to save.';
+        notifyDeveloper('error', 'Unable to save feature flag', e instanceof Error ? e.message : 'Unable to save.');
     } finally {
         saving.value = false;
     }
@@ -145,21 +165,33 @@ async function update(flag: Flag): Promise<void> {
         const data = await response.json();
         if (!response.ok)
             throw new Error(data.message ?? 'Unable to update flag.');
-        message.value = `${flag.key} updated.`;
+        notifyDeveloper('success', 'Feature flag updated', flag.key);
         savedFlagIds.value = [...savedFlagIds.value, flag.id];
         window.setTimeout(() => {
             savedFlagIds.value = savedFlagIds.value.filter((id) => id !== flag.id);
         }, 2400);
     } catch (e) {
-        error.value = e instanceof Error ? e.message : 'Unable to update flag.';
+        notifyDeveloper('error', 'Unable to update feature flag', e instanceof Error ? e.message : 'Unable to update flag.');
         await load();
     } finally {
         savingFlagIds.value = savingFlagIds.value.filter((id) => id !== flag.id);
     }
 }
 async function remove(flag: Flag): Promise<void> {
-    if (flag.is_system || !window.confirm(`Delete feature flag ${flag.key}?`))
-        return;
+    if (flag.is_system) return;
+    const confirmation = await Swal.fire({
+        icon: 'warning',
+        title: 'Delete feature flag?',
+        text: `The "${flag.key}" flag will be permanently removed from the registry.`,
+        showCancelButton: true,
+        confirmButtonText: 'Delete flag',
+        cancelButtonText: 'Keep flag',
+        reverseButtons: true,
+        focusCancel: true,
+        customClass: { popup: 'madina-developer-swal', title: 'madina-developer-swal-title', confirmButton: 'madina-developer-swal-danger', cancelButton: 'madina-developer-swal-cancel' },
+        buttonsStyling: false,
+    });
+    if (!confirmation.isConfirmed) return;
     error.value = '';
     try {
         const response = await fetch(
@@ -173,10 +205,10 @@ async function remove(flag: Flag): Promise<void> {
         const data = await response.json();
         if (!response.ok)
             throw new Error(data.message ?? 'Unable to delete flag.');
-        message.value = `${flag.key} deleted.`;
+        notifyDeveloper('success', 'Feature flag deleted', flag.key);
         await load();
     } catch (e) {
-        error.value = e instanceof Error ? e.message : 'Unable to delete flag.';
+        notifyDeveloper('error', 'Unable to delete feature flag', e instanceof Error ? e.message : 'Unable to delete flag.');
     }
 }
 onMounted(() => {
@@ -205,18 +237,6 @@ onMounted(() => {
                     Refresh
                 </button>
             </header>
-            <p
-                v-if="message"
-                class="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-800"
-            >
-                {{ message }}
-            </p>
-            <p
-                v-if="error"
-                class="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-700"
-            >
-                {{ error }}
-            </p>
             <section class="dev-stat-grid">
                 <article class="dev-stat-card"><span class="dev-stat-icon"><Icon name="activity" :size="17" /></span><div><small>Total flags</small><strong>{{ flags.length }}</strong><em>Registered feature controls</em></div></article>
                 <article class="dev-stat-card"><span class="dev-stat-icon is-success"><Icon name="shield-check" :size="17" /></span><div><small>Enabled</small><strong>{{ flags.filter((flag) => flag.is_enabled).length }}</strong><em>Currently enabled flags</em></div></article>
@@ -420,4 +440,19 @@ onMounted(() => {
 @keyframes row-action-spin { to { transform:rotate(360deg); } }
 @media(prefers-reduced-motion:reduce) { .feature-flags-table .row-action-btn,.action-spinner { transition:none; animation:none; } }
 @media(max-width:560px) { .feature-flags-table .row-action-btn { min-height:35px; padding:0 9px!important; } }
+
+.developer-feedback{display:flex;align-items:center;gap:9px;padding:12px 15px;border:1px solid;border-radius:12px;font-size:12px;font-weight:650}
+.developer-feedback.is-success{border-color:#bfe8d5;background:#effaf4;color:#087c58}
+.developer-feedback.is-error{border-color:#fecdd3;background:#fff1f2;color:#be123c}
+:global(.madina-developer-swal){border:1px solid #e5eaf0!important;border-radius:20px!important;padding:24px!important;box-shadow:0 24px 70px rgba(15,23,42,.2)!important}
+:global(.madina-developer-swal-title){color:#172033!important;font-size:19px!important;font-weight:800!important}
+:global(.madina-developer-swal-danger),:global(.madina-developer-swal-cancel){min-height:39px!important;padding:0 15px!important;border-radius:10px!important;font-size:11px!important;font-weight:800!important}
+:global(.madina-developer-swal-danger){background:#dc3545!important;color:#fff!important}
+:global(.madina-developer-swal-cancel){border:1px solid #dce3ea!important;background:#fff!important;color:#526171!important}
+
+:global(.madina-developer-toast){display:flex!important;align-items:center!important;gap:10px!important;min-width:min(360px,calc(100vw - 28px))!important;padding:13px 15px!important;border:1px solid #e5eaf0!important;border-radius:14px!important;background:#fff!important;box-shadow:0 16px 42px rgba(15,23,42,.16)!important}
+:global(.madina-developer-toast .swal2-title){margin:0!important;padding:0!important;color:#172033!important;font-size:12px!important;font-weight:800!important;line-height:1.35!important;text-align:left!important}
+:global(.madina-developer-toast .swal2-html-container){margin:3px 0 0!important;color:#64748b!important;font-size:10px!important;line-height:1.45!important;text-align:left!important}
+:global(.madina-developer-toast .swal2-icon){width:25px!important;height:25px!important;margin:0!important;border-width:2px!important;font-size:8px!important}
+:global(.madina-developer-toast .swal2-timer-progress-bar){height:3px!important;background:#07966d!important}
 </style>

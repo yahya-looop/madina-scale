@@ -3,6 +3,26 @@ import { computed, onMounted, ref } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
+import Swal from 'sweetalert2';
+
+function notifyDeveloper(
+    icon: 'success' | 'error' | 'warning' | 'info',
+    title: string,
+    text = '',
+): void {
+    void Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon,
+        title,
+        text: text || undefined,
+        showConfirmButton: false,
+        timer: icon === 'error' ? 4800 : 3200,
+        timerProgressBar: true,
+        customClass: { popup: 'madina-developer-toast' },
+    });
+}
+
 interface Menu {
     id: number;
     key: string;
@@ -81,7 +101,7 @@ async function load(): Promise<void> {
         items.value = (await m.json()).data ?? [];
         modules.value = (await n.json()).data ?? [];
     } catch (e) {
-        error.value = e instanceof Error ? e.message : 'Unable to load menus.';
+        notifyDeveloper('error', 'Unable to load menu registry', e instanceof Error ? e.message : 'Unable to load menus.');
     } finally {
         loading.value = false;
     }
@@ -122,18 +142,29 @@ async function create(): Promise<void> {
             is_visible: true,
             developer_only: false,
         };
-        message.value = 'Menu item created.';
+        notifyDeveloper('success', 'Menu item created.');
         await load();
     } catch (e) {
-        error.value =
-            e instanceof Error ? e.message : 'Unable to create menu item.';
+        notifyDeveloper('error', 'Unable to create menu item', e instanceof Error ? e.message : 'Unable to create menu item.');
     } finally {
         saving.value = false;
     }
 }
 async function remove(item: Menu): Promise<void> {
-    if (item.is_system || !window.confirm(`Delete menu item ${item.label}?`))
-        return;
+    if (item.is_system) return;
+    const confirmation = await Swal.fire({
+        icon: 'warning',
+        title: 'Delete menu item?',
+        text: `"${item.label}" will be removed from the menu registry.`,
+        showCancelButton: true,
+        confirmButtonText: 'Delete menu item',
+        cancelButtonText: 'Keep item',
+        reverseButtons: true,
+        focusCancel: true,
+        customClass: { popup: 'madina-developer-swal', title: 'madina-developer-swal-title', confirmButton: 'madina-developer-swal-danger', cancelButton: 'madina-developer-swal-cancel' },
+        buttonsStyling: false,
+    });
+    if (!confirmation.isConfirmed) return;
     try {
         const response = await fetch(
             `/api/v1/backend/menu-registry/${item.id}`,
@@ -146,11 +177,10 @@ async function remove(item: Menu): Promise<void> {
         const data = await response.json();
         if (!response.ok)
             throw new Error(data.message ?? 'Unable to delete menu item.');
-        message.value = `${item.label} deleted.`;
+        notifyDeveloper('success', 'Menu item deleted', item.label);
         await load();
     } catch (e) {
-        error.value =
-            e instanceof Error ? e.message : 'Unable to delete menu item.';
+        notifyDeveloper('error', 'Unable to delete menu item', e instanceof Error ? e.message : 'Unable to delete menu item.');
     }
 }
 function isItemSaving(id: number): boolean {
@@ -192,14 +222,13 @@ async function save(item: Menu): Promise<void> {
         const data = await response.json();
         if (!response.ok)
             throw new Error(data.message ?? 'Unable to save menu item.');
-        message.value = `${item.label} saved.`;
+        notifyDeveloper('success', 'Menu item saved', item.label);
         savedItemIds.value = [...savedItemIds.value, item.id];
         window.setTimeout(() => {
             savedItemIds.value = savedItemIds.value.filter((id) => id !== item.id);
         }, 2400);
     } catch (e) {
-        error.value =
-            e instanceof Error ? e.message : 'Unable to save menu item.';
+        notifyDeveloper('error', 'Unable to save menu item', e instanceof Error ? e.message : 'Unable to save menu item.');
         await load();
     } finally {
         savingItemIds.value = savingItemIds.value.filter((id) => id !== item.id);
@@ -231,18 +260,6 @@ onMounted(() => {
                     Refresh
                 </button>
             </header>
-            <p
-                v-if="message"
-                class="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-800"
-            >
-                {{ message }}
-            </p>
-            <p
-                v-if="error"
-                class="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-700"
-            >
-                {{ error }}
-            </p>
             <section class="dev-stat-grid">
                 <article class="dev-stat-card"><span class="dev-stat-icon"><Icon name="developer" :size="17" /></span><div><small>Total navigation items</small><strong>{{ items.length }}</strong><em>Registered sidebar entries</em></div></article>
                 <article class="dev-stat-card"><span class="dev-stat-icon is-success"><Icon name="shield-check" :size="17" /></span><div><small>Visible</small><strong>{{ items.filter((item) => item.is_visible).length }}</strong><em>Shown in navigation</em></div></article>
@@ -450,4 +467,19 @@ onMounted(() => {
 @keyframes row-action-spin { to { transform:rotate(360deg); } }
 @media(prefers-reduced-motion:reduce) { .menu-registry-table .row-action-btn,.action-spinner { transition:none; animation:none; } }
 @media(max-width:560px) { .menu-registry-table .row-action-btn { min-height:35px; padding:0 9px!important; } }
+
+.developer-feedback{display:flex;align-items:center;gap:9px;padding:12px 15px;border:1px solid;border-radius:12px;font-size:12px;font-weight:650}
+.developer-feedback.is-success{border-color:#bfe8d5;background:#effaf4;color:#087c58}
+.developer-feedback.is-error{border-color:#fecdd3;background:#fff1f2;color:#be123c}
+:global(.madina-developer-swal){border:1px solid #e5eaf0!important;border-radius:20px!important;padding:24px!important;box-shadow:0 24px 70px rgba(15,23,42,.2)!important}
+:global(.madina-developer-swal-title){color:#172033!important;font-size:19px!important;font-weight:800!important}
+:global(.madina-developer-swal-danger),:global(.madina-developer-swal-cancel){min-height:39px!important;padding:0 15px!important;border-radius:10px!important;font-size:11px!important;font-weight:800!important}
+:global(.madina-developer-swal-danger){background:#dc3545!important;color:#fff!important}
+:global(.madina-developer-swal-cancel){border:1px solid #dce3ea!important;background:#fff!important;color:#526171!important}
+
+:global(.madina-developer-toast){display:flex!important;align-items:center!important;gap:10px!important;min-width:min(360px,calc(100vw - 28px))!important;padding:13px 15px!important;border:1px solid #e5eaf0!important;border-radius:14px!important;background:#fff!important;box-shadow:0 16px 42px rgba(15,23,42,.16)!important}
+:global(.madina-developer-toast .swal2-title){margin:0!important;padding:0!important;color:#172033!important;font-size:12px!important;font-weight:800!important;line-height:1.35!important;text-align:left!important}
+:global(.madina-developer-toast .swal2-html-container){margin:3px 0 0!important;color:#64748b!important;font-size:10px!important;line-height:1.45!important;text-align:left!important}
+:global(.madina-developer-toast .swal2-icon){width:25px!important;height:25px!important;margin:0!important;border-width:2px!important;font-size:8px!important}
+:global(.madina-developer-toast .swal2-timer-progress-bar){height:3px!important;background:#07966d!important}
 </style>

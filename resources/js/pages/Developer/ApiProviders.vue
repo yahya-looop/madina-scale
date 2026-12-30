@@ -1,8 +1,28 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
+import Swal from 'sweetalert2';
+
+function notifyDeveloper(
+    icon: 'success' | 'error' | 'warning' | 'info',
+    title: string,
+    text = '',
+): void {
+    void Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon,
+        title,
+        text: text || undefined,
+        showConfirmButton: false,
+        timer: icon === 'error' ? 4800 : 3200,
+        timerProgressBar: true,
+        customClass: { popup: 'madina-developer-toast' },
+    });
+}
+
 
 interface Provider {
     id: number;
@@ -33,6 +53,13 @@ const saving = ref(false);
 const error = ref('');
 const success = ref('');
 const showForm = ref(false);
+const showDetails = ref(false);
+const selectedProvider = ref<Provider | null>(null);
+const categoryFilter = ref('all');
+const environmentFilter = ref<'all' | 'sandbox' | 'production'>('all');
+const statusFilter = ref<'all' | 'enabled' | 'disabled'>('all');
+const sortBy = ref<'name' | 'newest' | 'oldest'>('name');
+const changingStatusId = ref<number | null>(null);
 const editingId = ref<number | null>(null);
 const search = ref('');
 const form = ref({
@@ -60,13 +87,55 @@ const form = ref({
         graph_api_version: '',
     } as Record<string, string>,
 });
-const filtered = computed(() =>
-    providers.value.filter((p) =>
-        `${p.name} ${p.category} ${p.base_url}`
-            .toLowerCase()
-            .includes(search.value.toLowerCase()),
-    ),
-);
+const filtered = computed(() => {
+    const query = search.value.trim().toLowerCase();
+    return providers.value
+        .filter((provider) => {
+            const matchesSearch = !query || [
+                provider.name, provider.slug, provider.category,
+                provider.base_url, provider.auth_type, provider.environment,
+            ].join(' ').toLowerCase().includes(query);
+            const matchesCategory = categoryFilter.value === 'all' || provider.category === categoryFilter.value;
+            const matchesEnvironment = environmentFilter.value === 'all' || provider.environment === environmentFilter.value;
+            const matchesStatus = statusFilter.value === 'all' ||
+                (statusFilter.value === 'enabled' ? provider.is_active : !provider.is_active);
+            return matchesSearch && matchesCategory && matchesEnvironment && matchesStatus;
+        })
+        .sort((a, b) => {
+            if (sortBy.value === 'newest') return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+            if (sortBy.value === 'oldest') return new Date(a.updated_at).getTime() - new Date(b.updated_at).getTime();
+            return a.name.localeCompare(b.name);
+        });
+});
+const enabledCount = computed(() => providers.value.filter((provider) => provider.is_active).length);
+const sandboxCount = computed(() => providers.value.filter((provider) => provider.environment === 'sandbox').length);
+const productionCount = computed(() => providers.value.filter((provider) => provider.environment === 'production').length);
+const configuredCount = computed(() => providers.value.filter((provider) => provider.has_credentials).length);
+const hasActiveFilters = computed(() => Boolean(search.value || categoryFilter.value !== 'all' || environmentFilter.value !== 'all' || statusFilter.value !== 'all'));
+function clearFilters(): void {
+    search.value = '';
+    categoryFilter.value = 'all';
+    environmentFilter.value = 'all';
+    statusFilter.value = 'all';
+    sortBy.value = 'name';
+}
+function categoryLabel(value: string): string {
+    return categories.find((category) => category.value === value)?.label || value.replaceAll('_', ' ');
+}
+function formatUpdatedAt(value: string): string {
+    if (!value) return 'Not available';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? 'Not available' : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+function closeForm(): void {
+    if (saving.value) return;
+    showForm.value = false;
+    revealSecrets.value = false;
+}
+function openDetails(provider: Provider): void {
+    selectedProvider.value = provider;
+    showDetails.value = true;
+}
 
 type CredentialField = { key: string; label: string; placeholder?: string; secret?: boolean; required?: boolean; hint?: string; pattern?: RegExp; error?: string };
 type ProviderPreset = { id: string; label: string; description: string; name: string; slug: string; category: string; auth_type: string; base_url: string; fields: CredentialField[] };
@@ -145,8 +214,7 @@ async function load() {
         providers.value =
             (await request('/api/v1/backend/api-providers')).data || [];
     } catch (e) {
-        error.value =
-            e instanceof Error ? e.message : 'Unable to load providers.';
+        notifyDeveloper('error', 'Unable to load providers', e instanceof Error ? e.message : 'Unable to load providers.');
     } finally {
         loading.value = false;
     }
@@ -246,34 +314,89 @@ async function save() {
                 body: JSON.stringify(payload),
             },
         );
-        success.value = editingId.value
-            ? 'Provider updated.'
-            : 'Provider created.';
+        notifyDeveloper('success', editingId.value ? 'Provider updated' : 'Provider created');
         showForm.value = false;
         await load();
     } catch (e) {
-        error.value =
-            e instanceof Error ? e.message : 'Unable to save provider.';
+        notifyDeveloper('error', 'Unable to save provider', e instanceof Error ? e.message : 'Unable to save provider.');
     } finally {
         saving.value = false;
     }
 }
-async function remove(provider: Provider) {
-    if (!window.confirm(`Delete ${provider.name}? This cannot be undone.`))
-        return;
+async function toggleStatus(provider: Provider): Promise<void> {
+    if (changingStatusId.value !== null) return;
+    changingStatusId.value = provider.id;
     error.value = '';
+    success.value = '';
     try {
         await request(`/api/v1/backend/api-providers/${provider.id}`, {
-            method: 'DELETE',
+            method: 'PUT',
+            body: JSON.stringify({
+                name: provider.name,
+                slug: provider.slug,
+                category: provider.category,
+                base_url: provider.base_url,
+                auth_type: provider.auth_type,
+                environment: provider.environment,
+                is_active: !provider.is_active,
+                notes: provider.notes || '',
+            }),
         });
-        success.value = 'Provider deleted.';
+        notifyDeveloper('success', provider.is_active ? 'Provider disabled' : 'Provider enabled', provider.name);
         await load();
     } catch (e) {
-        error.value =
-            e instanceof Error ? e.message : 'Unable to delete provider.';
+        notifyDeveloper('error', 'Unable to update provider status', e instanceof Error ? e.message : 'Unable to update provider status.');
+    } finally {
+        changingStatusId.value = null;
     }
 }
-onMounted(load);
+async function remove(provider: Provider): Promise<void> {
+    const result = await Swal.fire({
+        icon: 'warning',
+        title: 'Delete API provider?',
+        html: `<div class="developer-swal-copy"><strong>${provider.name.replace(/[<>&"']/g, '')}</strong><br>This removes its configuration from Madina Scale. Any system feature relying on it may stop working.</div>`,
+        showCancelButton: true,
+        confirmButtonText: 'Delete provider',
+        cancelButtonText: 'Keep provider',
+        reverseButtons: true,
+        focusCancel: true,
+        customClass: {
+            popup: 'madina-developer-swal',
+            title: 'madina-developer-swal-title',
+            htmlContainer: 'madina-developer-swal-content',
+            confirmButton: 'madina-developer-swal-danger',
+            cancelButton: 'madina-developer-swal-cancel',
+        },
+        buttonsStyling: false,
+    });
+    if (!result.isConfirmed) return;
+    error.value = '';
+    success.value = '';
+    try {
+        await request(`/api/v1/backend/api-providers/${provider.id}`, { method: 'DELETE' });
+        notifyDeveloper('success', 'Provider deleted', provider.name);
+        await load();
+    } catch (e) {
+        notifyDeveloper('error', 'Unable to delete provider', e instanceof Error ? e.message : 'Unable to delete provider.');
+    }
+}
+function onEscape(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+        if (showDetails.value) showDetails.value = false;
+        else if (showForm.value) closeForm();
+    }
+}
+watch([showForm, showDetails], ([formOpen, detailsOpen]) => {
+    document.body.style.overflow = formOpen || detailsOpen ? 'hidden' : '';
+});
+onMounted(() => {
+    void load();
+    window.addEventListener('keydown', onEscape);
+});
+onBeforeUnmount(() => {
+    window.removeEventListener('keydown', onEscape);
+    document.body.style.overflow = '';
+});
 </script>
 
 <template>
@@ -315,131 +438,99 @@ onMounted(load);
                     </button>
                 </div>
             </div>
-            <div
-                v-if="success"
-                class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800"
-            >
-                {{ success }}
+            <div class="api-stat-grid">
+                <div class="api-stat-card"><span class="api-stat-icon"><Icon name="plug" :size="17" /></span><div><p>Total providers</p><strong>{{ providers.length }}</strong><small>Registered integrations</small></div></div>
+                <div class="api-stat-card"><span class="api-stat-icon is-green"><Icon name="check-circle" :size="17" /></span><div><p>Enabled</p><strong>{{ enabledCount }}</strong><small>Active configurations</small></div></div>
+                <div class="api-stat-card"><span class="api-stat-icon is-blue"><Icon name="shield-check" :size="17" /></span><div><p>Credentials stored</p><strong>{{ configuredCount }}</strong><small>Encrypted at rest</small></div></div>
+                <div class="api-stat-card"><span class="api-stat-icon is-violet"><Icon name="layers" :size="17" /></span><div><p>Production / Sandbox</p><strong>{{ productionCount }} / {{ sandboxCount }}</strong><small>Environment split</small></div></div>
             </div>
-            <div
-                v-if="error"
-                class="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700"
-            >
-                {{ error }}
-            </div>
-            <div class="api-stat-grid grid gap-3 sm:grid-cols-3">
-                <div class="api-stat-card rounded-xl border border-slate-200 bg-white p-4">
-                    <p class="text-xs text-slate-500">Total providers</p>
-                    <p class="mt-1 text-2xl font-bold">
-                        {{ providers.length }}
-                    </p>
-                </div>
-                <div class="api-stat-card rounded-xl border border-slate-200 bg-white p-4">
-                    <p class="text-xs text-slate-500">Enabled</p>
-                    <p class="mt-1 text-2xl font-bold text-emerald-600">
-                        {{ providers.filter((p) => p.is_active).length }}
-                    </p>
-                </div>
-                <div class="api-stat-card rounded-xl border border-slate-200 bg-white p-4">
-                    <p class="text-xs text-slate-500">Sandbox configurations</p>
-                    <p class="mt-1 text-2xl font-bold">
-                        {{
-                            providers.filter((p) => p.environment === 'sandbox')
-                                .length
-                        }}
-                    </p>
-                </div>
-            </div>
-            <div class="api-provider-panel rounded-xl border border-slate-200 bg-white">
-                <div
-                    class="api-provider-toolbar flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4"
-                >
-                    <h2 class="font-semibold text-slate-900">
-                        Configured providers
-                    </h2>
-                    <input
-                        v-model="search"
-                        type="search"
-                        placeholder="Search providers..."
-                        class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:max-w-xs"
-                    />
-                </div>
-                <div
-                    v-if="loading"
-                    class="p-8 text-center text-sm text-slate-500"
-                >
-                    Loading providers...
-                </div>
-                <div v-else-if="filtered.length === 0" class="p-10 text-center">
-                    <p class="font-medium text-slate-700">
-                        No API providers configured
-                    </p>
-                    <p class="mt-1 text-sm text-slate-500">
-                        Add your first provider to centralize its endpoint and
-                        credentials.
-                    </p>
-                </div>
-                <div v-else class="divide-y divide-slate-100">
-                    <div
-                        v-for="provider in filtered"
-                        :key="provider.id"
-                        class="flex flex-wrap items-center justify-between gap-4 p-4"
-                    >
-                        <div class="min-w-0 flex-1">
-                            <div class="flex flex-wrap items-center gap-2">
-                                <h3 class="font-semibold text-slate-900">
-                                    {{ provider.name }}
-                                </h3>
-                                <span
-                                    class="rounded-full px-2 py-0.5 text-xs"
-                                    :class="
-                                        provider.is_active
-                                            ? 'bg-emerald-100 text-emerald-700'
-                                            : 'bg-slate-100 text-slate-600'
-                                    "
-                                    >{{
-                                        provider.is_active
-                                            ? 'Enabled'
-                                            : 'Disabled'
-                                    }}</span
-                                ><span
-                                    class="rounded-full bg-indigo-50 px-2 py-0.5 text-xs text-indigo-700"
-                                    >{{ provider.environment }}</span
-                                >
-                            </div>
-                            <p class="mt-1 truncate text-sm text-slate-500">
-                                {{ provider.base_url }}
-                            </p>
-                            <p class="mt-1 text-xs text-slate-400">
-                                {{
-                                    categories.find(
-                                        (c) => c.value === provider.category,
-                                    )?.label || provider.category
-                                }}
-                                · {{ provider.auth_type }} ·
-                                {{
-                                    provider.has_credentials
-                                        ? 'Credentials stored securely'
-                                        : 'No credentials stored'
-                                }}
-                            </p>
+            <section class="api-provider-panel">
+                <div class="api-provider-toolbar">
+                    <div class="api-toolbar-heading">
+                        <div>
+                            <span class="api-section-kicker">INTEGRATION DIRECTORY</span>
+                            <h2>Configured providers</h2>
+                            <p>Review provider configuration, environment and activation state.</p>
                         </div>
-                        <div class="flex gap-2">
-                            <button
-                                class="rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50"
-                                @click="edit(provider)"
-                            >
-                                Edit</button
-                            ><button
-                                class="rounded-lg border border-rose-200 px-3 py-2 text-sm text-rose-700 hover:bg-rose-50"
-                                @click="remove(provider)"
-                            >
-                                Delete
-                            </button>
-                        </div>
+                        <span class="api-result-count">{{ filtered.length }} of {{ providers.length }} providers</span>
+                    </div>
+                    <div class="api-filter-grid">
+                        <label class="api-search-field">
+                            <Icon name="search" :size="15" />
+                            <input v-model="search" type="search" placeholder="Search name, endpoint, slug..." aria-label="Search API providers">
+                        </label>
+                        <select v-model="categoryFilter" class="api-filter-control" aria-label="Filter provider category">
+                            <option value="all">All categories</option>
+                            <option v-for="category in categories" :key="category.value" :value="category.value">{{ category.label }}</option>
+                        </select>
+                        <select v-model="environmentFilter" class="api-filter-control" aria-label="Filter environment">
+                            <option value="all">All environments</option>
+                            <option value="sandbox">Sandbox</option>
+                            <option value="production">Production</option>
+                        </select>
+                        <select v-model="statusFilter" class="api-filter-control" aria-label="Filter provider status">
+                            <option value="all">All statuses</option>
+                            <option value="enabled">Enabled</option>
+                            <option value="disabled">Disabled</option>
+                        </select>
+                        <select v-model="sortBy" class="api-filter-control api-sort-control" aria-label="Sort providers">
+                            <option value="name">Name A–Z</option>
+                            <option value="newest">Recently updated</option>
+                            <option value="oldest">Oldest updated</option>
+                        </select>
+                        <button v-if="hasActiveFilters" class="api-clear-filters" type="button" @click="clearFilters">Clear filters</button>
                     </div>
                 </div>
-            </div>
+                <div v-if="loading" class="api-loading-state">
+                    <span class="api-loading-spinner"></span>
+                    <strong>Loading provider configurations</strong>
+                    <small>Syncing with the integration registry…</small>
+                </div>
+                <div v-else-if="filtered.length === 0" class="api-empty-state">
+                    <span class="api-empty-icon"><Icon name="plug" :size="23" /></span>
+                    <h3>{{ providers.length ? 'No matching providers' : 'No API providers configured' }}</h3>
+                    <p>{{ providers.length ? 'Try another search term or clear the active filters.' : 'Add a provider to centralize its endpoint, environment and encrypted credentials.' }}</p>
+                    <button v-if="providers.length && hasActiveFilters" type="button" class="api-secondary-button" @click="clearFilters">Clear filters</button>
+                    <button v-else-if="!providers.length" type="button" class="api-primary-button" @click="create">Add your first provider</button>
+                </div>
+                <div v-else class="api-provider-grid">
+                    <article v-for="provider in filtered" :key="provider.id" class="api-provider-card">
+                        <div class="api-provider-card-top">
+                            <span class="api-provider-symbol"><Icon name="plug" :size="19" /></span>
+                            <div class="api-provider-card-heading">
+                                <h3>{{ provider.name }}</h3>
+                                <span class="api-provider-slug">{{ provider.slug }}</span>
+                            </div>
+                            <span class="api-provider-state" :class="provider.is_active ? 'is-enabled' : 'is-disabled'">
+                                <i></i>{{ provider.is_active ? 'Enabled' : 'Disabled' }}
+                            </span>
+                        </div>
+                        <div class="api-provider-card-tags">
+                            <span class="api-provider-tag">{{ categoryLabel(provider.category) }}</span>
+                            <span class="api-provider-tag" :class="provider.environment === 'production' ? 'is-production' : 'is-sandbox'">{{ provider.environment }}</span>
+                            <span class="api-provider-tag">{{ provider.auth_type.replaceAll('_', ' ') }}</span>
+                        </div>
+                        <div class="api-provider-endpoint">
+                            <span>BASE ENDPOINT</span>
+                            <a :href="provider.base_url" target="_blank" rel="noopener noreferrer">{{ provider.base_url }}</a>
+                        </div>
+                        <div class="api-provider-card-meta">
+                            <span><Icon name="shield-check" :size="13" />{{ provider.has_credentials ? 'Credentials stored securely' : 'No credentials stored' }}</span>
+                            <span><Icon name="clock" :size="13" />Updated {{ formatUpdatedAt(provider.updated_at) }}</span>
+                        </div>
+                        <div class="api-provider-card-actions">
+                            <button type="button" class="api-card-action" @click="openDetails(provider)"><Icon name="eye" :size="14" />Details</button>
+                            <button type="button" class="api-card-action" @click="edit(provider)"><Icon name="edit" :size="14" />Edit</button>
+                            <button type="button" class="api-card-action" :class="provider.is_active ? 'is-disable-action' : 'is-enable-action'" :disabled="changingStatusId === provider.id" @click="toggleStatus(provider)">
+                                <span v-if="changingStatusId === provider.id" class="api-loading-spinner small"></span>
+                                <Icon v-else :name="provider.is_active ? 'power' : 'check'" :size="14" />
+                                {{ changingStatusId === provider.id ? 'Updating' : (provider.is_active ? 'Disable' : 'Enable') }}
+                            </button>
+                            <button type="button" class="api-card-action is-delete-action" @click="remove(provider)"><Icon name="trash" :size="14" />Delete</button>
+                        </div>
+                    </article>
+                </div>
+            </section>
             <div
                 class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
             >
@@ -452,14 +543,14 @@ onMounted(load);
         </div>
         <Teleport to="body">
             <Transition name="provider-modal">
-                <div v-if="showForm" class="provider-modal-backdrop" @click.self="showForm = false" @keydown.esc="showForm = false">
+                <div v-if="showForm" class="provider-modal-backdrop" @click.self="closeForm">
                     <section class="provider-modal" role="dialog" aria-modal="true" aria-labelledby="provider-modal-title">
                         <header class="provider-modal-header">
                             <div class="flex items-center gap-3">
                                 <div class="provider-modal-icon"><Icon name="tool" :size="21" /></div>
                                 <div><p class="provider-eyebrow">INTEGRATION WORKSPACE</p><h2 id="provider-modal-title">{{ editingId ? 'Configure provider' : 'Add API provider' }}</h2><p class="text-sm text-slate-500">Securely connect a platform or company service to Madina Scale.</p></div>
                             </div>
-                            <button type="button" class="provider-icon-button" aria-label="Close dialog" @click="showForm = false">✕</button>
+                            <button type="button" class="provider-icon-button" aria-label="Close dialog" @click="closeForm">✕</button>
                         </header>
                         <form class="provider-modal-body" @submit.prevent="save">
                             <section class="provider-section">
@@ -496,9 +587,48 @@ onMounted(load);
                                 <p v-if="editingId" class="provider-retain-note">Existing saved credentials remain unchanged unless you enter a replacement or select an explicit removal option.</p>
                             </section>
                             <section class="provider-section"><div class="provider-section-heading"><span>04</span><div><h3>Internal notes</h3><p>Optional ownership, purpose, or renewal information for your team.</p></div></div><label class="provider-field"><textarea v-model="form.notes" rows="3" maxlength="5000" placeholder="Add internal notes, owner, renewal date, or setup instructions..."></textarea></label></section>
-                            <div v-if="error" class="provider-form-error">{{ error }}</div>
                         </form>
-                        <footer class="provider-modal-footer"><div class="provider-footer-status"><span :class="form.is_active ? 'bg-emerald-500' : 'bg-slate-300'"></span>{{ form.is_active ? 'Enabled configuration' : 'Disabled until enabled' }} · {{ form.environment }}</div><div class="flex gap-2"><button type="button" class="provider-cancel" @click="showForm = false">Cancel</button><button type="button" class="provider-save" :disabled="saving || Object.keys(fieldErrors).length > 0" @click="save">{{ saving ? 'Saving securely…' : (editingId ? 'Save changes' : 'Create provider') }}</button></div></footer>
+                        <footer class="provider-modal-footer"><div class="provider-footer-status"><span :class="form.is_active ? 'bg-emerald-500' : 'bg-slate-300'"></span>{{ form.is_active ? 'Enabled configuration' : 'Disabled until enabled' }} · {{ form.environment }}</div><div class="flex gap-2"><button type="button" class="provider-cancel" @click="closeForm">Cancel</button><button type="button" class="provider-save" :disabled="saving || Object.keys(fieldErrors).length > 0" @click="save">{{ saving ? 'Saving securely…' : (editingId ? 'Save changes' : 'Create provider') }}</button></div></footer>
+                    </section>
+                </div>
+            </Transition>
+            <Transition name="provider-modal">
+                <div v-if="showDetails && selectedProvider" class="provider-modal-backdrop" @click.self="showDetails = false">
+                    <section class="provider-details-modal" role="dialog" aria-modal="true" aria-labelledby="provider-details-title">
+                        <header class="provider-modal-header">
+                            <div class="flex items-center gap-3">
+                                <div class="provider-modal-icon"><Icon name="plug" :size="21" /></div>
+                                <div>
+                                    <p class="provider-eyebrow">PROVIDER OVERVIEW</p>
+                                    <h2 id="provider-details-title">{{ selectedProvider.name }}</h2>
+                                    <p class="text-sm text-slate-500">Configuration details from the live provider registry.</p>
+                                </div>
+                            </div>
+                            <button type="button" class="provider-icon-button" aria-label="Close details" @click="showDetails = false">✕</button>
+                        </header>
+                        <div class="provider-details-body">
+                            <div class="provider-details-status-row">
+                                <span class="api-provider-state" :class="selectedProvider.is_active ? 'is-enabled' : 'is-disabled'"><i></i>{{ selectedProvider.is_active ? 'Enabled' : 'Disabled' }}</span>
+                                <span class="api-provider-tag" :class="selectedProvider.environment === 'production' ? 'is-production' : 'is-sandbox'">{{ selectedProvider.environment }}</span>
+                                <span class="api-provider-tag">{{ categoryLabel(selectedProvider.category) }}</span>
+                            </div>
+                            <div class="provider-details-grid">
+                                <div><span>Provider slug</span><strong>{{ selectedProvider.slug }}</strong></div>
+                                <div><span>Authentication</span><strong>{{ selectedProvider.auth_type.replaceAll('_', ' ') }}</strong></div>
+                                <div class="wide"><span>Base endpoint</span><strong class="break-all">{{ selectedProvider.base_url }}</strong></div>
+                                <div><span>Credential status</span><strong>{{ selectedProvider.has_credentials ? 'Encrypted credentials stored' : 'No credentials stored' }}</strong></div>
+                                <div><span>Last updated</span><strong>{{ formatUpdatedAt(selectedProvider.updated_at) }}</strong></div>
+                                <div v-if="selectedProvider.notes" class="wide"><span>Internal notes</span><p>{{ selectedProvider.notes }}</p></div>
+                            </div>
+                            <div class="provider-details-security"><Icon name="shield-check" :size="17" /><p>Secret values are never returned to the browser. This view confirms only whether credentials are stored; it does not expose or test them.</p></div>
+                        </div>
+                        <footer class="provider-modal-footer">
+                            <span class="provider-footer-status">Provider ID · #{{ selectedProvider.id }}</span>
+                            <div class="flex gap-2">
+                                <button type="button" class="provider-cancel" @click="showDetails = false">Close</button>
+                                <button type="button" class="provider-save" @click="showDetails = false; edit(selectedProvider!)">Edit configuration</button>
+                            </div>
+                        </footer>
                     </section>
                 </div>
             </Transition>
@@ -555,4 +685,103 @@ onMounted(load);
 
 .api-page-header{padding:5px 0 8px;align-items:center!important}.api-page-header .erp-page-heading{flex:1 1 560px;min-width:280px}.api-page-header .erp-page-title-line{align-items:center!important;gap:14px}.api-page-header .erp-page-title-icon{width:46px!important;height:46px!important;border-radius:14px!important}.api-page-header .erp-page-breadcrumb{margin-bottom:10px}.api-page-header .api-header-actions{flex:0 0 auto;align-self:center}.api-page-header{padding-bottom:2px}.api-header-actions{display:flex;align-items:center;gap:9px}.api-refresh-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:0 13px;border:1px solid #e2e8f0;border-radius:10px;background:#fff;color:#475569;font-size:11px;font-weight:750;transition:.15s}.api-refresh-button:hover{border-color:#b7dfcf;background:#f4fbf7}.api-refresh-button:disabled{opacity:.55;cursor:wait}.api-eyebrow{margin:0 0 3px;color:#07966d;font-size:9px;font-weight:850;letter-spacing:.15em}.api-page-header .erp-page-title-icon{border-color:#ccecdf!important;background:#effaf5!important;color:#07966d!important}.api-page-header h1{color:#172033!important;font-size:24px!important;font-weight:780!important;letter-spacing:-.035em}.api-page-header p.text-sm{max-width:680px;color:#7b8797!important;font-size:12px!important;line-height:1.55}.api-primary-button{min-height:40px;border-radius:10px!important;background:#07966d!important;color:#fff!important;box-shadow:0 5px 14px rgba(7,150,109,.16);font-size:11px!important;font-weight:800!important}.api-primary-button:hover{background:#087e61!important}.api-stat-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}.api-stat-card{position:relative;overflow:hidden;min-height:91px;border-color:#e4e9f0!important;border-radius:14px!important;box-shadow:0 3px 12px rgba(15,23,42,.025)}.api-stat-card:after{position:absolute;right:-20px;bottom:-38px;width:95px;height:95px;border:1px solid rgba(7,150,109,.08);border-radius:50%;content:""}.api-stat-card>p:first-child{font-size:10px!important;font-weight:700;color:#7b8797!important}.api-stat-card>p:nth-child(2){margin-top:5px;color:#172033!important;font-size:24px!important;font-weight:800!important;letter-spacing:-.04em}.api-provider-panel{overflow:hidden;border-color:#e4e9f0!important;border-radius:15px!important;box-shadow:0 3px 12px rgba(15,23,42,.025)}.api-provider-toolbar{background:#fff}.api-provider-toolbar h2{font-size:14px!important;font-weight:780!important}.api-provider-toolbar input{min-height:38px;border-color:#e0e6ed!important;border-radius:9px!important;font-size:11px!important}.api-providers-page .divide-y>div{padding:17px 19px!important;transition:background .15s}.api-providers-page .divide-y>div:hover{background:#fbfdfc}.api-providers-page .divide-y h3{font-size:12px;font-weight:780}.api-providers-page .divide-y button{min-height:34px;border-radius:9px;font-size:10px;font-weight:750}.api-providers-page .divide-y button:first-child{border-color:#dce7e2;background:#fff;color:#334155}.api-providers-page .divide-y button:first-child:hover{border-color:#a8d9c7;background:#f3fbf7}.api-providers-page .divide-y button:last-child{border-color:#f3d5d5;background:#fff7f7}.api-providers-page .divide-y button:last-child:hover{background:#fff0f0}.api-providers-page .rounded-xl.border-amber-200{border-color:#f0dfb6!important;border-radius:12px!important;background:#fffaf0!important;font-size:11px!important;line-height:1.55}
 @media(max-width:640px){.api-page-header{align-items:flex-start!important}.api-page-header .erp-page-heading{flex-basis:100%;min-width:0}.api-page-header .erp-page-title-line{align-items:flex-start!important}.api-page-header .erp-page-title-icon{width:40px!important;height:40px!important;flex-basis:40px}.api-page-header .api-header-actions{width:100%;align-self:stretch}.api-header-actions{width:100%;flex-wrap:wrap}.api-header-actions button{flex:1}.api-stat-grid{grid-template-columns:1fr}.api-stat-card{min-height:76px}.api-provider-toolbar{align-items:stretch!important;flex-direction:column}.api-provider-toolbar input{width:100%;max-width:none!important}}
+
+/* API & Providers — premium integration control plane */
+.api-providers-page{display:grid;gap:18px!important}
+.api-providers-page .api-stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}
+.api-providers-page .api-stat-card{display:flex;align-items:center;gap:13px;min-width:0;min-height:105px;padding:17px;border:1px solid #e5eaf0;border-radius:16px;background:#fff;box-shadow:0 3px 12px rgba(15,23,42,.025)}
+.api-providers-page .api-stat-icon{display:grid;place-items:center;flex:0 0 42px;width:42px;height:42px;border-radius:13px;background:#f0f5ff;color:#5270c8}
+.api-providers-page .api-stat-icon.is-green{background:#eaf8f1;color:#07966d}
+.api-providers-page .api-stat-icon.is-blue{background:#edf5ff;color:#3977bd}
+.api-providers-page .api-stat-icon.is-violet{background:#f4f0ff;color:#8061c8}
+.api-providers-page .api-stat-card p{margin:0;color:#7b8797;font-size:10px;font-weight:750}
+.api-providers-page .api-stat-card strong{display:block;margin-top:3px;color:#172033;font-size:25px;font-weight:850;letter-spacing:-.045em;line-height:1.15}
+.api-providers-page .api-stat-card small{display:block;margin-top:4px;color:#a0a9b4;font-size:9px}
+.api-feedback-alert{display:flex;align-items:center;gap:9px;padding:12px 15px;border:1px solid;border-radius:12px;font-size:12px;font-weight:650}
+.api-feedback-alert.is-success{border-color:#bfe8d5;background:#effaf4;color:#087c58}
+.api-feedback-alert.is-error{border-color:#fecdd3;background:#fff1f2;color:#be123c}
+.api-providers-page .api-provider-panel{overflow:hidden;border:1px solid #e4e9f0;border-radius:17px;background:#fff;box-shadow:0 4px 16px rgba(15,23,42,.025)}
+.api-providers-page .api-provider-toolbar{display:grid;gap:16px;padding:19px 20px;border-bottom:1px solid #edf1f4;background:linear-gradient(180deg,#fff,#fbfdfc)}
+.api-toolbar-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.api-section-kicker{color:#07966d;font-size:9px;font-weight:850;letter-spacing:.14em}
+.api-toolbar-heading h2{margin-top:3px;color:#172033;font-size:16px;font-weight:800;letter-spacing:-.02em}
+.api-toolbar-heading p{margin-top:3px;color:#8a95a2;font-size:11px}
+.api-result-count{flex:0 0 auto;padding:7px 10px;border:1px solid #dceee6;border-radius:999px;background:#f4fbf7;color:#13805d;font-size:10px;font-weight:750}
+.api-filter-grid{display:grid;grid-template-columns:minmax(220px,1.6fr) repeat(4,minmax(125px,.8fr)) auto;gap:9px;align-items:center}
+.api-search-field{display:flex;align-items:center;gap:9px;min-width:0;height:40px;padding:0 12px;border:1px solid #e1e7ed;border-radius:10px;background:#fff;color:#91a0ad}
+.api-search-field:focus-within{border-color:#77c7a7;box-shadow:0 0 0 3px rgba(7,150,109,.08)}
+.api-search-field input{width:100%;min-width:0;border:0;outline:0;background:transparent;color:#243244;font-size:11px}
+.api-search-field input::placeholder{color:#a1aab4}
+.api-filter-control{height:40px;min-width:0;padding:0 10px;border:1px solid #e1e7ed;border-radius:10px;background:#fff;color:#536273;font-size:10px;font-weight:650;outline:none}
+.api-filter-control:focus{border-color:#77c7a7;box-shadow:0 0 0 3px rgba(7,150,109,.08)}
+.api-clear-filters,.api-secondary-button{min-height:38px;padding:0 11px;border:1px solid #dfe7e3;border-radius:9px;background:#fff;color:#5c6b78;font-size:10px;font-weight:750}
+.api-clear-filters:hover,.api-secondary-button:hover{border-color:#a9d8c5;background:#f4fbf7;color:#087c58}
+.api-provider-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;padding:17px;background:#f8fafc}
+.api-provider-card{display:flex;flex-direction:column;min-width:0;padding:16px;border:1px solid #e6ebf0;border-radius:15px;background:#fff;box-shadow:0 2px 7px rgba(15,23,42,.02);transition:border-color .18s,box-shadow .18s,transform .18s}
+.api-provider-card:hover{transform:translateY(-2px);border-color:#b8dfcf;box-shadow:0 10px 24px rgba(15,23,42,.06)}
+.api-provider-card-top{display:flex;align-items:center;gap:11px;min-width:0}
+.api-provider-symbol{display:grid;place-items:center;flex:0 0 42px;width:42px;height:42px;border:1px solid #d6eee3;border-radius:13px;background:#effaf5;color:#07966d}
+.api-provider-card-heading{min-width:0;flex:1}
+.api-provider-card-heading h3{overflow-wrap:anywhere;color:#172033;font-size:13px;font-weight:800}
+.api-provider-slug{display:block;margin-top:3px;color:#9aa4af;font-size:9px}
+.api-provider-state{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;padding:6px 9px;border-radius:999px;font-size:9px;font-weight:800}
+.api-provider-state i{width:6px;height:6px;border-radius:50%;background:currentColor}
+.api-provider-state.is-enabled{background:#eaf8f1;color:#07845f}
+.api-provider-state.is-disabled{background:#f1f3f5;color:#778391}
+.api-provider-card-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.api-provider-tag{display:inline-flex;align-items:center;padding:5px 8px;border:1px solid #e7ebf0;border-radius:7px;background:#f8fafc;color:#667384;font-size:9px;font-weight:700;text-transform:capitalize}
+.api-provider-tag.is-production{border-color:#f2dfc0;background:#fff8ec;color:#a66a17}
+.api-provider-tag.is-sandbox{border-color:#dce7fb;background:#f3f7ff;color:#5573b8}
+.api-provider-endpoint{display:grid;gap:5px;margin-top:15px;padding:11px 12px;border:1px solid #edf0f3;border-radius:10px;background:#fbfcfd}
+.api-provider-endpoint>span{color:#9aa4af;font-size:8px;font-weight:850;letter-spacing:.1em}
+.api-provider-endpoint a{overflow:hidden;color:#52677c;font-size:10px;font-weight:650;text-overflow:ellipsis;white-space:nowrap}
+.api-provider-endpoint a:hover{color:#07885f;text-decoration:underline}
+.api-provider-card-meta{display:grid;gap:7px;margin-top:12px}
+.api-provider-card-meta span{display:flex;align-items:center;gap:7px;color:#85919e;font-size:9px}
+.api-provider-card-meta :deep(svg){color:#8ba79a}
+.api-provider-card-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:15px;padding-top:12px;border-top:1px solid #eef1f4}
+.api-card-action{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 9px;border:1px solid #e3e8ed;border-radius:8px;background:#fff;color:#647181;font-size:9px;font-weight:750;transition:.15s}
+.api-card-action:hover:not(:disabled){border-color:#b9dfcf;background:#f3fbf7;color:#087c58}
+.api-card-action:disabled{opacity:.5;cursor:wait}
+.api-card-action.is-enable-action{color:#07845f}
+.api-card-action.is-disable-action{color:#a45d32}
+.api-card-action.is-delete-action{margin-left:auto;border-color:#f2dada;color:#c34c55}
+.api-card-action.is-delete-action:hover{border-color:#efb8bd;background:#fff4f4;color:#b42332}
+.api-loading-state,.api-empty-state{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;min-height:220px;padding:30px;text-align:center}
+.api-loading-state strong,.api-empty-state h3{color:#334155;font-size:13px;font-weight:800}
+.api-loading-state small,.api-empty-state p{max-width:420px;color:#8b96a3;font-size:11px;line-height:1.55}
+.api-loading-spinner{width:22px;height:22px;border:2px solid #d8eee4;border-top-color:#07966d;border-radius:50%;animation:api-provider-spin .7s linear infinite}
+.api-loading-spinner.small{width:12px;height:12px;border-width:1.5px}
+@keyframes api-provider-spin{to{transform:rotate(360deg)}}
+.api-empty-icon{display:grid;place-items:center;width:48px;height:48px;margin-bottom:4px;border-radius:15px;background:#effaf5;color:#07966d}
+.provider-details-modal{display:flex;flex-direction:column;width:min(100%,680px);max-height:min(90vh,760px);overflow:hidden;border:1px solid #e5eaf0;border-radius:22px;background:#fff;box-shadow:0 30px 90px rgba(2,8,23,.3)}
+.provider-details-body{display:grid;gap:17px;overflow:auto;padding:22px 26px}
+.provider-details-status-row{display:flex;flex-wrap:wrap;gap:8px}
+.provider-details-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.provider-details-grid>div{min-width:0;padding:12px;border:1px solid #edf0f3;border-radius:11px;background:#fbfcfd}
+.provider-details-grid>div.wide{grid-column:1/-1}
+.provider-details-grid span{display:block;margin-bottom:6px;color:#929daa;font-size:9px;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
+.provider-details-grid strong,.provider-details-grid p{color:#354457;font-size:11px;font-weight:700;line-height:1.55;overflow-wrap:anywhere}
+.provider-details-security{display:flex;align-items:flex-start;gap:10px;padding:12px;border:1px solid #cfeadd;border-radius:11px;background:#f1faf5;color:#087c58}
+.provider-details-security p{color:#527568;font-size:10px;line-height:1.55}
+.provider-modal-backdrop{z-index:1200}
+.provider-modal{width:min(100%,960px);max-height:min(92vh,900px);border-radius:21px}
+.provider-modal-header{padding:20px 24px}
+.provider-modal-body{gap:20px;padding:20px 24px}
+.provider-modal-footer{padding:14px 24px}
+.provider-preset.is-selected{border-color:#0b9b70;background:#f0faf5;box-shadow:0 0 0 2px rgba(7,150,109,.08)}
+.provider-preset.is-selected .provider-preset-check{background:#07966d}
+.provider-field input:focus,.provider-field select:focus,.provider-field textarea:focus,.provider-input-wrap input:focus{border-color:#0b9b70;box-shadow:0 0 0 3px rgba(7,150,109,.1)}
+.provider-save{background:linear-gradient(135deg,#07966d,#087d62)}
+.provider-save:hover:not(:disabled){filter:brightness(.96)}
+.provider-details-modal .provider-modal-header{background:linear-gradient(120deg,#fff,#f5fbf8)}
+@media(max-width:1100px){.api-providers-page .api-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.api-filter-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.api-search-field{grid-column:span 3}.api-provider-grid{grid-template-columns:1fr}}
+@media(max-width:640px){.api-providers-page .api-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.api-providers-page .api-stat-card{min-height:88px;padding:12px;gap:9px}.api-providers-page .api-stat-icon{width:34px;height:34px;flex-basis:34px}.api-providers-page .api-stat-card strong{font-size:20px}.api-toolbar-heading{align-items:flex-start;flex-direction:column}.api-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.api-search-field{grid-column:1/-1}.api-provider-grid{padding:10px}.api-provider-card{padding:13px}.api-provider-card-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.api-card-action.is-delete-action{margin-left:0}.provider-details-grid{grid-template-columns:1fr}.provider-details-grid>div.wide{grid-column:auto}.provider-details-modal{width:100%;max-height:95vh;border-radius:19px 19px 0 0}.provider-details-body{padding:16px}.provider-modal-footer{align-items:flex-start;flex-direction:column}.provider-modal-footer>div{width:100%;justify-content:flex-end}}
+@media(prefers-reduced-motion:reduce){.api-provider-card,.api-card-action{transition:none}.api-loading-spinner{animation-duration:1.5s}}
+
+:global(.madina-developer-toast){display:flex!important;align-items:center!important;gap:10px!important;min-width:min(360px,calc(100vw - 28px))!important;padding:13px 15px!important;border:1px solid #e5eaf0!important;border-radius:14px!important;background:#fff!important;box-shadow:0 16px 42px rgba(15,23,42,.16)!important}
+:global(.madina-developer-toast .swal2-title){margin:0!important;padding:0!important;color:#172033!important;font-size:12px!important;font-weight:800!important;line-height:1.35!important;text-align:left!important}
+:global(.madina-developer-toast .swal2-html-container){margin:3px 0 0!important;color:#64748b!important;font-size:10px!important;line-height:1.45!important;text-align:left!important}
+:global(.madina-developer-toast .swal2-icon){width:25px!important;height:25px!important;margin:0!important;border-width:2px!important;font-size:8px!important}
+:global(.madina-developer-toast .swal2-timer-progress-bar){height:3px!important;background:#07966d!important}
 </style>

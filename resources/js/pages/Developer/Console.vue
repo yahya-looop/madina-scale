@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue';
 import { Head, Link } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
+import Swal from 'sweetalert2';
 
 interface Summary {
     modules: number;
@@ -22,6 +23,25 @@ const summary = ref<Summary>({
 });
 const loading = ref(true);
 const error = ref('');
+
+function notifyDeveloper(
+    icon: 'success' | 'error' | 'warning' | 'info',
+    title: string,
+    text = '',
+): void {
+    void Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon,
+        title,
+        text: text || undefined,
+        showConfirmButton: false,
+        timer: icon === 'error' ? 4800 : 3200,
+        timerProgressBar: true,
+        customClass: { popup: 'madina-developer-toast' },
+    });
+}
+
 
 async function load(): Promise<void> {
     loading.value = true;
@@ -70,10 +90,11 @@ async function load(): Promise<void> {
             ).length,
         };
     } catch (cause) {
-        error.value =
-            cause instanceof Error
-                ? cause.message
-                : 'Unable to load system controls.';
+        notifyDeveloper(
+            'error',
+            'Unable to load Developer Console',
+            cause instanceof Error ? cause.message : 'Unable to load system controls.',
+        );
     } finally {
         loading.value = false;
     }
@@ -94,7 +115,7 @@ onMounted(() => {
                 </div>
                 <button class="console-refresh" type="button" :disabled="loading" @click="load"><Icon name="refresh" :size="15" /><span>{{ loading ? 'Refreshing…' : 'Refresh data' }}</span></button>
             </header>
-            <div v-if="error" class="console-alert" role="alert"><Icon name="alert-circle" :size="17" /><span>{{ error }}</span></div>
+
             <section class="console-section-label"><div><span>CONTROL CENTRE</span><h2>System workspaces</h2><p>Live counts are loaded from the backend registries.</p></div><span class="console-live"><i></i>{{ loading ? 'Updating' : 'Connected' }}</span></section>
             <section class="console-workspace-grid">
                 <Link href="/backend/developer/modules" class="console-workspace-card">
@@ -144,4 +165,13 @@ onMounted(() => {
 
 <style scoped>
 .developer-console-page{width:100%;min-width:0;padding:0 0 24px;color:var(--ms-text-body,#334155)}.console-header{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin-bottom:25px}.console-heading{min-width:0}.console-breadcrumb{display:flex;gap:8px;align-items:center;margin-bottom:11px;color:var(--ms-text-muted,#8490a1);font-size:11px;font-weight:650}.console-breadcrumb strong{color:var(--ms-text-heading,#172033)}.console-title-row{display:flex;align-items:center;gap:13px}.console-title-icon{display:grid;place-items:center;width:46px;height:46px;flex:0 0 46px;border:1px solid #cdece0;border-radius:14px;background:#effaf5;color:#07966d}.console-eyebrow,.console-card-kicker{display:block;color:#07966d;font-size:9px;font-weight:850;letter-spacing:.14em}.console-title-row h1{margin:2px 0 4px;color:var(--ms-text-heading,#172033);font-size:25px;font-weight:780;letter-spacing:-.04em}.console-title-row p{max-width:690px;margin:0;color:var(--ms-text-muted,#7b8797);font-size:12px;line-height:1.55}.console-refresh{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:0 14px;border:1px solid var(--ms-border,#e2e8f0);border-radius:10px;background:var(--ms-surface,#fff);color:var(--ms-text-body,#334155);font-size:11px;font-weight:750;transition:.16s}.console-refresh:hover{border-color:#9bd9c4;background:#f4fbf8}.console-refresh:disabled{opacity:.55;cursor:wait}.console-alert{display:flex;align-items:center;gap:9px;margin-bottom:18px;padding:12px 14px;border:1px solid #f2cccc;border-radius:11px;background:#fff7f7;color:#b42332;font-size:12px}.console-section-label{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:0 0 13px}.console-section-label>div>span{color:#07966d;font-size:9px;font-weight:850;letter-spacing:.14em}.console-section-label h2{margin:3px 0;color:var(--ms-text-heading,#172033);font-size:17px;font-weight:780;letter-spacing:-.02em}.console-section-label p{margin:0;color:var(--ms-text-muted,#8792a1);font-size:11px}.console-live{display:flex;align-items:center;gap:7px;padding:6px 10px;border:1px solid #dcefe7;border-radius:20px;background:#f3fbf7;color:#07845f;font-size:10px;font-weight:750}.console-live i{width:6px;height:6px;border-radius:50%;background:#0ba875;box-shadow:0 0 0 3px rgba(11,168,117,.1)}.console-workspace-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.console-workspace-card{display:flex;min-width:0;flex-direction:column;padding:17px;border:1px solid var(--ms-border,#e4e9f0);border-radius:15px;background:var(--ms-surface,#fff);box-shadow:0 3px 12px rgba(15,23,42,.025);text-decoration:none;transition:transform .18s,border-color .18s,box-shadow .18s}.console-workspace-card:hover{transform:translateY(-2px);border-color:#b8e4d3;box-shadow:0 9px 22px rgba(15,23,42,.06)}.console-card-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}.console-card-icon{display:grid;place-items:center;width:38px;height:38px;border-radius:11px}.console-card-icon.is-blue{background:#eff6ff;color:#3676d9}.console-card-icon.is-violet{background:#f3efff;color:#7955c8}.console-card-icon.is-teal{background:#eaf8f6;color:#0d9585}.console-card-icon.is-amber{background:#fff7e8;color:#b7791f}.console-card-icon.is-green{background:#eaf8f1;color:#07966d}.console-card-icon.is-rose{background:#fff0f1;color:#d04c64}.console-card-arrow{color:#a3adba;font-size:17px}.console-workspace-card .console-card-kicker{font-size:8px}.console-workspace-card h3{margin:4px 0 5px;color:var(--ms-text-heading,#172033);font-size:15px;font-weight:780;letter-spacing:-.02em}.console-workspace-card>p{min-height:34px;margin:0;color:var(--ms-text-muted,#7b8797);font-size:11px;line-height:1.55}.console-card-metric{display:flex;align-items:baseline;gap:7px;margin-top:17px;padding-top:13px;border-top:1px solid #eef1f4}.console-card-metric strong{color:var(--ms-text-heading,#172033);font-size:23px;font-weight:800;letter-spacing:-.04em}.console-card-metric span{color:var(--ms-text-muted,#8490a1);font-size:10px}.console-card-metric em{margin-left:auto;color:var(--ms-text-faint,#9aa3af);font-size:9px;font-style:normal}.console-card-footer{display:flex;justify-content:space-between;align-items:center;margin-top:13px;color:#078e68;font-size:10px;font-weight:800}.console-principles{margin-top:17px;padding:18px;border:1px solid var(--ms-border,#e4e9f0);border-radius:15px;background:var(--ms-surface,#fff);box-shadow:0 3px 12px rgba(15,23,42,.02)}.principles-heading{display:flex;align-items:center;gap:11px}.principles-icon{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:#effaf5;color:#07966d}.principles-heading h2{margin:3px 0;color:var(--ms-text-heading,#172033);font-size:14px;font-weight:780}.principles-heading p{margin:0;color:var(--ms-text-muted,#8792a1);font-size:10px}.principles-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:16px}.principles-grid>div{padding:12px;border:1px solid #edf0f4;border-radius:11px;background:#fbfcfd}.principles-grid b{display:block;margin-bottom:7px;color:#07966d;font-size:9px;letter-spacing:.1em}.principles-grid strong{color:var(--ms-text-heading,#172033);font-size:11px}.principles-grid p{margin:4px 0 0;color:var(--ms-text-muted,#8490a1);font-size:10px;line-height:1.5}@media(max-width:1050px){.console-workspace-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.principles-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:620px){.console-header{align-items:stretch;flex-direction:column}.console-refresh{align-self:flex-start}.console-title-row h1{font-size:21px}.console-workspace-grid{grid-template-columns:1fr}.console-workspace-card>p{min-height:0}.principles-grid{grid-template-columns:1fr}.console-section-label{align-items:flex-start;flex-direction:column}}
+
+.console-alert{display:flex;align-items:flex-start;gap:10px;padding:13px 15px;border:1px solid #fecdd3;border-radius:12px;background:#fff1f2;color:#be123c;font-size:11px;font-weight:650;line-height:1.5}
+.console-alert :deep(svg){flex:0 0 auto;margin-top:1px}
+
+:global(.madina-developer-toast){display:flex!important;align-items:center!important;gap:10px!important;min-width:min(360px,calc(100vw - 28px))!important;padding:13px 15px!important;border:1px solid #e5eaf0!important;border-radius:14px!important;background:#fff!important;box-shadow:0 16px 42px rgba(15,23,42,.16)!important}
+:global(.madina-developer-toast .swal2-title){margin:0!important;padding:0!important;color:#172033!important;font-size:12px!important;font-weight:800!important;line-height:1.35!important;text-align:left!important}
+:global(.madina-developer-toast .swal2-html-container){margin:3px 0 0!important;color:#64748b!important;font-size:10px!important;line-height:1.45!important;text-align:left!important}
+:global(.madina-developer-toast .swal2-icon){width:25px!important;height:25px!important;margin:0!important;border-width:2px!important;font-size:8px!important}
+:global(.madina-developer-toast .swal2-timer-progress-bar){height:3px!important;background:#07966d!important}
 </style>
