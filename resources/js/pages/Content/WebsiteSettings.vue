@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import Swal from 'sweetalert2';
+import { onMounted, reactive, ref, watch } from 'vue';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
 import CmsImageField from '@/components/cms/CmsImageField.vue';
@@ -77,6 +78,30 @@ function moveNav(index: number, direction: number) {
 function addFooterGroup() { settings.footer.groups.push({ title: 'New group', links: [] }); }
 function addFooterLink(group: number) { settings.footer.groups[group].links.push({ label: 'New link', url: '/' }); }
 onMounted(load);
+
+const websiteToast = Swal.mixin({
+  toast: true,
+  position: 'top-end',
+  showConfirmButton: false,
+  timer: 4500,
+  timerProgressBar: true,
+  background: '#ffffff',
+  color: '#172033',
+  customClass: { popup: 'madina-website-toast' },
+});
+
+// Website Management feedback is presented as global SweetAlert2 toasts.
+watch(error, (message) => {
+  if (message) {
+    void websiteToast.fire({ icon: 'error', title: message });
+  }
+});
+
+watch(success, (message) => {
+  if (message) {
+    void websiteToast.fire({ icon: 'success', title: message });
+  }
+});
 </script>
 
 <template>
@@ -86,14 +111,14 @@ onMounted(load);
         <div><div class="eyebrow">WEBSITE MANAGEMENT / CONFIGURATION</div><h1>Website Settings</h1><p>Control the storefront identity, announcement, navigation and footer.</p></div>
         <button class="save" :disabled="saving || loading" @click="save"><Icon name="save" :size="16"/>{{ saving ? 'Saving…' : 'Save settings' }}</button>
       </header>
-      <div v-if="error" class="alert error">{{ error }}</div><div v-if="success" class="alert success"><Icon name="check-circle" :size="16"/>{{ success }}</div>
+      <div v-if="false" class="alert error" role="alert">{{ error }}</div><div v-if="false" class="alert success" role="status"><Icon name="check-circle" :size="16"/>{{ success }}</div>
       <div v-if="loading" class="loading">Loading website settings…</div>
       <template v-else>
         <nav class="tabs">
           <button :class="{active:tab==='general'}" @click="tab='general'"><Icon name="settings" :size="16"/> General</button>
-          <button :class="{active:tab==='homepage'}" @click="tab='homepage'"><Icon name="house" :size="16"/> Homepage</button>
-          <button :class="{active:tab==='header'}" @click="tab='header'"><Icon name="panel-top" :size="16"/> Header & navigation</button>
-          <button :class="{active:tab==='footer'}" @click="tab='footer'"><Icon name="panel-bottom" :size="16"/> Footer</button>
+          <button :class="{active:tab==='homepage'}" @click="tab='homepage'"><Icon name="home-2" :size="16"/> Homepage</button>
+          <button :class="{active:tab==='header'}" @click="tab='header'"><Icon name="layout-sidebar" :size="16"/> Header & navigation</button>
+          <button :class="{active:tab==='footer'}" @click="tab='footer'"><Icon name="layout-sidebar" :size="16"/> Footer</button>
         </nav>
 
         <section v-if="tab==='general'" class="panel">
@@ -172,7 +197,7 @@ onMounted(load);
           <div class="panel-head"><div><h2>Header navigation</h2><p>Manage the links shown in desktop and mobile navigation.</p></div><button class="outline" @click="addNav"><Icon name="plus" :size="15"/> Add link</button></div>
           <div class="nav-list">
             <div v-for="(item,index) in settings.header.navigation" :key="index" class="nav-row">
-              <span class="drag-handle"><Icon name="grip-vertical" :size="17"/></span>
+              <span class="drag-handle"><Icon name="dots-vertical" :size="17"/></span>
               <label>Label<input v-model="item.label" maxlength="80"></label>
               <label>Destination<input v-model="item.url" maxlength="2048" placeholder="/products"></label>
               <label class="enabled"><input v-model="item.enabled" type="checkbox"> Visible</label>
@@ -210,4 +235,69 @@ onMounted(load);
 .homepage-benefit-row{display:grid;grid-template-columns:1fr 1fr 150px;gap:12px;padding:12px 0;border-bottom:1px solid #edf1f4}
 .homepage-points{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 @media(max-width:760px){.homepage-benefit-row,.homepage-points{grid-template-columns:1fr}.homepage-toggles{flex-direction:column}}
+
+/* Website Management feedback pattern */
+.alert, .notice, .seo-alert {
+  display:flex; align-items:center; gap:10px;
+  min-width:0; padding:12px 14px; margin:0 0 16px;
+  border:1px solid #e2e8f0; border-radius:12px;
+  font-size:13px; line-height:1.5;
+}
+.alert.error, .notice.error, .seo-alert-error {
+  color:#b42318; background:#fff5f4; border-color:#f4d2ce;
+}
+.alert.success, .notice.success {
+  color:#08794f; background:#effaf4; border-color:#ccebd9;
+}
+.alert button, .notice button, .seo-alert button {
+  flex:none; margin-left:auto; border:1px solid currentColor;
+  border-radius:8px; padding:6px 10px; background:transparent;
+  color:inherit; font-size:12px; font-weight:700; cursor:pointer;
+}
+.alert button:focus-visible, .notice button:focus-visible, .seo-alert button:focus-visible {
+  outline:3px solid rgba(16,185,129,.2); outline-offset:2px;
+}
+
+
+/* Global top-right SweetAlert2 notification styling */
+:global(.swal2-container.swal2-top-end) { z-index: 21000 !important; }
+:global(.madina-website-toast) {
+  border: 1px solid #e5eaf0 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 14px 38px rgba(15, 23, 42, .16) !important;
+  padding: 13px 16px !important;
+  font-size: 13px !important;
+}
+:global(.madina-website-toast .swal2-title) {
+  font-size: 13px !important;
+  font-weight: 650 !important;
+  line-height: 1.5 !important;
+  text-align: left !important;
+}
+
+
+/* Website Management — global SweetAlert2 notification layer */
+:global(.swal2-container) {
+  z-index: 32000 !important;
+}
+:global(.swal2-container.swal2-top-end) {
+  inset: 0 0 auto auto !important;
+  padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 14px 14px !important;
+}
+:global(.madina-website-toast) {
+  width: min(420px, calc(100vw - 28px)) !important;
+  border: 1px solid #e4eaf0 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 16px 42px rgba(15, 23, 42, .20) !important;
+  padding: 13px 16px !important;
+}
+:global(.madina-website-toast .swal2-title) {
+  margin: 0 !important;
+  color: #172033 !important;
+  font-size: 13px !important;
+  font-weight: 650 !important;
+  line-height: 1.5 !important;
+  text-align: left !important;
+}
+
 </style>

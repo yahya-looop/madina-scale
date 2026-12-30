@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Swal from 'sweetalert2';
 import { ref, watch } from 'vue';
 import Icon from '@/components/dashboard/Icon.vue';
 const props = withDefaults(defineProps<{ modelValue: string; label?: string; hint?: string; accept?: string }>(), {
@@ -7,6 +8,17 @@ const props = withDefaults(defineProps<{ modelValue: string; label?: string; hin
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 const uploading = ref(false), error = ref(''), input = ref<HTMLInputElement | null>(null);
 const preview = ref(props.modelValue);
+const imageToast = Swal.mixin({
+  toast: true,
+  position: 'top-end',
+  showConfirmButton: false,
+  timer: 4500,
+  timerProgressBar: true,
+  customClass: { popup: 'madina-website-toast' },
+});
+watch(error, (message) => {
+  if (message) void imageToast.fire({ icon: 'error', title: message });
+});
 watch(() => props.modelValue, value => preview.value = value);
 const csrf = () => document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '';
 async function choose(event: Event) {
@@ -47,11 +59,16 @@ function clear() { emit('update:modelValue', ''); preview.value = ''; }
         <input ref="input" type="file" :accept="accept" hidden @change="choose">
         <input class="url-input" :value="modelValue" placeholder="Or paste image URL…" @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)">
         <small>JPG, PNG, WEBP, AVIF or GIF · Up to 10 MB</small>
-        <p v-if="error" class="error">{{ error }}</p>
+        
       </div>
     </div>
   </div>
 </template>
 <style scoped>
 .cms-image-field{display:grid;gap:7px}.field-label{font-size:13px;font-weight:700;color:#263548}.image-control{display:grid;grid-template-columns:150px minmax(0,1fr);gap:14px;padding:12px;border:1px solid #e1e8ee;border-radius:12px;background:#fbfdfe}.image-preview{height:112px;border-radius:9px;overflow:hidden;background:#eef2f5}.image-preview img{width:100%;height:100%;object-fit:contain}.placeholder{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;color:#8793a2;font-size:11px}.image-actions p{margin:0 0 8px;color:#718096;font-size:11px}.action-row{display:flex;gap:8px;margin-bottom:9px}.action-row button{display:inline-flex;align-items:center;gap:6px;padding:8px 11px;border-radius:8px;font-size:11px;font-weight:750;cursor:pointer}.upload{background:#087b49;color:white;border:1px solid #087b49}.upload:disabled{opacity:.6}.remove{background:white;border:1px solid #dce4ea;color:#b42318}.url-input{width:100%;padding:9px 10px;border:1px solid #dce4ea;border-radius:8px;font:inherit;font-size:11px;box-sizing:border-box}.image-actions small{display:block;margin-top:6px;color:#8a96a4;font-size:10px}.error{color:#b42318!important;margin-top:6px!important}@media(max-width:560px){.image-control{grid-template-columns:1fr}.image-preview{height:150px}}
+
+:global(.swal2-container) { z-index: 32000 !important; }
+:global(.swal2-container.swal2-top-end) { padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 14px 14px !important; }
+:global(.madina-website-toast) { width: min(420px, calc(100vw - 28px)) !important; border: 1px solid #e4eaf0 !important; border-radius: 14px !important; box-shadow: 0 16px 42px rgba(15,23,42,.20) !important; padding: 13px 16px !important; }
+:global(.madina-website-toast .swal2-title) { margin: 0 !important; color: #172033 !important; font-size: 13px !important; font-weight: 650 !important; line-height: 1.5 !important; text-align: left !important; }
 </style>

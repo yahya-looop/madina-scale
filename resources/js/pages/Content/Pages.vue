@@ -1,8 +1,26 @@
 <script setup lang="ts">
+import Swal from 'sweetalert2';
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import ErpLayout from "@/layouts/ErpLayout.vue";
 import Icon from "@/components/dashboard/Icon.vue";
 import CmsImageField from "@/components/cms/CmsImageField.vue";
+
+async function confirmDestructiveAction(title: string, text: string): Promise<boolean> {
+    const result = await Swal.fire({
+        title, text, icon: "warning",
+        showCancelButton: true, confirmButtonText: "Continue", cancelButtonText: "Cancel",
+        reverseButtons: true, focusCancel: true,
+        confirmButtonColor: "#079866", cancelButtonColor: "#64748b",
+        buttonsStyling: false,
+        customClass: {
+            popup: "madina-website-confirm",
+            confirmButton: "madina-website-confirm-primary",
+            cancelButton: "madina-website-confirm-cancel",
+        },
+    });
+    return result.isConfirmed;
+}
+
 
 type CmsPage = {
   id: number;
@@ -347,10 +365,11 @@ async function duplicatePage(page: CmsPage): Promise<void> {
 async function togglePublish(page: CmsPage): Promise<void> {
   if (isRowBusy(page.id)) return;
   const nextStatus = page.status === "published" ? "draft" : "published";
-  const confirmed = window.confirm(
+  const confirmed = await confirmDestructiveAction(
+    nextStatus === "published" ? "Publish this page?" : "Unpublish this page?",
     nextStatus === "published"
-      ? `Publish “${page.title}” now?`
-      : `Unpublish “${page.title}” and move it to drafts?`
+      ? `“${page.title}” will become publicly visible.`
+      : `“${page.title}” will be moved back to drafts.`
   );
   if (!confirmed) return;
   setRowBusy(page.id, true);
@@ -392,14 +411,10 @@ async function togglePublish(page: CmsPage): Promise<void> {
 async function bulkUpdate(status: "published" | "draft"): Promise<void> {
   const targets = pages.value.filter((page) => selectedIds.value.includes(page.id));
   if (!targets.length || bulkBusy.value) return;
-  if (
-    !window.confirm(
-      `${status === "published" ? "Publish" : "Move to drafts"} ${
-        targets.length
-      } selected page(s)?`
-    )
-  )
-    return;
+  if (!(await confirmDestructiveAction(
+    status === "published" ? "Publish selected pages?" : "Move selected pages to drafts?",
+    `${targets.length} page(s) will be updated.`
+  ))) return;
   bulkBusy.value = true;
   error.value = "";
   success.value = "";
@@ -443,12 +458,10 @@ async function bulkDelete(): Promise<void> {
     error.value = "Unpublish selected published pages before deleting them.";
     return;
   }
-  if (
-    !window.confirm(
-      `Permanently delete ${targets.length} selected page(s)? This cannot be undone.`
-    )
-  )
-    return;
+  if (!(await confirmDestructiveAction(
+    "Delete selected pages?",
+    `${targets.length} page(s) will be permanently deleted. This cannot be undone.`
+  ))) return;
   bulkBusy.value = true;
   error.value = "";
   success.value = "";
@@ -466,7 +479,7 @@ async function bulkDelete(): Promise<void> {
   }
 }
 async function removePage(page: CmsPage): Promise<void> {
-  if (!window.confirm(`Delete “${page.title}”?`)) return;
+  if (!(await confirmDestructiveAction("Delete this page?", `“${page.title}” will be permanently deleted.`))) return;
   try {
     await api(`/api/v1/backend/cms/pages/${page.id}`, "DELETE");
     await load();
@@ -486,13 +499,10 @@ async function openRevisions(page: CmsPage): Promise<void> {
   }
 }
 async function restoreRevision(revisionId: number): Promise<void> {
-  if (
-    !revisionPage.value ||
-    !window.confirm(
-      "Restore this revision? The current page will be saved as a new revision first."
-    )
-  )
-    return;
+  if (!revisionPage.value || !(await confirmDestructiveAction(
+    "Restore this revision?",
+    "The current page will be saved as a new revision first."
+  ))) return;
   try {
     await api(
       `/api/v1/backend/cms/pages/${revisionPage.value.id}/revisions/${revisionId}/restore`,
@@ -572,6 +582,30 @@ watch(currentPage, () => {
   void load();
 });
 onMounted(load);
+
+const websiteToast = Swal.mixin({
+  toast: true,
+  position: 'top-end',
+  showConfirmButton: false,
+  timer: 4500,
+  timerProgressBar: true,
+  background: '#ffffff',
+  color: '#172033',
+  customClass: { popup: 'madina-website-toast' },
+});
+
+// Website Management feedback is presented as global SweetAlert2 toasts.
+watch(error, (message) => {
+  if (message) {
+    void websiteToast.fire({ icon: 'error', title: message });
+  }
+});
+
+watch(success, (message) => {
+  if (message) {
+    void websiteToast.fire({ icon: 'success', title: message });
+  }
+});
 </script>
 
 <template>
@@ -636,8 +670,8 @@ onMounted(load);
           <option value="archived">Archived</option></select
         ><button @click="load">Search</button>
       </div>
-      <p v-if="error" class="error">{{ error }}</p>
-      <div v-if="success" class="notice success" role="status">
+      <p v-if="false" class="error" role="alert">{{ error }}</p>
+      <div v-if="false" class="notice success" role="status">
         {{ success }}<button type="button" @click="success = ''">Dismiss</button>
       </div>
       <div class="table-wrap">
@@ -875,8 +909,9 @@ onMounted(load);
         </div>
       </div>
 
-      <div v-if="revisionPage" class="overlay" @click.self="revisionPage = null">
-        <section class="editor">
+      <Teleport to="body">
+<div v-if="revisionPage" class="overlay" @click.self="revisionPage = null">
+        <section class="editor page-revision-modal" role="dialog" aria-modal="true" aria-labelledby="page-editor-title">
           <header>
             <div>
               <p class="eyebrow">VERSION HISTORY</p>
@@ -884,29 +919,33 @@ onMounted(load);
             </div>
             <button class="close" @click="revisionPage = null">×</button>
           </header>
-          <p v-if="!revisions.length" class="empty">
-            No previous revisions have been recorded yet. Revisions are created
-            automatically when a page is updated.
-          </p>
-          <div v-for="revision in revisions" :key="revision.id" class="revision">
-            <div>
-              <strong>Version {{ revision.version }}</strong
-              ><small
-                >{{ revision.change_note || "Saved revision" }}
-                ·
-                {{ new Date(revision.created_at).toLocaleString() }}</small
-              >
+          <div class="revision-list">
+            <p v-if="!revisions.length" class="empty">
+              No previous revisions have been recorded yet. Revisions are created
+              automatically when a page is updated.
+            </p>
+            <div v-for="revision in revisions" :key="revision.id" class="revision">
+              <div>
+                <strong>Version {{ revision.version }}</strong
+                ><small
+                  >{{ revision.change_note || "Saved revision" }}
+                  ·
+                  {{ new Date(revision.created_at).toLocaleString() }}</small
+                >
+              </div>
+              <button class="primary" @click="restoreRevision(revision.id)">Restore</button>
             </div>
-            <button class="primary" @click="restoreRevision(revision.id)">Restore</button>
           </div>
         </section>
       </div>
-      <div v-if="showEditor" class="overlay" @click.self="showEditor = false">
-        <section class="editor">
+</Teleport>
+      <Teleport to="body">
+<div v-if="showEditor" class="overlay" @click.self="showEditor = false">
+        <section class="editor page-editor-modal" role="dialog" aria-modal="true" aria-labelledby="page-editor-heading">
           <header>
             <div>
               <p class="eyebrow">PAGE EDITOR</p>
-              <h2>
+              <h2 id="page-editor-heading">
                 {{ editingId ? "Edit page" : "Create page" }}
               </h2>
               <p class="muted">
@@ -1051,7 +1090,7 @@ onMounted(load);
                     following</label
                   >
                 </div>
-                <p v-if="error" class="error">{{ error }}</p>
+                <p v-if="false" class="error" role="alert">{{ error }}</p>
                 <p v-if="slugMessage && !slugChecking" class="helper">
                   {{ slugMessage }}
                 </p>
@@ -1100,16 +1139,18 @@ onMounted(load);
           </form>
         </section>
       </div>
-      <div
+</Teleport>
+      <Teleport to="body">
+<div
         v-if="showPreview"
         class="overlay preview-overlay"
         @click.self="showPreview = false"
       >
-        <section class="preview-modal">
+        <section class="preview-modal" role="dialog" aria-modal="true" aria-labelledby="page-preview-title">
           <header>
             <div>
               <p class="eyebrow">PAGE PREVIEW</p>
-              <h2>{{ previewTitle }}</h2>
+              <h2 id="page-preview-title">{{ previewTitle }}</h2>
             </div>
             <button class="close" @click="showPreview = false">×</button>
           </header>
@@ -1149,6 +1190,7 @@ onMounted(load);
           </div>
         </section>
       </div>
+</Teleport>
     </div></ErpLayout
   >
 </template>
@@ -1745,6 +1787,148 @@ footer {
     width: 100%;
   }
 }
+
+/* Shared Website Management dialog behaviour */
+.overlay { isolation:isolate; backdrop-filter:blur(8px); background:rgba(15,23,42,.58); }
+.editor {
+  width:min(1120px,100%); height:min(94dvh,100%); min-height:0;
+  display:flex; flex-direction:column; overflow:hidden;
+  border-left:1px solid var(--border,#e5eaf0);
+  background:var(--card,#fff);
+}
+.editor > header { flex:0 0 auto; min-height:88px; }
+.editor > form { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
+.editor-grid {
+  flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain;
+  scrollbar-gutter:stable; padding:22px 26px;
+}
+.editor > form > footer {
+  flex:0 0 auto; margin:0; box-shadow:0 -8px 22px rgba(15,23,42,.035);
+  background:var(--card,#fff); padding:14px 26px;
+}
+.preview-modal { border:1px solid #e5eaf0; display:flex; flex-direction:column; overflow:hidden; }
+.preview-modal > header { flex:0 0 auto; }
+.preview-browser { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
+.table-caption > div:first-child { display:grid; gap:3px; }
+.table-caption > .caption-actions {
+  display:flex; flex-direction:row; align-items:center; justify-content:flex-end;
+  flex-wrap:nowrap; gap:10px; min-width:0; white-space:nowrap;
+}
+@media (max-width:700px) {
+  .editor { width:100%; height:100%; }
+  .editor > header { padding:16px 18px; }
+  .editor-grid { padding:16px 18px; }
+  .editor > form > footer { padding:12px 18px; flex-wrap:wrap; }
+  .table-caption { align-items:flex-start; gap:12px; flex-direction:column; }
+  .table-caption > .caption-actions { width:100%; justify-content:space-between; flex-wrap:wrap; }
+}
+
+
+/* Global top-right SweetAlert2 notification styling */
+:global(.swal2-container.swal2-top-end) { z-index: 21000 !important; }
+:global(.madina-website-toast) {
+  border: 1px solid #e5eaf0 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 14px 38px rgba(15, 23, 42, .16) !important;
+  padding: 13px 16px !important;
+  font-size: 13px !important;
+}
+
+:global(.madina-website-confirm) {
+  width: min(440px, calc(100vw - 28px)) !important;
+  padding: 26px 24px 22px !important;
+  border: 1px solid #e4eaf0 !important;
+  border-radius: 20px !important;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, .24) !important;
+}
+:global(.madina-website-confirm .swal2-title) { color: #172033 !important; font-size: 19px !important; font-weight: 800 !important; }
+:global(.madina-website-confirm .swal2-html-container) { color: #64748b !important; font-size: 13px !important; line-height: 1.6 !important; }
+:global(.madina-website-confirm-primary), :global(.madina-website-confirm-cancel) {
+  min-height: 40px !important; padding: 0 18px !important; border: 0 !important;
+  border-radius: 10px !important; font-size: 13px !important; font-weight: 750 !important;
+}
+:global(.madina-website-confirm-primary) { background: #079866 !important; color: #fff !important; }
+:global(.madina-website-confirm-cancel) { background: #eef2f6 !important; color: #344054 !important; }
+
+:global(.madina-website-toast .swal2-title) {
+  font-size: 13px !important;
+  font-weight: 650 !important;
+  line-height: 1.5 !important;
+  text-align: left !important;
+}
+
+
+/* Website Management — global SweetAlert2 notification layer */
+:global(.swal2-container) {
+  z-index: 32000 !important;
+}
+:global(.swal2-container.swal2-top-end) {
+  inset: 0 0 auto auto !important;
+  padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 14px 14px !important;
+}
+:global(.madina-website-toast) {
+  width: min(420px, calc(100vw - 28px)) !important;
+  border: 1px solid #e4eaf0 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 16px 42px rgba(15, 23, 42, .20) !important;
+  padding: 13px 16px !important;
+}
+:global(.madina-website-toast .swal2-title) {
+  margin: 0 !important;
+  color: #172033 !important;
+  font-size: 13px !important;
+  font-weight: 650 !important;
+  line-height: 1.5 !important;
+  text-align: left !important;
+}
+
+/* Page editor, revision history and preview are viewport-level dialogs. */
+.overlay {
+  position: fixed !important; inset: 0 !important; z-index: 24000 !important;
+  width: 100vw !important; height: 100dvh !important; min-height: 100dvh !important;
+  display: grid !important; place-items: center !important;
+  padding: clamp(12px, 2.5vw, 28px) !important; overflow: hidden !important;
+  background: rgba(15, 23, 42, .60) !important; backdrop-filter: blur(8px);
+}
+.editor {
+  width: min(1120px, 100%) !important; height: min(94dvh, 980px) !important;
+  max-height: 94dvh !important; min-height: 0 !important; padding: 0 !important;
+  display: flex !important; flex-direction: column !important; overflow: hidden !important;
+  border: 1px solid #e3e9ee !important; border-radius: 20px !important;
+  background: #fff !important; box-shadow: 0 28px 90px rgba(15,23,42,.28) !important;
+}
+.editor > header { flex: 0 0 auto !important; padding: 20px 24px !important; border-bottom: 1px solid #e8edf2; }
+.page-editor-modal > form {
+  display: flex !important; flex: 1 1 auto !important; flex-direction: column !important;
+  min-height: 0 !important; overflow: hidden !important;
+}
+.page-editor-modal .editor-grid {
+  flex: 1 1 auto !important; min-height: 0 !important; overflow-y: auto !important;
+  overscroll-behavior: contain; scrollbar-gutter: stable; -webkit-overflow-scrolling: touch;
+  padding: 20px 24px !important;
+}
+.page-editor-modal form > footer {
+  flex: 0 0 auto !important; margin: 0 !important; padding: 14px 24px !important;
+  border-top: 1px solid #e8edf2; background: #fff;
+}
+.page-revision-modal { width: min(760px, 100%) !important; }
+.page-revision-modal .revision-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 18px 24px; }
+.page-revision-modal .revision { margin: 0 0 10px; }
+.page-revision-modal > .revision { flex: 0 0 auto; }
+.preview-modal {
+  width: min(900px, 100%) !important; max-height: 92dvh !important; min-height: 0 !important;
+  display: flex !important; flex-direction: column !important; overflow: hidden !important;
+  border: 1px solid #e3e9ee !important; border-radius: 20px !important; background: #fff !important;
+}
+.preview-modal > header { flex: 0 0 auto !important; padding: 18px 22px; border-bottom: 1px solid #e8edf2; }
+.preview-browser { flex: 1 1 auto !important; min-height: 0 !important; overflow-y: auto !important; overscroll-behavior: contain; }
+@media (max-width: 700px) {
+  .overlay { padding: 8px !important; }
+  .editor { width: 100% !important; height: 96dvh !important; max-height: 96dvh !important; border-radius: 16px !important; }
+  .editor > header, .page-editor-modal .editor-grid, .page-editor-modal form > footer { padding-left: 16px !important; padding-right: 16px !important; }
+  .preview-modal { width: 100% !important; max-height: 96dvh !important; }
+}
+
 </style>
 
 <style scoped>

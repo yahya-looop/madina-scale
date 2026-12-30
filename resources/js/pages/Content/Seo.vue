@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Swal from 'sweetalert2';
 import { computed, onMounted, ref, watch } from 'vue';
 import { Link } from '@inertiajs/vue3';
 import ErpLayout from '@/layouts/ErpLayout.vue';
@@ -135,6 +136,24 @@ watch([search, statusFilter], () => {
 });
 
 onMounted(load);
+
+const websiteToast = Swal.mixin({
+  toast: true,
+  position: 'top-end',
+  showConfirmButton: false,
+  timer: 4500,
+  timerProgressBar: true,
+  background: '#ffffff',
+  color: '#172033',
+  customClass: { popup: 'madina-website-toast' },
+});
+
+// Website Management feedback is presented as global SweetAlert2 toasts.
+watch(error, (message) => {
+  if (message) {
+    void websiteToast.fire({ icon: 'error', title: message });
+  }
+});
 </script>
 
 <template>
@@ -167,7 +186,7 @@ onMounted(load);
                 </div>
             </header>
 
-            <div v-if="error" class="seo-alert seo-alert-error" role="alert">
+            <div v-if="false" class="seo-alert seo-alert-error" role="alert">
                 <Icon name="alert-circle" :size="18" />
                 <span>{{ error }}</span>
                 <button type="button" @click="load">Try again</button>
@@ -175,7 +194,7 @@ onMounted(load);
 
             <section class="seo-overview-grid" aria-label="SEO overview">
                 <article class="seo-stat-card">
-                    <span class="seo-stat-icon green"><Icon name="globe" :size="18" /></span>
+                    <span class="seo-stat-icon green"><Icon name="world" :size="18" /></span>
                     <div><p>Indexable pages</p><strong>{{ stats.indexable_pages }}</strong><small>Eligible for sitemap inclusion</small></div>
                 </article>
                 <article class="seo-stat-card">
@@ -272,7 +291,7 @@ onMounted(load);
                     <span class="seo-loader"></span> Loading page metadata…
                 </div>
                 <div v-else-if="!pages.length" class="seo-empty">
-                    <span><Icon name="file-search" :size="23" /></span>
+                    <span><Icon name="list-search" :size="23" /></span>
                     <strong>{{ search || statusFilter !== 'all' ? 'No matching pages' : 'No CMS pages yet' }}</strong>
                     <p>{{ search || statusFilter !== 'all' ? 'Try another search or status filter.' : 'Create a content page to begin reviewing on-page SEO.' }}</p>
                     <Link href="/backend/content/pages" class="seo-button seo-button-primary">Open Content Pages</Link>
@@ -460,4 +479,69 @@ onMounted(load);
  .seo-panel-footer { align-items:flex-start; flex-direction:column; }
 }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important; animation:none!important; } }
+
+/* Website Management feedback pattern */
+.alert, .notice, .seo-alert {
+  display:flex; align-items:center; gap:10px;
+  min-width:0; padding:12px 14px; margin:0 0 16px;
+  border:1px solid #e2e8f0; border-radius:12px;
+  font-size:13px; line-height:1.5;
+}
+.alert.error, .notice.error, .seo-alert-error {
+  color:#b42318; background:#fff5f4; border-color:#f4d2ce;
+}
+.alert.success, .notice.success {
+  color:#08794f; background:#effaf4; border-color:#ccebd9;
+}
+.alert button, .notice button, .seo-alert button {
+  flex:none; margin-left:auto; border:1px solid currentColor;
+  border-radius:8px; padding:6px 10px; background:transparent;
+  color:inherit; font-size:12px; font-weight:700; cursor:pointer;
+}
+.alert button:focus-visible, .notice button:focus-visible, .seo-alert button:focus-visible {
+  outline:3px solid rgba(16,185,129,.2); outline-offset:2px;
+}
+
+
+/* Global top-right SweetAlert2 notification styling */
+:global(.swal2-container.swal2-top-end) { z-index: 21000 !important; }
+:global(.madina-website-toast) {
+  border: 1px solid #e5eaf0 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 14px 38px rgba(15, 23, 42, .16) !important;
+  padding: 13px 16px !important;
+  font-size: 13px !important;
+}
+:global(.madina-website-toast .swal2-title) {
+  font-size: 13px !important;
+  font-weight: 650 !important;
+  line-height: 1.5 !important;
+  text-align: left !important;
+}
+
+
+/* Website Management — global SweetAlert2 notification layer */
+:global(.swal2-container) {
+  z-index: 32000 !important;
+}
+:global(.swal2-container.swal2-top-end) {
+  inset: 0 0 auto auto !important;
+  padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 14px 14px !important;
+}
+:global(.madina-website-toast) {
+  width: min(420px, calc(100vw - 28px)) !important;
+  border: 1px solid #e4eaf0 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 16px 42px rgba(15, 23, 42, .20) !important;
+  padding: 13px 16px !important;
+}
+:global(.madina-website-toast .swal2-title) {
+  margin: 0 !important;
+  color: #172033 !important;
+  font-size: 13px !important;
+  font-weight: 650 !important;
+  line-height: 1.5 !important;
+  text-align: left !important;
+}
+
 </style>

@@ -5,6 +5,7 @@ type CmsPage = {
   excerpt: string | null
   content: string | null
   featuredImage: string | null
+  sections?: Array<{ key: string; name: string; type: string; content: Record<string, any> }>
   seo: {
     title: string
     description: string | null
@@ -32,6 +33,13 @@ const page = computed(() => data.value?.data.page)
 if (!page.value) {
   throw createError({ statusCode: 404, statusMessage: 'Page not found' })
 }
+
+useHead({
+  link: [{
+    rel: 'canonical',
+    href: () => page.value?.seo.canonical || '',
+  }],
+})
 
 useSeoMeta({
   title: () => page.value?.seo.title || page.value?.title || 'MADINA Scale',

@@ -1,8 +1,26 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import Swal from 'sweetalert2';
+import { onMounted, reactive, ref, watch } from 'vue';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
 import CmsImageField from '@/components/cms/CmsImageField.vue';
+
+async function confirmDestructiveAction(title: string, text: string): Promise<boolean> {
+    const result = await Swal.fire({
+        title, text, icon: "warning",
+        showCancelButton: true, confirmButtonText: "Continue", cancelButtonText: "Cancel",
+        reverseButtons: true, focusCancel: true,
+        confirmButtonColor: "#079866", cancelButtonColor: "#64748b",
+        buttonsStyling: false,
+        customClass: {
+            popup: "madina-website-confirm",
+            confirmButton: "madina-website-confirm-primary",
+            cancelButton: "madina-website-confirm-cancel",
+        },
+    });
+    return result.isConfirmed;
+}
+
 type Section = {
     id: number;
     name: string;
@@ -13,6 +31,7 @@ type Section = {
 };
 const rows = ref<Section[]>([]),
     error = ref(''),
+    success = ref(''),
     open = ref(false),
     id = ref<number | null>(null),
     saving = ref(false);
@@ -98,6 +117,7 @@ async function save() {
             body,
         );
         open.value = false;
+        success.value = id.value ? 'Section updated successfully.' : 'Section created successfully.';
         await load();
     } catch (e) {
         error.value = (e as Error).message;
@@ -106,15 +126,36 @@ async function save() {
     }
 }
 async function remove(s: Section) {
-    if (!confirm(`Delete reusable section "${s.name}"?`)) return;
+    if (!(await confirmDestructiveAction("Delete reusable section?", `"${s.name}" will be permanently deleted.`))) return;
     try {
         await api(`/api/v1/backend/cms/sections/${s.id}`, 'DELETE');
+        success.value = 'Section deleted successfully.';
         await load();
     } catch (e) {
         error.value = (e as Error).message;
     }
 }
 onMounted(load);
+
+const websiteToast = Swal.mixin({
+  toast: true,
+  position: 'top-end',
+  showConfirmButton: false,
+  timer: 4500,
+  timerProgressBar: true,
+  background: '#ffffff',
+  color: '#172033',
+  customClass: { popup: 'madina-website-toast' },
+});
+
+// Website Management feedback is presented as global SweetAlert2 toasts.
+watch(error, (message) => {
+  if (message) {
+    void websiteToast.fire({ icon: 'error', title: message });
+  }
+});
+
+watch(success, (message) => { if (message) void websiteToast.fire({ icon: 'success', title: message }); });
 </script>
 <template>
     <ErpLayout
@@ -138,7 +179,7 @@ onMounted(load);
                     <Icon name="plus" :size="16" /> Create section
                 </button>
             </header>
-            <p v-if="error" class="error">{{ error }}</p>
+            <p v-if="false" class="error" role="alert">{{ error }}</p>
             <section class="list cms-section-list">
                 <article v-for="s in rows" :key="s.id">
                     <div>
@@ -160,9 +201,14 @@ onMounted(load);
                     No reusable sections yet.
                 </p>
             </section>
-            <div v-if="open" class="shade" @click.self="open = false">
-                <form class="modal" @submit.prevent="save">
-                    <h2>{{ id ? 'Edit' : 'Create' }} section</h2>
+            <Teleport to="body">
+<div v-if="open" class="shade" @click.self="open = false">
+                <form class="modal" role="dialog" aria-modal="true" aria-labelledby="section-modal-title" @submit.prevent="save">
+                    <header class="modal-header">
+                        <div><span class="modal-eyebrow">WEBSITE CONTENT</span><h2 id="section-modal-title">{{ id ? 'Edit' : 'Create' }} section</h2><p>Configure a reusable content section for website pages.</p></div>
+                        <button type="button" class="modal-close" aria-label="Close dialog" @click="open = false">×</button>
+                    </header>
+                    <div class="modal-body">
                     <label
                         >Name<input
                             v-model="f.name"
@@ -193,7 +239,8 @@ onMounted(load);
                         ><input v-model="f.is_active" type="checkbox" />
                         Active</label
                     >
-                    <footer>
+                    </div>
+                    <footer class="modal-footer">
                         <button type="button" @click="open = false">
                             Cancel</button
                         ><button class="primary" :disabled="saving">
@@ -202,6 +249,7 @@ onMounted(load);
                     </footer>
                 </form>
             </div>
+</Teleport>
         </div></ErpLayout
     >
 </template>
@@ -476,4 +524,111 @@ footer {
 @media (prefers-reduced-motion: reduce) {
   .wm-heading-action { transition: none; }
 }
+
+/* Canonical Website Management modal shell */
+.shade { padding:18px; overflow:hidden; isolation:isolate; background:rgba(15,23,42,.58); backdrop-filter:blur(8px); }
+.modal { width:min(720px,100%); max-height:min(90dvh,900px); height:auto; padding:0; display:flex; flex-direction:column; gap:0; overflow:hidden; border:1px solid #e3e9ee; border-radius:20px; background:#fff; }
+.modal-header { flex:0 0 auto; display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:20px 24px; border-bottom:1px solid #e8edf2; background:#fff; }
+.modal-header h2 { margin:4px 0 3px; font-size:19px; font-weight:800; letter-spacing:-.025em; }
+.modal-header p { margin:0; color:#718096; font-size:12px; font-weight:400; }
+.modal-eyebrow { color:#078b62; font-size:9px; font-weight:850; letter-spacing:.13em; }
+.modal-close { flex:none; width:34px; height:34px; padding:0; border:1px solid #e1e8ed; border-radius:9px; background:#f8fafb; color:#526174; font-size:22px; line-height:1; }
+.modal-body { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; display:grid; gap:14px; padding:20px 24px; }
+.modal-body label { min-width:0; }
+.modal-footer { flex:0 0 auto; display:flex; justify-content:flex-end; gap:9px; margin:0; padding:14px 24px; border-top:1px solid #e8edf2; background:#fff; }
+.modal-footer button { min-height:40px; padding:9px 15px; border-radius:9px; }
+.modal-footer .primary { min-width:120px; }
+@media(max-width:600px) {
+ .shade { padding:10px; }
+ .modal { max-height:94dvh; border-radius:16px; }
+ .modal-header { padding:16px 18px; }
+ .modal-body { padding:16px 18px; }
+ .modal-footer { padding:12px 18px; }
+}
+
+
+/* Global top-right SweetAlert2 notification styling */
+:global(.swal2-container.swal2-top-end) { z-index: 21000 !important; }
+:global(.madina-website-toast) {
+  border: 1px solid #e5eaf0 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 14px 38px rgba(15, 23, 42, .16) !important;
+  padding: 13px 16px !important;
+  font-size: 13px !important;
+}
+
+:global(.madina-website-confirm) {
+  width: min(440px, calc(100vw - 28px)) !important;
+  padding: 26px 24px 22px !important;
+  border: 1px solid #e4eaf0 !important;
+  border-radius: 20px !important;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, .24) !important;
+}
+:global(.madina-website-confirm .swal2-title) { color: #172033 !important; font-size: 19px !important; font-weight: 800 !important; }
+:global(.madina-website-confirm .swal2-html-container) { color: #64748b !important; font-size: 13px !important; line-height: 1.6 !important; }
+:global(.madina-website-confirm-primary), :global(.madina-website-confirm-cancel) {
+  min-height: 40px !important; padding: 0 18px !important; border: 0 !important;
+  border-radius: 10px !important; font-size: 13px !important; font-weight: 750 !important;
+}
+:global(.madina-website-confirm-primary) { background: #079866 !important; color: #fff !important; }
+:global(.madina-website-confirm-cancel) { background: #eef2f6 !important; color: #344054 !important; }
+
+:global(.madina-website-toast .swal2-title) {
+  font-size: 13px !important;
+  font-weight: 650 !important;
+  line-height: 1.5 !important;
+  text-align: left !important;
+}
+
+
+/* Website Management — global SweetAlert2 notification layer */
+:global(.swal2-container) {
+  z-index: 32000 !important;
+}
+:global(.swal2-container.swal2-top-end) {
+  inset: 0 0 auto auto !important;
+  padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 14px 14px !important;
+}
+:global(.madina-website-toast) {
+  width: min(420px, calc(100vw - 28px)) !important;
+  border: 1px solid #e4eaf0 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 16px 42px rgba(15, 23, 42, .20) !important;
+  padding: 13px 16px !important;
+}
+:global(.madina-website-toast .swal2-title) {
+  margin: 0 !important;
+  color: #172033 !important;
+  font-size: 13px !important;
+  font-weight: 650 !important;
+  line-height: 1.5 !important;
+  text-align: left !important;
+}
+
+/* Browser-viewport modal; Teleport removes the ERP content stacking context. */
+.shade {
+  position: fixed !important; inset: 0 !important; z-index: 24000 !important;
+  width: 100vw !important; height: 100dvh !important; min-height: 100dvh !important;
+  display: grid !important; place-items: center !important;
+  padding: clamp(12px, 3vw, 28px) !important; overflow: hidden !important;
+  background: rgba(15, 23, 42, .58) !important; backdrop-filter: blur(8px);
+}
+.modal {
+  width: min(760px, 100%) !important; max-height: min(92dvh, 900px) !important;
+  min-height: 0 !important; padding: 0 !important; margin: 0 !important;
+  display: flex !important; flex-direction: column !important; gap: 0 !important;
+  overflow: hidden !important; border: 1px solid #e3e9ee !important;
+  border-radius: 20px !important; background: #fff !important;
+  box-shadow: 0 28px 90px rgba(15, 23, 42, .28) !important;
+}
+.modal-header, .modal-footer { flex: 0 0 auto !important; }
+.modal-body {
+  flex: 1 1 auto !important; min-height: 0 !important; overflow-y: auto !important;
+  overscroll-behavior: contain; scrollbar-gutter: stable; -webkit-overflow-scrolling: touch;
+}
+@media (max-width: 640px) {
+  .shade { padding: 8px !important; }
+  .modal { width: 100% !important; max-height: 96dvh !important; border-radius: 16px !important; }
+}
+
 </style>

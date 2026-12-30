@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import Swal from 'sweetalert2';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import ErpLayout from '@/layouts/ErpLayout.vue';
 import Icon from '@/components/dashboard/Icon.vue';
 
@@ -17,7 +18,7 @@ const defaults = (): Design => ({
 });
 const design = reactive<Design>(defaults());
 const loading = ref(true), saving = ref(false), error = ref(''), success = ref('');
-const previewMode = ref<'desktop' | 'tablet' | 'mobile'>('desktop');
+const previewMode = ref<'desktop' | 'device-tablet' | 'mobile'>('desktop');
 const previewWidth = computed(() => ({ desktop: '100%', tablet: '520px', mobile: '360px' })[previewMode.value]);
 const fonts = ['Inter', 'Roboto', 'Arial', 'system-ui', 'Georgia', 'Poppins', 'Open Sans', 'Hind Siliguri'];
 const colorFields: { key: keyof Design['colors']; label: string; help: string }[] = [
@@ -75,6 +76,30 @@ async function save() {
 }
 function reset() { Object.assign(design, defaults()); }
 onMounted(load);
+
+const websiteToast = Swal.mixin({
+  toast: true,
+  position: 'top-end',
+  showConfirmButton: false,
+  timer: 4500,
+  timerProgressBar: true,
+  background: '#ffffff',
+  color: '#172033',
+  customClass: { popup: 'madina-website-toast' },
+});
+
+// Website Management feedback is presented as global SweetAlert2 toasts.
+watch(error, (message) => {
+  if (message) {
+    void websiteToast.fire({ icon: 'error', title: message });
+  }
+});
+
+watch(success, (message) => {
+  if (message) {
+    void websiteToast.fire({ icon: 'success', title: message });
+  }
+});
 </script>
 
 <template>
@@ -87,13 +112,13 @@ onMounted(load);
           <p>Manage the visual foundation of your MADINA storefront from one central workspace.</p>
         </div>
         <div class="heading-actions">
-          <button class="btn-secondary" type="button" :disabled="loading || saving" @click="reset"><Icon name="rotate-ccw" :size="16"/> Reset defaults</button>
+          <button class="btn-secondary" type="button" :disabled="loading || saving" @click="reset"><Icon name="arrow-loop-left" :size="16"/> Reset defaults</button>
           <button class="btn-primary" type="button" :disabled="loading || saving" @click="save"><Icon name="save" :size="16"/> {{ saving ? 'Saving…' : 'Save design system' }}</button>
         </div>
       </header>
 
-      <div v-if="error" class="notice error" role="alert"><Icon name="alert-circle" :size="17"/><span>{{ error }}</span><button @click="load">Retry</button></div>
-      <div v-if="success" class="notice success" role="status"><Icon name="check-circle" :size="17"/>{{ success }}</div>
+      <div v-if="false" class="notice error" role="alert"><Icon name="alert-circle" :size="17"/><span>{{ error }}</span><button @click="load">Retry</button></div>
+      <div v-if="false" class="notice success" role="status"><Icon name="check-circle" :size="17"/>{{ success }}</div>
       <div v-if="loading" class="loading" role="status">Loading design tokens…</div>
 
       <template v-else>
@@ -106,7 +131,7 @@ onMounted(load);
         <div class="ds-grid">
           <div class="settings-column">
             <section class="ds-card">
-              <div class="section-title"><span class="section-icon"><Icon name="type" :size="19"/></span><div><h2>Typography</h2><p>Set typefaces, scale and readable text rhythm.</p></div></div>
+              <div class="section-title"><span class="section-icon"><Icon name="file-text" :size="19"/></span><div><h2>Typography</h2><p>Set typefaces, scale and readable text rhythm.</p></div></div>
               <div class="field-grid">
                 <label>Body font family<select v-model="design.typography.body_font"><option v-for="font in fonts" :key="font">{{ font }}</option></select></label>
                 <label>Heading font family<select v-model="design.typography.heading_font"><option v-for="font in fonts" :key="font">{{ font }}</option></select></label>
@@ -120,7 +145,7 @@ onMounted(load);
             </section>
 
             <section class="ds-card">
-              <div class="section-title"><span class="section-icon green"><Icon name="swatch-book" :size="19"/></span><div><h2>Brand & interface colors</h2><p>Keep the public storefront consistent with the MADINA brand.</p></div></div>
+              <div class="section-title"><span class="section-icon green"><Icon name="palette" :size="19"/></span><div><h2>Brand & interface colors</h2><p>Keep the public storefront consistent with the MADINA brand.</p></div></div>
               <div class="color-list">
                 <label v-for="item in colorFields" :key="item.key" class="color-row">
                   <span><strong>{{ item.label }}</strong><small>{{ item.help }}</small></span>
@@ -130,7 +155,7 @@ onMounted(load);
             </section>
 
             <section class="ds-card">
-              <div class="section-title"><span class="section-icon blue"><Icon name="panels-top-left" :size="19"/></span><div><h2>Layout & spacing</h2><p>Control content width and the storefront's whitespace rhythm.</p></div></div>
+              <div class="section-title"><span class="section-icon blue"><Icon name="layout-dashboard" :size="19"/></span><div><h2>Layout & spacing</h2><p>Control content width and the storefront's whitespace rhythm.</p></div></div>
               <div class="field-grid">
                 <label>Maximum content width <output>{{ design.layout.container_width }} px</output><input v-model.number="design.layout.container_width" type="range" min="1080" max="1920" step="20"/></label>
                 <label>Page side gutter <output>{{ design.layout.page_gutter }} px</output><input v-model.number="design.layout.page_gutter" type="range" min="12" max="64" step="2"/></label>
@@ -140,7 +165,7 @@ onMounted(load);
             </section>
 
             <section class="ds-card">
-              <div class="section-title"><span class="section-icon violet"><Icon name="shapes" :size="19"/></span><div><h2>Component shape</h2><p>Define consistent corners for cards, buttons and controls.</p></div></div>
+              <div class="section-title"><span class="section-icon violet"><Icon name="components" :size="19"/></span><div><h2>Component shape</h2><p>Define consistent corners for cards, buttons and controls.</p></div></div>
               <div class="field-grid">
                 <label>Card radius <output>{{ design.shape.card_radius }} px</output><input v-model.number="design.shape.card_radius" type="range" min="0" max="32" step="1"/></label>
                 <label>Button radius <output>{{ design.shape.button_radius === 999 ? 'Pill' : `${design.shape.button_radius} px` }}</output><input v-model.number="design.shape.button_radius" type="range" min="0" max="999" step="1"/></label>
@@ -156,9 +181,9 @@ onMounted(load);
                 <span class="live-dot"><i/> LIVE</span>
               </div>
               <div class="preview-toolbar" role="group" aria-label="Preview viewport">
-                <button type="button" :class="{ active: previewMode === 'desktop' }" @click="previewMode = 'desktop'"><Icon name="monitor" :size="14"/> Desktop</button>
-                <button type="button" :class="{ active: previewMode === 'tablet' }" @click="previewMode = 'tablet'"><Icon name="tablet" :size="14"/> Tablet</button>
-                <button type="button" :class="{ active: previewMode === 'mobile' }" @click="previewMode = 'mobile'"><Icon name="smartphone" :size="14"/> Mobile</button>
+                <button type="button" :class="{ active: previewMode === 'desktop' }" @click="previewMode = 'desktop'"><Icon name="device-desktop" :size="14"/> Desktop</button>
+                <button type="button" :class="{ active: previewMode === 'device-tablet' }" @click="previewMode = 'device-tablet'"><Icon name="device-tablet" :size="14"/> Tablet</button>
+                <button type="button" :class="{ active: previewMode === 'mobile' }" @click="previewMode = 'mobile'"><Icon name="device-mobile" :size="14"/> Mobile</button>
               </div>
               <div class="preview-viewport">
                 <div class="store-preview" :class="`viewport-${previewMode}`" :style="{ ...previewStyle, maxWidth: previewWidth }">
@@ -200,4 +225,69 @@ onMounted(load);
 
 <style scoped>
 .ds-page{padding:5px 0 34px;color:#172033}.ds-heading{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:20px}.eyebrow{font-size:10px;font-weight:800;letter-spacing:.13em;color:#07834b}.ds-heading h1{font-size:27px;font-weight:850;letter-spacing:-.04em;margin:5px 0}.ds-heading p{font-size:13px;color:#718096;margin:0}.heading-actions{display:flex;gap:9px;flex-wrap:wrap}.btn-primary,.btn-secondary{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 15px;border-radius:10px;font-size:12px;font-weight:750;cursor:pointer}.btn-primary{border:1px solid #078344;background:#078344;color:white}.btn-secondary{border:1px solid #dce5ec;background:white;color:#344256}.btn-primary:disabled,.btn-secondary:disabled{opacity:.5;cursor:not-allowed}.notice{display:flex;align-items:center;gap:9px;padding:12px 14px;border-radius:10px;margin-bottom:12px;font-size:12px}.notice button{margin-left:auto;border:0;background:transparent;font-weight:750;cursor:pointer}.notice.error{background:#fff1f1;color:#b42318}.notice.success{background:#edfaf1;color:#087443}.loading{padding:28px;background:white;border:1px solid #e5ebf0;border-radius:14px;color:#64748b}.ds-intro{display:flex;align-items:center;gap:13px;padding:16px 18px;margin-bottom:16px;border:1px solid #dceee3;border-radius:14px;background:linear-gradient(100deg,#f0faf4,#fbfefc)}.intro-icon{width:42px;height:42px;display:grid;place-items:center;border-radius:12px;background:#dff4e7;color:#078344}.ds-intro strong{font-size:13px}.ds-intro p{font-size:11px;color:#718096;margin:4px 0 0}.status{margin-left:auto;white-space:nowrap;color:#087443;font-size:10px;font-weight:800}.status i,.token-summary i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#16a05d;margin-right:6px}.ds-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(290px,.85fr);gap:16px;align-items:start}.settings-column,.preview-column{display:grid;gap:15px;min-width:0}.preview-column{position:sticky;top:14px;align-self:start;max-height:calc(100vh - 28px);overflow-y:auto;overscroll-behavior:contain;padding:0 4px 8px 0;scrollbar-width:thin;scrollbar-color:#cbd5df transparent}.ds-card{background:#fff;border:1px solid #e3eaf0;border-radius:15px;padding:19px;box-shadow:0 3px 12px #162b3d05}.section-title{display:flex;align-items:center;gap:11px;margin-bottom:18px}.section-title>div:last-child{min-width:0}.section-title h2,.preview-heading h2,.token-summary h2{font-size:14px;font-weight:800;margin:0}.section-title p,.preview-heading p{font-size:10px;color:#8290a1;margin:4px 0 0}.section-icon{width:37px;height:37px;display:grid;place-items:center;border-radius:11px;background:#f0f2ff;color:#5558b8}.section-icon.green{background:#eaf8ef;color:#078344}.section-icon.blue{background:#edf5ff;color:#286ac6}.section-icon.violet{background:#f4efff;color:#7650bf}.field-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px}.field-grid label{display:block;min-width:0;font-size:11px;font-weight:750;color:#344256}.field-grid select{display:block;width:100%;margin-top:7px;padding:10px 11px;border:1px solid #dce5ec;border-radius:9px;background:#fbfdff;color:#172033;font:inherit;font-size:12px}.field-grid input[type=range]{display:block;width:100%;margin:13px 0 3px;accent-color:#078344}.field-grid output{float:right;color:#078344;font-size:10px;font-weight:800}.color-list{display:grid}.color-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-top:1px solid #f0f2f5}.color-row:first-child{border-top:0}.color-row strong{display:block;font-size:11px}.color-row small{display:block;margin-top:3px;font-size:10px;color:#8290a1}.color-input{display:flex;align-items:center;gap:8px;padding:5px 8px;border:1px solid #e2eaf0;border-radius:9px}.color-input input{width:29px;height:26px;padding:0;border:0;background:transparent;cursor:pointer}.color-input code{font-size:10px;color:#64748b}.preview-card{position:static}.preview-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:15px}.live-dot{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border-radius:7px;background:#e9f8ef;color:#087443;font-size:9px;font-weight:850;letter-spacing:.08em}.live-dot i{width:6px;height:6px;border-radius:50%;background:#16a05d;box-shadow:0 0 0 3px #16a05d20}.preview-toolbar{display:flex;gap:5px;padding:4px;background:#f4f7f9;border:1px solid #e8edf1;border-radius:10px;margin-bottom:12px}.preview-toolbar button{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:1;padding:7px 5px;border:0;border-radius:7px;background:transparent;color:#64748b;font-size:10px;font-weight:700;cursor:pointer}.preview-toolbar button.active{background:#fff;color:#087443;box-shadow:0 1px 4px #102a430f}.preview-viewport{display:flex;justify-content:center;align-items:flex-start;min-height:160px;padding:10px;background:repeating-linear-gradient(135deg,#f8fafc,#f8fafc 8px,#f2f5f8 8px,#f2f5f8 16px);border:1px solid #edf1f4;border-radius:12px}.store-preview{width:100%;overflow:hidden;border:1px solid;border-radius:12px;transition:all .15s;box-shadow:0 5px 18px #152b3d0a}.store-preview.viewport-tablet{width:100%;}.store-preview.viewport-mobile{width:100%;}.preview-top{display:flex;justify-content:space-between;gap:10px;padding:12px 13px;border-bottom:1px solid #e8edf0;font-size:9px;color:#667085}.preview-brand{font-weight:850;color:#101828}.preview-brand i{display:inline-block;width:8px;height:8px;border-radius:2px;background:#078344;margin-right:4px}.preview-content{padding:22px 16px 18px}.preview-content small{font-size:8px;font-weight:850;letter-spacing:.12em}.preview-content h3{font-size:22px;line-height:1.13;margin:10px 0}.preview-content p{font-size:11px;margin:0 0 15px}.preview-content button{border:0;padding:9px 13px;color:white;font-size:10px;font-weight:800}.preview-content button span{margin-left:8px}.preview-product{display:flex;align-items:center;border:1px solid;margin:0 12px 12px}.product-art{width:65px;height:58px;display:grid;place-items:center;border-radius:9px;background:#eaf4ee;color:#078344;flex-shrink:0}.preview-product strong,.preview-product small,.preview-product b{display:block;font-size:10px}.preview-product small{margin:4px 0;color:#8290a1}.preview-product b{font-size:9px}.preview-note{display:flex;gap:6px;align-items:flex-start;margin:12px 0 0;color:#8290a1;font-size:9px;line-height:1.5}.token-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px}.token-heading h2{margin:0}.token-heading p{margin:4px 0 0;color:#8290a1;font-size:10px}.token-count{padding:4px 6px;border-radius:6px;background:#f1f5f8;color:#718096;font-size:8px;font-weight:800;letter-spacing:.06em}.token-summary h2{margin-bottom:0}.token-summary>div{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid #f0f2f5;font-size:10px}.token-summary>div span{color:#8290a1}.token-summary strong{font-weight:750}.token-summary i{width:10px;height:10px;vertical-align:middle}@media(max-width:1050px){.ds-grid{grid-template-columns:1fr}.preview-column{position:static;max-height:none;overflow:visible;padding:0}.preview-card{position:static}}@media(max-width:650px){.preview-toolbar button{font-size:9px}.preview-viewport{padding:6px}.ds-heading{align-items:flex-start;flex-direction:column}.heading-actions{width:100%}.heading-actions button{flex:1}.field-grid{grid-template-columns:1fr}.ds-intro{align-items:flex-start}.status{display:none}.ds-card{padding:15px}.preview-top>span:last-child{display:none}}
+
+/* Website Management feedback pattern */
+.alert, .notice, .seo-alert {
+  display:flex; align-items:center; gap:10px;
+  min-width:0; padding:12px 14px; margin:0 0 16px;
+  border:1px solid #e2e8f0; border-radius:12px;
+  font-size:13px; line-height:1.5;
+}
+.alert.error, .notice.error, .seo-alert-error {
+  color:#b42318; background:#fff5f4; border-color:#f4d2ce;
+}
+.alert.success, .notice.success {
+  color:#08794f; background:#effaf4; border-color:#ccebd9;
+}
+.alert button, .notice button, .seo-alert button {
+  flex:none; margin-left:auto; border:1px solid currentColor;
+  border-radius:8px; padding:6px 10px; background:transparent;
+  color:inherit; font-size:12px; font-weight:700; cursor:pointer;
+}
+.alert button:focus-visible, .notice button:focus-visible, .seo-alert button:focus-visible {
+  outline:3px solid rgba(16,185,129,.2); outline-offset:2px;
+}
+
+
+/* Global top-right SweetAlert2 notification styling */
+:global(.swal2-container.swal2-top-end) { z-index: 21000 !important; }
+:global(.madina-website-toast) {
+  border: 1px solid #e5eaf0 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 14px 38px rgba(15, 23, 42, .16) !important;
+  padding: 13px 16px !important;
+  font-size: 13px !important;
+}
+:global(.madina-website-toast .swal2-title) {
+  font-size: 13px !important;
+  font-weight: 650 !important;
+  line-height: 1.5 !important;
+  text-align: left !important;
+}
+
+
+/* Website Management — global SweetAlert2 notification layer */
+:global(.swal2-container) {
+  z-index: 32000 !important;
+}
+:global(.swal2-container.swal2-top-end) {
+  inset: 0 0 auto auto !important;
+  padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 14px 14px !important;
+}
+:global(.madina-website-toast) {
+  width: min(420px, calc(100vw - 28px)) !important;
+  border: 1px solid #e4eaf0 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 16px 42px rgba(15, 23, 42, .20) !important;
+  padding: 13px 16px !important;
+}
+:global(.madina-website-toast .swal2-title) {
+  margin: 0 !important;
+  color: #172033 !important;
+  font-size: 13px !important;
+  font-weight: 650 !important;
+  line-height: 1.5 !important;
+  text-align: left !important;
+}
+
 </style>
