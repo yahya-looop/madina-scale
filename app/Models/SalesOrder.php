@@ -40,7 +40,7 @@ class SalesOrder extends Model
         'delivery_charge', 'parcel_weight_grams', 'delivery_zone', 'delivery_selection_mode',
         'customer_preferred_courier_code', 'system_recommended_courier_code', 'assigned_courier_code', 'delivery_quote_snapshot',
         'product_weight_grams', 'packaging_weight_grams', 'parcel_weight_snapshot',
-        'idempotency_key',
+        'idempotency_key', 'checkout_ip_address', 'checkout_user_agent_hash',
     ];
 
     protected function casts(): array

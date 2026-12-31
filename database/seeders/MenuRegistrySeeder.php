@@ -17,6 +17,7 @@ class MenuRegistrySeeder extends Seeder
             ['label' => 'Dashboard', 'icon' => 'layout-dashboard', 'permission' => 'system.dashboard.view', 'module' => 'dashboard', 'route' => '/backend/dashboard'],
             ['label' => 'Sales', 'icon' => 'shopping-cart', 'module' => 'sales', 'children' => [
                 ['label' => 'Sales Orders', 'route' => '/backend/orders', 'icon' => 'receipt-2', 'permission' => 'system.orders.view', 'module' => 'orders'],
+                ['label' => 'Fraud Management', 'route' => '/backend/fraud-management', 'icon' => 'shield-alert', 'permission' => 'system.orders.risk.manage', 'module' => 'orders'],
                 ['label' => 'Sales Returns', 'route' => '/backend/sales-returns', 'icon' => 'truck-return', 'permission' => 'system.sales_returns.view', 'module' => 'finance'],
             ]],
             ['label' => 'Product Management', 'icon' => 'box-seam', 'module' => 'products', 'children' => [

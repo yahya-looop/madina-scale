@@ -30,6 +30,7 @@ use App\Http\Controllers\MarketingController;
 use App\Http\Controllers\MenuRegistryController;
 use App\Http\Controllers\ModuleController;
 use App\Http\Controllers\OrderOperationsController;
+use App\Http\Controllers\FraudManagementController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\StorefrontGatewayRefundController;
 use App\Http\Controllers\SslCommerzSettlementController;
@@ -217,6 +218,10 @@ Route::middleware(['web', 'auth'])->group(function () {
         ->middleware('permission:system.orders.fulfill');
     Route::post('/orders/{order}/delivery-status', [SalesOrderController::class, 'transitionDeliveryStatus'])
         ->middleware('permission:system.orders.shipment.manage');
+
+    Route::get('/fraud-management/overview', [FraudManagementController::class, 'overview'])->middleware('permission:system.orders.risk.manage');
+    Route::post('/fraud-management/ip-restrictions', [FraudManagementController::class, 'blockIp'])->middleware('permission:system.orders.risk.manage');
+    Route::post('/fraud-management/ip-restrictions/{restriction}/release', [FraudManagementController::class, 'releaseIp'])->middleware('permission:system.orders.risk.manage');
 
     Route::post('/orders/{order}/risk-assessment', [OrderOperationsController::class, 'assessRisk'])
         ->middleware('permission:system.orders.risk.manage');

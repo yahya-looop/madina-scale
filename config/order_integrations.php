@@ -51,6 +51,7 @@ return [
         'review_score' => (int) env('ORDER_RISK_REVIEW_SCORE', 35),
         'high_score' => (int) env('ORDER_RISK_HIGH_SCORE', 65),
         'phone_velocity_count' => (int) env('ORDER_RISK_PHONE_VELOCITY_COUNT', 3),
+        'ip_velocity_count' => (int) env('ORDER_RISK_IP_VELOCITY_COUNT', 5),
     ],
     'verification' => [
         'enabled' => (bool) env('ORDER_PHONE_VERIFICATION_ENABLED', true),

@@ -122,6 +122,8 @@ class SalesOrderService
                 'notes' => $data['notes'] ?? null,
                 'created_by' => $actor?->id,
                 'idempotency_key' => $data['idempotency_key'] ?? null,
+                'checkout_ip_address' => $data['checkout_ip_address'] ?? null,
+                'checkout_user_agent_hash' => $data['checkout_user_agent_hash'] ?? null,
                 'payment_method' => $data['payment_method'] ?? 'cash_on_delivery',
                 'payment_status' => $data['payment_status'] ?? 'unpaid',
                 'payment_details' => $data['payment_details'] ?? null,

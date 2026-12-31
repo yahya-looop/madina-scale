@@ -35,6 +35,16 @@ class OrderRiskService
         }
         $dupes = $phone !== '' ? DB::table('sales_orders')->where('customer_phone', $order->customer_phone)->where('created_at', '>=', now()->subHours(2))->where('id', '<>', $order->id)->count() : 0;
         $phoneVerified = SalesOrderPhoneVerification::query()->where('sales_order_id', $order->id)->whereNotNull('verified_at')->exists();
+        $ip = (string) ($order->checkout_ip_address ?? '');
+        if ($ip !== '') {
+            $ipVelocity = SalesOrder::query()->where('id', '<>', $order->id)->where('checkout_ip_address', $ip)
+                ->where('created_at', '>=', now()->subMinutes(10))->count();
+            $ipThreshold = max(2, (int) config('order_integrations.risk.ip_velocity_count', 5));
+            if ($ipVelocity >= $ipThreshold) {
+                $score += 20;
+                $signals[] = ['code' => 'ip_order_velocity', 'points' => 20, 'count' => $ipVelocity, 'window_minutes' => 10, 'message' => 'Multiple storefront orders were recently placed from the same network.'];
+            }
+        }
         if ($phoneVerified) {
             $signals[] = ['code' => 'phone_verified', 'points' => 0, 'message' => 'Customer phone verification completed.'];
         }

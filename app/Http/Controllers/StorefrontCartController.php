@@ -318,6 +318,8 @@ class StorefrontCartController extends Controller
                 'recipient_alternative_phone' => $data['recipient_alternative_phone'] ?? null,
                 'notes' => isset($data['notes']) ? mb_substr(trim((string) $data['notes']), 0, 1000) : null,
                 'channel' => 'storefront',
+                'checkout_ip_address' => $request->ip(),
+                'checkout_user_agent_hash' => hash('sha256', (string) $request->userAgent()),
                 'source_type' => 'storefront',
                 'marketing_attribution' => $marketingContext['attribution'],
                 'marketing_consent' => $marketingContext['consent'],

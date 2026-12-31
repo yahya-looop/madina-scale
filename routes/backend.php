@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\MessagingController;
+use App\Http\Controllers\FraudManagementController;
 use App\Http\Controllers\Access\RolesPermissionsController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\BusinessAnalyticsController;
@@ -478,6 +479,16 @@ Route::prefix('backend')->middleware('auth')->group(function () {
             'userEmail' => $user->email,
         ]);
     })->name('orders.index');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Fraud Management
+    |--------------------------------------------------------------------------
+    | The page is part of Order Management and uses the existing risk permission.
+    */
+    Route::get('/fraud-management', [FraudManagementController::class, 'page'])
+        ->middleware('permission:system.orders.risk.manage')
+        ->name('fraud-management.index');
 
     /*
     |--------------------------------------------------------------------------
