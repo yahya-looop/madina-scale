@@ -70,7 +70,7 @@ function closeMobileSidebar(): void {
             <Topbar
                 :user-name="userName"
                 :user-email="userEmail"
-                 :theme="mode" :unread-messages="unreadMessages"
+                 :theme="mode" :unread-messages="unreadMessages" :chat-open="chatOpen" :calendar-open="calendarOpen"
                 @toggle-sidebar="openMobileSidebar"
                 @set-theme="setTheme"
                 @open-chat="chatOpen = !chatOpen; calendarOpen = false"

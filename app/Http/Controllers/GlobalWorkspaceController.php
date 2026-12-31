@@ -18,37 +18,152 @@ class GlobalWorkspaceController extends Controller
     {
         $user = $request->user();
         abort_unless($user, 401);
-        $term = trim((string) $request->query('q', ''));
-        if (mb_strlen($term) < 2) return response()->json(['data' => []]);
 
-        $like = '%'.str_replace(['%', '_'], ['\%', '\_'], $term).'%';
-        $items = [];
+        $term = trim((string) $request->query('q', ''));
+        if (mb_strlen($term) < 2) {
+            return response()->json(['data' => []]);
+        }
+
+        // LOWER() keeps matching case-insensitive on PostgreSQL, MySQL and SQLite.
+        $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], mb_strtolower($term));
+        $like = '%' . $escaped . '%';
+        $matches = [];
+
+        $add = static function (iterable $rows) use (&$matches): void {
+            foreach ($rows as $row) {
+                $matches[] = $row;
+            }
+        };
 
         if ($user->can('system.orders.view')) {
-            $items = array_merge($items, SalesOrder::query()
-                ->where(fn ($q) => $q->where('order_number', 'like', $like)->orWhere('customer_name', 'like', $like)->orWhere('customer_phone', 'like', $like))
-                ->latest()->limit(5)->get(['id','order_number','customer_name','customer_phone','status'])
-                ->map(fn ($x) => ['type'=>'order','title'=>$x->order_number,'subtitle'=>trim(($x->customer_name ?? '').' · '.($x->customer_phone ?? '')),'url'=>'/backend/orders/'.$x->id,'meta'=>$x->status])->all());
+            $orders = SalesOrder::query()
+                ->where(function ($query) use ($like): void {
+                    foreach (['order_number', 'customer_name', 'customer_phone', 'customer_email'] as $index => $column) {
+                        $method = $index === 0 ? 'whereRaw' : 'orWhereRaw';
+                        $query->{$method}("LOWER(COALESCE({$column}, '')) LIKE ?", [$like]);
+                    }
+                    $query->orWhereHas('items', function ($itemQuery) use ($like): void {
+                        $itemQuery->whereRaw("LOWER(COALESCE(product_name, '')) LIKE ?", [$like])
+                            ->orWhereRaw("LOWER(COALESCE(sku, '')) LIKE ?", [$like])
+                            ->orWhereHas('product', function ($productQuery) use ($like): void {
+                                $productQuery->whereRaw("LOWER(COALESCE(name, '')) LIKE ?", [$like])
+                                    ->orWhereRaw("LOWER(COALESCE(sku, '')) LIKE ?", [$like])
+                                    ->orWhereRaw("LOWER(COALESCE(model_number, '')) LIKE ?", [$like]);
+                            })
+                            ->orWhereHas('variant', function ($variantQuery) use ($like): void {
+                                $variantQuery->whereRaw("LOWER(COALESCE(name, '')) LIKE ?", [$like])
+                                    ->orWhereRaw("LOWER(COALESCE(sku, '')) LIKE ?", [$like])
+                                    ->orWhereRaw("LOWER(COALESCE(barcode, '')) LIKE ?", [$like]);
+                            });
+                    });
+                })
+                ->latest()->limit(8)
+                ->get(['id', 'order_number', 'customer_name', 'customer_phone', 'status']);
+
+            $add($orders->map(fn ($order) => [
+                'type' => 'order',
+                'title' => $order->order_number,
+                'subtitle' => trim(($order->customer_name ?? '') . ' · ' . ($order->customer_phone ?? '')),
+                'url' => '/backend/orders/' . $order->id,
+                'meta' => $order->status,
+            ]));
         }
+
         if ($user->can('system.customers.view')) {
-            $items = array_merge($items, Customer::query()
-                ->where(fn ($q) => $q->where('name','like',$like)->orWhere('phone','like',$like)->orWhere('email','like',$like)->orWhere('customer_code','like',$like))
-                ->latest()->limit(5)->get(['id','customer_code','name','phone','email'])
-                ->map(fn ($x) => ['type'=>'customer','title'=>$x->name,'subtitle'=>trim(($x->customer_code ?? '').' · '.($x->phone ?? '').' · '.($x->email ?? '')),'url'=>'/backend/customers/'.$x->id])->all());
+            $customers = Customer::query()
+                ->where(function ($query) use ($like): void {
+                    foreach (['name', 'phone', 'email', 'customer_code', 'company_name'] as $index => $column) {
+                        $method = $index === 0 ? 'whereRaw' : 'orWhereRaw';
+                        $query->{$method}("LOWER(COALESCE({$column}, '')) LIKE ?", [$like]);
+                    }
+                })->latest()->limit(8)->get(['id', 'customer_code', 'name', 'phone', 'email', 'company_name']);
+
+            $add($customers->map(fn ($customer) => [
+                'type' => 'customer',
+                'title' => $customer->name,
+                'subtitle' => trim(($customer->customer_code ?? '') . ' · ' . ($customer->phone ?? '') . ' · ' . ($customer->email ?? '')),
+                'url' => '/backend/customers/' . $customer->id,
+            ]));
         }
-        if ($user->can('system.crm.leads.view')) {
-            $items = array_merge($items, \App\Models\Lead::query()
-                ->where(fn ($q) => $q->where('lead_code','like',$like)->orWhere('name','like',$like)->orWhere('phone','like',$like)->orWhere('email','like',$like))
-                ->latest()->limit(4)->get(['id','lead_code','name','phone','status'])
-                ->map(fn ($x) => ['type'=>'lead','title'=>$x->name,'subtitle'=>trim(($x->lead_code ?? '').' · '.($x->phone ?? '')),'url'=>'/backend/sales-crm/leads/'.$x->id,'meta'=>$x->status])->all());
-        }
+
         if ($user->can('system.products.view')) {
-            $items = array_merge($items, Product::query()
-                ->where(fn ($q) => $q->where('name','like',$like)->orWhere('sku','like',$like)->orWhere('barcode','like',$like))
-                ->limit(5)->get(['id','name','sku','status'])
-                ->map(fn ($x) => ['type'=>'product','title'=>$x->name,'subtitle'=>$x->sku ?? 'Product','url'=>'/backend/products/'.$x->id.'/edit','meta'=>$x->status])->all());
+            $products = Product::query()
+                ->where(function ($query) use ($like): void {
+                    foreach (['name', 'sku', 'barcode', 'model_number'] as $index => $column) {
+                        $method = $index === 0 ? 'whereRaw' : 'orWhereRaw';
+                        $query->{$method}("LOWER(COALESCE({$column}, '')) LIKE ?", [$like]);
+                    }
+                    $query->orWhereHas('variants', function ($variantQuery) use ($like): void {
+                        $variantQuery->whereRaw("LOWER(COALESCE(name, '')) LIKE ?", [$like])
+                            ->orWhereRaw("LOWER(COALESCE(sku, '')) LIKE ?", [$like])
+                            ->orWhereRaw("LOWER(COALESCE(barcode, '')) LIKE ?", [$like]);
+                    });
+                })
+                ->limit(8)->get(['id', 'name', 'sku', 'model_number', 'status']);
+
+            $add($products->map(fn ($product) => [
+                'type' => 'product',
+                'title' => $product->name,
+                'subtitle' => trim(($product->sku ?? '') . ' · ' . ($product->model_number ?? '')),
+                'url' => '/backend/products/' . $product->id . '/edit',
+                'meta' => $product->status,
+            ]));
         }
-        return response()->json(['data'=>array_slice($items,0,12)]);
+
+        if ($user->can('system.crm.leads.view')) {
+            $leads = \App\Models\Lead::query()
+                ->where(function ($query) use ($like): void {
+                    foreach (['lead_code', 'name', 'phone', 'email'] as $index => $column) {
+                        $method = $index === 0 ? 'whereRaw' : 'orWhereRaw';
+                        $query->{$method}("LOWER(COALESCE({$column}, '')) LIKE ?", [$like]);
+                    }
+                })->latest()->limit(5)->get(['id', 'lead_code', 'name', 'phone', 'status']);
+
+            $add($leads->map(fn ($lead) => [
+                'type' => 'lead',
+                'title' => $lead->name,
+                'subtitle' => trim(($lead->lead_code ?? '') . ' · ' . ($lead->phone ?? '')),
+                'url' => '/backend/sales-crm/leads/' . $lead->id,
+                'meta' => $lead->status,
+            ]));
+        }
+
+        if ($user->can('system.finance.view') || $user->can('system.finance.transactions.view')) {
+            $transactions = \App\Models\FinancialTransaction::query()
+                ->where(function ($query) use ($like): void {
+                    foreach (['transaction_number', 'reference', 'description'] as $index => $column) {
+                        $method = $index === 0 ? 'whereRaw' : 'orWhereRaw';
+                        $query->{$method}("LOWER(COALESCE({$column}, '')) LIKE ?", [$like]);
+                    }
+                })->latest()->limit(5)->get(['id', 'transaction_number', 'reference', 'description', 'type']);
+
+            $add($transactions->map(fn ($transaction) => [
+                'type' => 'transaction',
+                'title' => $transaction->transaction_number ?: ($transaction->reference ?: 'Transaction #' . $transaction->id),
+                'subtitle' => trim(($transaction->type ?? '') . ' · ' . ($transaction->description ?? '')),
+                'url' => '/backend/finance/transactions',
+            ]));
+        }
+
+        if ($user->can('system.procurement.view')) {
+            $invoices = \App\Models\SupplierInvoice::query()
+                ->where(function ($query) use ($like): void {
+                    $query->whereRaw("LOWER(COALESCE(invoice_number, '')) LIKE ?", [$like])
+                        ->orWhereHas('supplier', fn ($supplierQuery) => $supplierQuery->whereRaw("LOWER(COALESCE(name, '')) LIKE ?", [$like]));
+                })->latest()->limit(5)->get(['id', 'invoice_number', 'status']);
+
+            $add($invoices->map(fn ($invoice) => [
+                'type' => 'invoice',
+                'title' => $invoice->invoice_number,
+                'subtitle' => 'Supplier invoice · ' . $invoice->status,
+                'url' => '/backend/procurement',
+                'meta' => $invoice->status,
+            ]));
+        }
+
+        return response()->json([
+            'data' => collect($matches)->unique(fn ($item) => $item['type'] . ':' . $item['url'] . ':' . $item['title'])->take(25)->values(),
+        ]);
     }
 
     public function notifications(Request $request): JsonResponse

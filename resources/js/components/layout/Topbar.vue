@@ -16,6 +16,8 @@ const props = defineProps<{
     userEmail?: string;
     theme: ThemeMode;
     unreadMessages?: number;
+    chatOpen?: boolean;
+    calendarOpen?: boolean;
 }>();
 
 
@@ -24,6 +26,15 @@ const authUser = computed(() => page.props.auth?.user || {});
 const displayName = computed(() => String(props.userName || authUser.value.name || 'Workspace user'));
 const displayEmail = computed(() => String(props.userEmail || authUser.value.email || ''));
 const displayDesignation = computed(() => String(authUser.value.designation || 'MADINA Scale workspace'));
+const displayRole = computed(() => {
+    const roles = page.props.auth?.roles;
+    if (Array.isArray(roles) && roles.length) {
+        return roles.map((role: any) => String(role?.name || '')).filter(Boolean).join(' · ');
+    }
+    return String(authUser.value.designation || 'Team member');
+});
+const accountStatus = computed(() => String(authUser.value.status || 'active').toLowerCase());
+
 const profileAvatar = computed(() => {
     const avatar = String(authUser.value.avatar || '');
     return /^avatar-(0[1-9]|10)$/.test(avatar) ? `/avatars/${avatar}.svg` : '';
@@ -70,7 +81,7 @@ async function runSearch(value: string): Promise<void> {
 }
 watch(searchQuery, value => {
     if (searchTimer) clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => void runSearch(value), 220);
+    searchTimer = setTimeout(() => void runSearch(value), 180);
 });
 function goToResult(item: any): void {
     searchOpen.value = false; searchQuery.value = ''; searchResults.value = [];
@@ -219,16 +230,16 @@ onBeforeUnmount(() => {
             <div class="topbar-search" :class="{ focused: searchOpen }">
                 <Icon name="search" :size="19" />
                 <input v-model="searchQuery" aria-label="Global search" type="search" autocomplete="off"
-                    placeholder="Search orders, products, customers…" @focus="searchOpen = true; notificationOpen = false" />
+                    placeholder="Search name, phone, order ID, invoice, product, model…" @focus="searchOpen = true; notificationOpen = false" />
                 <kbd>Ctrl + K</kbd>
                 <button v-if="searchQuery" class="search-clear" type="button" @click="searchQuery='';searchResults=[]" aria-label="Clear search">×</button>
             </div>
             <div v-if="searchOpen && searchQuery.trim().length >= 2" class="workspace-popover search-popover">
-                <div class="workspace-popover-head"><strong>Search results</strong><small>{{ searchLoading ? 'Searching…' : `${searchResults.length} results` }}</small></div>
+                <div class="workspace-popover-head"><div><strong>Workspace search</strong><small>Names, phone, order IDs, invoices, products & models</small></div><small>{{ searchLoading ? 'Searching…' : `${searchResults.length} results` }}</small></div>
                 <button v-for="(item,index) in searchResults" :key="`${item.type}-${item.url}-${index}`" class="search-result" @click="goToResult(item)">
                     <span class="result-type">{{ item.type }}</span><span class="result-copy"><strong>{{item.title}}</strong><small>{{item.subtitle}}</small></span><Icon name="chevron-right" :size="15"/>
                 </button>
-                <div v-if="!searchLoading && !searchResults.length" class="workspace-empty">No matching records found.</div>
+                <div v-if="!searchLoading && !searchResults.length" class="workspace-empty">No matching records found. Try a name, phone number, ID, SKU or model.</div>
             </div>
         </div>
 
@@ -256,7 +267,7 @@ onBeforeUnmount(() => {
 
             <!-- Notifications -->
             <div class="workspace-action-wrap">
-                <button class="icon-btn notification-btn" type="button" aria-label="Notifications" :aria-expanded="notificationOpen" @click="openNotifications">
+                <button class="icon-btn notification-btn" :class="{ active: notificationOpen }" type="button" aria-label="Notifications" :aria-expanded="notificationOpen" @click="openNotifications">
                     <Icon name="bell" :size="20" />
                     <span v-if="notificationCount">{{ notificationCount > 99 ? '99+' : notificationCount }}</span>
                 </button>
@@ -270,13 +281,13 @@ onBeforeUnmount(() => {
             </div>
 
             <!-- Live messaging -->
-            <button class="icon-btn notification-btn" type="button" aria-label="Open messages" @click="emit('openChat')">
+            <button class="icon-btn notification-btn" :class="{ active: props.chatOpen }" type="button" aria-label="Open messages" @click="emit('openChat')">
                 <Icon name="message-circle" :size="20" />
                 <span v-if="props.unreadMessages">{{ props.unreadMessages > 99 ? '99+' : props.unreadMessages }}</span>
             </button>
 
             <!-- Calendar -->
-            <button class="icon-btn" type="button" aria-label="Open calendar and planner" title="Calendar & Planner" @click="emit('openCalendar')">
+            <button class="icon-btn" :class="{ active: props.calendarOpen }" type="button" aria-label="Open calendar and planner" title="Calendar & Planner" @click="emit('openCalendar')">
                 <Icon name="calendar" :size="19" />
             </button>
 
@@ -405,48 +416,85 @@ onBeforeUnmount(() => {
                 <Icon name="expand" :size="18" />
             </button>
 
-            <!-- Profile -->
+            <!-- Profile & account menu -->
             <div class="profile-wrap">
                 <button
                     class="profile"
+                    :class="{ 'is-open': profileOpen }"
                     type="button"
                     :aria-expanded="profileOpen"
                     aria-haspopup="menu"
+                    aria-controls="topbar-profile-menu"
+                    aria-label="Open profile and account menu"
                     @click.stop="toggleProfileMenu"
                 >
                     <span class="avatar">
                         <img v-if="profileAvatar" :src="profileAvatar" :alt="`${displayName} avatar`" />
                         <template v-else>{{ profileInitial }}</template>
+                        <i class="profile-online-indicator" aria-label="Online"></i>
                     </span>
 
                     <span class="profile-copy">
                         <strong>{{ displayName }}</strong>
-
-                        <small>
-                            <i></i>
-                            Online
-                        </small>
+                        <small><i></i> Online</small>
                     </span>
 
-                    <Icon name="chevron-down" :size="14" />
+                    <span class="profile-chevron" :class="{ rotated: profileOpen }" aria-hidden="true">
+                        <Icon name="chevron-down" :size="15" />
+                    </span>
                 </button>
 
-                <div
-                    v-if="profileOpen"
-                    class="profile-menu"
-                    role="menu"
-                    @click.stop
-                >
-                    <div class="profile-menu-identity">
-                        <span class="profile-menu-avatar"><img v-if="profileAvatar" :src="profileAvatar" :alt="`${displayName} avatar`" /><template v-else>{{ profileInitial }}</template></span>
-                        <div><strong>{{ displayName }}</strong><span>{{ displayEmail }}</span><small class="profile-menu-designation">{{ displayDesignation }}</small><small><i></i> Active session</small></div>
+                <Transition name="profile-menu">
+                    <div
+                        v-if="profileOpen"
+                        id="topbar-profile-menu"
+                        class="profile-menu"
+                        role="menu"
+                        aria-label="Profile and account"
+                        @click.stop
+                    >
+                        <div class="profile-menu-top">
+                            <div class="profile-menu-identity">
+                                <span class="profile-menu-avatar">
+                                    <img v-if="profileAvatar" :src="profileAvatar" :alt="`${displayName} avatar`" />
+                                    <template v-else>{{ profileInitial }}</template>
+                                    <i class="profile-online-indicator" aria-hidden="true"></i>
+                                </span>
+                                <div class="profile-menu-user-copy">
+                                    <strong>{{ displayName }}</strong>
+                                    <span>{{ displayEmail || 'Email not provided' }}</span>
+                                    <small class="profile-menu-designation">{{ displayDesignation }}</small>
+                                </div>
+                            </div>
+                            <div class="profile-menu-meta">
+                                <span class="profile-role"><Icon name="shield-check" :size="13" />{{ displayRole }}</span>
+                                <span class="profile-session" :class="{ 'is-inactive': accountStatus !== 'active' }">
+                                    <i></i>{{ accountStatus === 'active' ? 'Active account' : accountStatus }}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="profile-menu-section-label">ACCOUNT</div>
+                        <button type="button" role="menuitem" class="profile-menu-item" @click="navigateTo('/backend/profile')">
+                            <span class="profile-menu-item-icon"><Icon name="user-profile" :size="17" /></span>
+                            <span class="profile-menu-item-copy"><strong>My profile & account</strong><small>Personal details and preferences</small></span>
+                            <Icon class="profile-menu-arrow" name="chevron-right" :size="15" />
+                        </button>
+                        <button type="button" role="menuitem" class="profile-menu-item" @click="navigateTo('/backend/profile#security')">
+                            <span class="profile-menu-item-icon"><Icon name="shield-check" :size="17" /></span>
+                            <span class="profile-menu-item-copy"><strong>Account security</strong><small>Password and sign-in protection</small></span>
+                            <Icon class="profile-menu-arrow" name="chevron-right" :size="15" />
+                        </button>
+
+                        <div class="profile-menu-footer">
+                            <button type="button" role="menuitem" class="profile-menu-item profile-logout" @click="logout">
+                                <span class="profile-menu-item-icon"><Icon name="power" :size="17" /></span>
+                                <span class="profile-menu-item-copy"><strong>Sign out</strong><small>Securely end this session</small></span>
+                                <Icon class="profile-menu-arrow" name="chevron-right" :size="15" />
+                            </button>
+                        </div>
                     </div>
-                    <div class="profile-menu-divider"></div>
-                    <button type="button" role="menuitem" @click="navigateTo('/backend/profile')"><Icon name="user-profile" :size="16"/> My profile & account <Icon class="profile-menu-arrow" name="chevron-right" :size="14"/></button>
-                    <button type="button" role="menuitem" @click="navigateTo('/backend/profile#security')"><Icon name="shield-check" :size="16"/> Account security <Icon class="profile-menu-arrow" name="chevron-right" :size="14"/></button>
-                    <div class="profile-menu-divider"></div>
-                    <button type="button" role="menuitem" class="profile-logout" @click="logout"><Icon name="power" :size="16"/> Sign out</button>
-                </div>
+                </Transition>
             </div>
         </div>
 
@@ -882,6 +930,29 @@ onBeforeUnmount(() => {
     flex: 0 0 auto;
     gap: 7px;
 }
+:global(.topbar .icon-btn.active) {
+    color: #047a50 !important;
+    background: rgba(13, 157, 99, 0.12) !important;
+    border-color: rgba(13, 157, 99, 0.42) !important;
+    box-shadow: inset 0 0 0 1px rgba(13, 157, 99, 0.08), 0 3px 10px rgba(13, 157, 99, 0.08);
+}
+:global(.topbar .icon-btn.active::after) {
+    content: '';
+    position: absolute;
+    width: 5px;
+    height: 5px;
+    right: 5px;
+    bottom: 5px;
+    border-radius: 50%;
+    background: #07965a;
+}
+:global(.topbar .icon-btn) { position: relative; transition: background .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease; }
+:global(.dark .topbar .icon-btn.active),
+:global([data-theme='dark'] .topbar .icon-btn.active) {
+    color: #5ee0a8 !important;
+    background: rgba(13, 157, 99, 0.2) !important;
+    border-color: rgba(74, 222, 160, 0.42) !important;
+}
 :global(.profile) {
     min-width: 190px;
     max-width: 250px;
@@ -1032,4 +1103,240 @@ onBeforeUnmount(() => {
 
 .profile .avatar{overflow:hidden;display:grid;place-items:center}
 .profile .avatar img,.profile-menu-avatar img{width:100%;height:100%;display:block;object-fit:cover;border-radius:inherit}
+
+/* ============================================================
+   CLEAN, THEME-AWARE PROFILE CONTROL & POPOVER
+   ============================================================ */
+.profile-wrap { position: relative; flex: 0 0 auto; }
+.profile {
+    display:flex; align-items:center; gap:9px;
+    min-width:208px; max-width:258px; min-height:48px;
+    padding:5px 9px 5px 6px;
+    border:1px solid var(--border,#dce3ec); border-radius:13px;
+    background:var(--surface,#fff); color:var(--text-primary,#172334);
+    text-align:left; cursor:pointer;
+    transition:border-color .16s ease,background .16s ease,box-shadow .16s ease;
+}
+.profile:hover,.profile.is-open {
+    border-color:rgba(8,145,92,.42);
+    background:var(--surface-secondary,#f7faf8);
+    box-shadow:0 3px 12px rgba(15,23,42,.06);
+}
+.profile:focus-visible { outline:3px solid rgba(8,145,92,.2); outline-offset:2px; }
+.profile .avatar {
+    position:relative; display:grid; place-items:center;
+    width:36px;height:36px;flex:0 0 36px;overflow:visible;
+    border:1px solid var(--border,#dce3ec);border-radius:11px;
+    background:var(--surface-secondary,#f1f5f3);
+    color:var(--text-primary,#172334);font-size:14px;font-weight:750;
+}
+.profile .avatar img { display:block;width:100%;height:100%;object-fit:cover;object-position:center;border-radius:10px; }
+.profile-online-indicator {
+    position:absolute;right:-2px;bottom:-2px;width:9px;height:9px;
+    border:2px solid var(--surface,#fff);border-radius:50%;background:#10b981;
+}
+.profile-copy { display:flex;flex:1 1 auto;flex-direction:column;gap:3px;min-width:0; }
+.profile-copy strong { display:block;max-width:165px;overflow:hidden;color:var(--text-primary,#172334);font-size:11px;font-weight:700;line-height:1.25;text-overflow:ellipsis;white-space:nowrap; }
+.profile-copy small { display:flex;align-items:center;gap:5px;color:#07854e;font-size:9px;font-weight:650;line-height:1.2; }
+.profile-copy small i { width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:#10b981; }
+.profile-chevron { display:grid;place-items:center;width:25px;height:25px;flex:0 0 25px;border-radius:8px;color:var(--text-secondary,#718096);transition:transform .16s ease,background .16s ease; }
+.profile-chevron.rotated { transform:rotate(180deg);background:var(--surface-secondary,#edf7f1);color:var(--primary,#07854e); }
+
+.profile-menu {
+    position:absolute;top:calc(100% + 8px);right:0;z-index:1500;
+    display:block;width:304px;max-width:min(304px,calc(100vw - 20px));
+    padding:0;overflow:hidden;
+    border:1px solid var(--border,#dce3ec);border-radius:15px;
+    background:var(--surface-elevated,var(--surface,#fff));
+    color:var(--text-primary,#172334);
+    box-shadow:0 16px 42px rgba(15,23,42,.14),0 3px 10px rgba(15,23,42,.05);
+}
+.profile-menu-top { padding:15px 15px 12px;background:var(--surface-elevated,var(--surface,#fff));border-bottom:1px solid var(--border,#edf0f4); }
+.profile-menu-identity { display:flex;align-items:center;gap:11px;padding:0;min-width:0; }
+.profile-menu-avatar {
+    position:relative;display:grid;place-items:center;
+    width:48px;height:48px;flex:0 0 48px;overflow:visible;
+    border:1px solid var(--border,#dce3ec);border-radius:13px;
+    background:var(--surface-secondary,#f1f5f3);
+    color:var(--text-primary,#172334);font-size:17px;font-weight:750;
+}
+.profile-menu-avatar img { display:block;width:100%;height:100%;object-fit:cover;object-position:center;border-radius:12px; }
+.profile-menu-user-copy { display:flex;flex:1;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;text-align:left; }
+.profile-menu-user-copy strong { display:block;max-width:100%;overflow:hidden;color:var(--text-primary,#172334);font-size:12px;font-weight:750;line-height:1.3;text-overflow:ellipsis;white-space:nowrap; }
+.profile-menu-user-copy>span { max-width:100%;overflow-wrap:anywhere;color:var(--text-secondary,#718096);font-size:10px;line-height:1.35; }
+.profile-menu-user-copy .profile-menu-designation { margin:1px 0 0;color:var(--text-secondary,#718096)!important;font-size:9px!important;line-height:1.35; }
+.profile-menu-meta { display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px; }
+.profile-role,.profile-session {
+    display:inline-flex;align-items:center;justify-content:center;gap:5px;
+    min-height:25px;padding:4px 8px;border-radius:7px;
+    font-size:9px;font-weight:650;line-height:1.2;
+}
+.profile-role { max-width:62%;border:1px solid var(--border,#dce9e1);background:var(--surface-secondary,#f7faf8);color:var(--text-secondary,#526173); }
+.profile-role :deep(svg) { flex:0 0 auto; }
+.profile-session { color:#07854e;white-space:nowrap; }
+.profile-session i { width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:#10b981; }
+.profile-session.is-inactive { color:#b45309; }
+.profile-session.is-inactive i { background:#f59e0b; }
+.profile-menu-section-label { padding:10px 14px 4px;color:var(--text-secondary,#8793a2);font-size:8px;font-weight:750;letter-spacing:.1em; }
+.profile-menu-item {
+    display:flex;align-items:center;gap:10px;
+    width:calc(100% - 16px);min-height:52px;margin:2px 8px;padding:7px 8px;
+    border:0;border-radius:9px;background:transparent;
+    color:var(--text-primary,#263446);text-align:left;cursor:pointer;
+    transition:background .14s ease,color .14s ease;
+}
+.profile-menu-item:hover,.profile-menu-item:focus-visible { outline:none;background:var(--surface-secondary,#f3f8f5);color:var(--primary,#087a4c); }
+.profile-menu-item-icon {
+    display:grid;place-items:center;width:32px;height:32px;flex:0 0 32px;
+    border:1px solid var(--border,#e3ebe6);border-radius:9px;
+    background:var(--surface-secondary,#f7faf8);color:var(--primary,#07854e);
+}
+.profile-menu-item-copy { display:flex;flex:1;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;text-align:left; }
+.profile-menu-item-copy strong { display:block;color:inherit;font-size:10px;font-weight:700;line-height:1.3; }
+.profile-menu-item-copy small { display:block;color:var(--text-secondary,#8793a2);font-size:9px;font-weight:400;line-height:1.3; }
+.profile-menu-arrow { display:block;flex:0 0 auto;margin-left:auto;color:var(--text-secondary,#9aa5b1); }
+.profile-menu-footer { margin-top:5px;padding:5px 0 7px;border-top:1px solid var(--border,#edf0f4);background:var(--surface-secondary,#fafbfc); }
+.profile-menu-item.profile-logout { min-height:46px;color:var(--danger,#b42318); }
+.profile-menu-item.profile-logout .profile-menu-item-icon { border-color:#f1dfdc;background:#fff7f5;color:#b42318; }
+.profile-menu-item.profile-logout:hover { background:#fff3f1;color:#a51f17; }
+.profile-menu-enter-active,.profile-menu-leave-active { transition:opacity .14s ease,transform .14s ease; }
+.profile-menu-enter-from,.profile-menu-leave-to { opacity:0;transform:translateY(-4px);transform-origin:top right; }
+:global(.dark) .profile-menu,:global([data-theme='dark']) .profile-menu { border-color:#2b3948;background:#111c2b;color:#e7edf5; }
+:global(.dark) .profile-menu-top,:global([data-theme='dark']) .profile-menu-top { background:#111c2b;border-color:#2b3948; }
+:global(.dark) .profile-menu-user-copy strong,:global([data-theme='dark']) .profile-menu-user-copy strong { color:#eef4f8; }
+:global(.dark) .profile-menu-user-copy>span,:global(.dark) .profile-menu-user-copy .profile-menu-designation,:global([data-theme='dark']) .profile-menu-user-copy>span,:global([data-theme='dark']) .profile-menu-user-copy .profile-menu-designation { color:#9eacbb!important; }
+:global(.dark) .profile-menu-item,:global([data-theme='dark']) .profile-menu-item { color:#d9e3ec; }
+:global(.dark) .profile-menu-item:hover,:global([data-theme='dark']) .profile-menu-item:hover { background:#1a2b3b;color:#6ee7b7; }
+:global(.dark) .profile-menu-item-icon,:global([data-theme='dark']) .profile-menu-item-icon { border-color:#304254;background:#1a2b3b;color:#6ee7b7; }
+:global(.dark) .profile-menu-footer,:global([data-theme='dark']) .profile-menu-footer { border-color:#2b3948;background:#0f1926; }
+:global(.dark) .profile-menu-item-copy small,:global([data-theme='dark']) .profile-menu-item-copy small { color:#9eacbb; }
+@media(max-width:900px) {
+    .profile { min-width:44px;width:44px;min-height:44px;justify-content:center;padding:4px;gap:0; }
+    .profile-copy,.profile-chevron { display:none; }
+}
+@media(max-width:760px) {
+    .profile-menu { position:fixed;top:66px;right:10px;width:304px; }
+}
+@media(prefers-reduced-motion:reduce) {
+    .profile,.profile-chevron,.profile-menu-enter-active,.profile-menu-leave-active,.profile-menu-item { transition:none; }
+}
+
+/* Final profile popover alignment overrides.
+   These selectors intentionally outrank the legacy generic span/button rules above. */
+.profile-menu .profile-menu-top { padding:14px 15px 12px; }
+.profile-menu .profile-menu-identity {
+    display:grid;
+    grid-template-columns:48px minmax(0,1fr);
+    align-items:center;
+    column-gap:12px;
+    min-height:52px;
+    padding:0;
+}
+.profile-menu .profile-menu-identity > .profile-menu-avatar {
+    display:grid !important;
+    place-items:center;
+    position:relative;
+    width:48px;height:48px;min-width:48px;min-height:48px;
+    margin:0;padding:0;flex:none;
+    overflow:hidden;
+    border:1px solid var(--border,#dce3ec);
+    border-radius:13px;
+    background:var(--surface-secondary,#f1f5f3);
+    color:var(--text-primary,#172334);
+    font-size:16px;font-weight:750;line-height:1;
+    box-sizing:border-box;
+}
+.profile-menu .profile-menu-identity > .profile-menu-avatar img {
+    display:block;width:100%;height:100%;max-width:none;max-height:none;
+    margin:0;padding:0;object-fit:cover;object-position:center;
+    border:0;border-radius:12px;
+}
+.profile-menu .profile-menu-identity > .profile-menu-avatar .profile-online-indicator {
+    position:absolute;right:0;bottom:0;display:block;
+    width:9px;height:9px;min-width:9px;min-height:9px;
+    margin:0;padding:0;border:2px solid var(--surface,#fff);
+    border-radius:50%;background:#10b981;box-sizing:content-box;
+}
+.profile-menu .profile-menu-identity > .profile-menu-user-copy {
+    display:flex;flex-direction:column;align-items:flex-start;justify-content:center;
+    gap:4px;min-width:0;margin:0;padding:0;text-align:left;
+}
+.profile-menu .profile-menu-identity > .profile-menu-user-copy > strong {
+    display:block;width:100%;margin:0;padding:0;
+    color:var(--text-primary,#172334);font-size:12px;font-weight:750;
+    line-height:1.35;letter-spacing:-.01em;
+}
+.profile-menu .profile-menu-identity > .profile-menu-user-copy > span {
+    display:block;width:100%;margin:0;padding:0;
+    color:var(--text-secondary,#718096);font-size:10px;font-weight:450;
+    line-height:1.35;overflow-wrap:anywhere;
+}
+.profile-menu .profile-menu-identity > .profile-menu-user-copy > small.profile-menu-designation {
+    display:block;width:100%;margin:0;padding:0;
+    color:var(--text-secondary,#718096)!important;font-size:9px!important;
+    font-weight:500;line-height:1.35;
+}
+.profile-menu .profile-menu-meta {
+    display:flex;align-items:center;justify-content:space-between;
+    min-height:28px;gap:8px;margin:11px 0 0;padding:0;
+}
+.profile-menu .profile-role {
+    display:inline-flex;align-items:center;justify-content:center;gap:5px;
+    min-height:25px;margin:0;padding:4px 8px;line-height:1;
+}
+.profile-menu .profile-session {
+    display:inline-flex;align-items:center;justify-content:center;gap:6px;
+    min-height:25px;margin:0;padding:4px 0;line-height:1;
+}
+.profile-menu .profile-menu-section-label {
+    display:flex;align-items:center;min-height:29px;
+    margin:0;padding:7px 15px 4px;
+    color:var(--text-secondary,#8793a2);font-size:8px;font-weight:750;
+    line-height:1;letter-spacing:.1em;
+}
+.profile-menu button.profile-menu-item {
+    display:grid !important;
+    grid-template-columns:34px minmax(0,1fr) 16px;
+    align-items:center;column-gap:10px;
+    width:calc(100% - 16px);min-height:57px;
+    margin:2px 8px;padding:8px 9px;
+    border:0;border-radius:9px;box-sizing:border-box;
+    text-align:left;line-height:normal;
+}
+.profile-menu button.profile-menu-item > .profile-menu-item-icon {
+    display:grid;place-items:center;
+    width:34px;height:34px;min-width:34px;min-height:34px;
+    margin:0;padding:0;box-sizing:border-box;
+}
+.profile-menu button.profile-menu-item > .profile-menu-item-icon :deep(svg) {
+    display:block;width:17px;height:17px;margin:0;
+}
+.profile-menu button.profile-menu-item > .profile-menu-item-copy {
+    display:flex;flex-direction:column;align-items:flex-start;justify-content:center;
+    gap:4px;min-width:0;margin:0;padding:0;text-align:left;
+}
+.profile-menu button.profile-menu-item > .profile-menu-item-copy > strong {
+    display:block;width:100%;margin:0;padding:0;
+    color:inherit;font-size:10px;font-weight:700;line-height:1.3;
+}
+.profile-menu button.profile-menu-item > .profile-menu-item-copy > small {
+    display:block;width:100%;margin:0;padding:0;
+    color:var(--text-secondary,#8793a2);font-size:9px;font-weight:400;line-height:1.35;
+}
+.profile-menu button.profile-menu-item > .profile-menu-item-copy > strong,
+.profile-menu button.profile-menu-item > .profile-menu-item-copy > small { text-align:left; }
+.profile-menu button.profile-menu-item > .profile-menu-item-copy > strong { overflow-wrap:anywhere; }
+.profile-menu button.profile-menu-item > .profile-menu-arrow {
+    display:block;width:15px;height:15px;justify-self:end;
+    margin:0;color:var(--text-secondary,#9aa5b1);
+}
+.profile-menu .profile-menu-footer {
+    margin:6px 0 0;padding:5px 0 7px;
+}
+.profile-menu button.profile-menu-item.profile-logout { min-height:55px; }
+@media(max-width:760px) {
+    .profile-menu .profile-menu-identity { grid-template-columns:46px minmax(0,1fr);column-gap:10px; }
+    .profile-menu .profile-menu-identity > .profile-menu-avatar { width:46px;height:46px;min-width:46px;min-height:46px; }
+}
+
 </style>
