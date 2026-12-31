@@ -222,6 +222,7 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::get('/fraud-management/overview', [FraudManagementController::class, 'overview'])->middleware('permission:system.orders.risk.manage');
     Route::post('/fraud-management/ip-restrictions', [FraudManagementController::class, 'blockIp'])->middleware('permission:system.orders.risk.manage');
     Route::post('/fraud-management/ip-restrictions/{restriction}/release', [FraudManagementController::class, 'releaseIp'])->middleware('permission:system.orders.risk.manage');
+    Route::put('/fraud-management/automation-settings', [FraudManagementController::class, 'updateAutomationSettings'])->middleware('permission:system.orders.risk.manage');
 
     Route::post('/orders/{order}/risk-assessment', [OrderOperationsController::class, 'assessRisk'])
         ->middleware('permission:system.orders.risk.manage');

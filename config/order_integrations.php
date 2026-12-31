@@ -51,7 +51,11 @@ return [
         'review_score' => (int) env('ORDER_RISK_REVIEW_SCORE', 35),
         'high_score' => (int) env('ORDER_RISK_HIGH_SCORE', 65),
         'phone_velocity_count' => (int) env('ORDER_RISK_PHONE_VELOCITY_COUNT', 3),
-        'ip_velocity_count' => (int) env('ORDER_RISK_IP_VELOCITY_COUNT', 5),
+        'ip_velocity_count' => (int) env('ORDER_RISK_IP_VELOCITY_COUNT', 3),
+        'auto_ip_block_enabled' => (bool) env('ORDER_AUTO_IP_BLOCK_ENABLED', true),
+        'auto_ip_block_threshold' => (int) env('ORDER_AUTO_IP_BLOCK_THRESHOLD', 3),
+        'ip_velocity_window_minutes' => (int) env('ORDER_IP_VELOCITY_WINDOW_MINUTES', 10),
+        'auto_ip_block_duration_minutes' => (int) env('ORDER_AUTO_IP_BLOCK_DURATION_MINUTES', 60),
     ],
     'verification' => [
         'enabled' => (bool) env('ORDER_PHONE_VERIFICATION_ENABLED', true),

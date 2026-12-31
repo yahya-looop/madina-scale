@@ -7,11 +7,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class OrderIpRestriction extends Model
 {
-    protected $fillable = ['ip_address', 'reason', 'status', 'starts_at', 'expires_at', 'created_by', 'released_by', 'released_at', 'release_note'];
+    protected $fillable = ['ip_address', 'reason', 'status', 'starts_at', 'expires_at', 'created_by', 'released_by', 'released_at', 'release_note', 'source', 'trigger_order_count', 'detection_window_minutes'];
 
     protected function casts(): array
     {
-        return ['starts_at' => 'datetime', 'expires_at' => 'datetime', 'released_at' => 'datetime'];
+        return ['starts_at' => 'datetime', 'expires_at' => 'datetime', 'released_at' => 'datetime', 'trigger_order_count' => 'integer', 'detection_window_minutes' => 'integer'];
     }
 
     public function creator(): BelongsTo { return $this->belongsTo(User::class, 'created_by'); }

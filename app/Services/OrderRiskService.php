@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderPhoneVerification;
 use App\Models\SalesOrderRiskAssessment;
+use App\Models\OrderIpRestriction;
 use Illuminate\Support\Facades\DB;
 
 class OrderRiskService
@@ -58,6 +59,96 @@ class OrderRiskService
         $level = $score >= $highScore ? 'high' : ($score >= $reviewScore ? 'medium' : 'low');
         $decision = $score >= $highScore ? 'manual_review' : ($score >= $reviewScore ? 'verify' : 'allow');
 
-        return SalesOrderRiskAssessment::query()->create(['sales_order_id' => $order->id, 'score' => $score, 'level' => $level, 'decision' => $decision, 'signals' => $signals]);
+        $assessment = SalesOrderRiskAssessment::query()->create([
+            'sales_order_id' => $order->id,
+            'score' => $score,
+            'level' => $level,
+            'decision' => $decision,
+            'signals' => $signals,
+        ]);
+
+        // Automatic IP protection applies only to storefront orders with a
+        // trustworthy IP captured by the server. It does not block staff-created
+        // orders or disable normal browsing of the storefront.
+        if ($order->channel === 'storefront' && filter_var($ip, FILTER_VALIDATE_IP)) {
+            $automaticRestriction = $this->applyIpVelocityRestriction($order, $ip);
+            if ($automaticRestriction) {
+                $signals[] = [
+                    'code' => 'automatic_ip_restriction',
+                    'points' => 35,
+                    'count' => $automaticRestriction['order_count'],
+                    'window_minutes' => $automaticRestriction['window_minutes'],
+                    'message' => 'Automatic temporary checkout restriction applied after repeated orders from this network.',
+                ];
+                $score = min(100, $score + 35);
+                $level = $score >= $highScore ? 'high' : ($score >= $reviewScore ? 'medium' : 'low');
+                $decision = $score >= $highScore ? 'manual_review' : ($score >= $reviewScore ? 'verify' : 'allow');
+                $assessment->update([
+                    'score' => $score,
+                    'level' => $level,
+                    'decision' => $decision,
+                    'signals' => $signals,
+                ]);
+            }
+        }
+
+        return $assessment->refresh();
     }
+    /**
+     * Apply a temporary checkout-only restriction when a storefront IP exceeds
+     * the configured order velocity threshold. Returns metadata only when a
+     * new automatic restriction is created.
+     *
+     * @return array{order_count:int,window_minutes:int}|null
+     */
+    private function applyIpVelocityRestriction(SalesOrder $order, string $ip): ?array
+    {
+        if (! app(SettingsService::class)->get('fraud.auto_ip_block_enabled', config('order_integrations.risk.auto_ip_block_enabled', true))) {
+            return null;
+        }
+
+        $windowMinutes = max(1, (int) app(SettingsService::class)->get('fraud.ip_velocity_window_minutes', config('order_integrations.risk.ip_velocity_window_minutes', 10)));
+        $threshold = max(2, (int) app(SettingsService::class)->get('fraud.auto_ip_block_threshold', config('order_integrations.risk.auto_ip_block_threshold', 3)));
+        $orderCount = SalesOrder::query()
+            ->where('channel', 'storefront')
+            ->where('checkout_ip_address', $ip)
+            ->where('created_at', '>=', now()->subMinutes($windowMinutes))
+            ->count();
+
+        if ($orderCount < $threshold) {
+            return null;
+        }
+
+        $activeRestriction = OrderIpRestriction::query()
+            ->where('ip_address', $ip)
+            ->where('status', 'active')
+            ->where('starts_at', '<=', now())
+            ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->exists();
+
+        if ($activeRestriction) {
+            return null;
+        }
+
+        $durationMinutes = max(1, (int) app(SettingsService::class)->get('fraud.auto_ip_block_duration_minutes', config('order_integrations.risk.auto_ip_block_duration_minutes', 60)));
+        OrderIpRestriction::query()->create([
+            'ip_address' => $ip,
+            'reason' => sprintf(
+                'Automatic protection: %d storefront orders detected within %d minutes (threshold: %d).',
+                $orderCount,
+                $windowMinutes,
+                $threshold
+            ),
+            'status' => 'active',
+            'starts_at' => now(),
+            'expires_at' => now()->addMinutes($durationMinutes),
+            'created_by' => null,
+            'source' => 'automatic',
+            'trigger_order_count' => $orderCount,
+            'detection_window_minutes' => $windowMinutes,
+        ]);
+
+        return ['order_count' => $orderCount, 'window_minutes' => $windowMinutes];
+    }
+
 }
