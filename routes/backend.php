@@ -23,6 +23,9 @@ Route::prefix('backend')->middleware('guest')->group(function () {
     Route::post('/login', [LoginController::class, 'store'])
         ->middleware('throttle:5,1')
         ->name('login.store');
+    Route::post('/login/two-factor', [LoginController::class, 'verifyTwoFactor'])
+        ->middleware('throttle:5,1')
+        ->name('login.two-factor');
 });
 
 /*
@@ -50,6 +53,10 @@ Route::prefix('backend')->middleware('auth')->group(function () {
     Route::get('/profile', fn () => redirect()->route('account-center.profile'))->name('profile.edit');
     Route::patch('/profile', [\App\Http\Controllers\ProfileController::class, 'update'])->name('profile.update');
     Route::patch('/profile/password', [\App\Http\Controllers\ProfileController::class, 'updatePassword'])->name('profile.password');
+    Route::post('/account-center/security/two-factor/setup', [\App\Http\Controllers\ProfileController::class, 'beginTwoFactor'])->middleware('throttle:5,1')->name('account-center.two-factor.setup');
+    Route::post('/account-center/security/two-factor/confirm', [\App\Http\Controllers\ProfileController::class, 'confirmTwoFactor'])->middleware('throttle:5,1')->name('account-center.two-factor.confirm');
+    Route::post('/account-center/security/two-factor/disable', [\App\Http\Controllers\ProfileController::class, 'disableTwoFactor'])->middleware('throttle:5,1')->name('account-center.two-factor.disable');
+    Route::post('/account-center/security/two-factor/recovery-codes', [\App\Http\Controllers\ProfileController::class, 'regenerateRecoveryCodes'])->middleware('throttle:5,1')->name('account-center.two-factor.recovery-codes');
     Route::patch('/account-center/preferences', [\App\Http\Controllers\ProfileController::class, 'updatePreferences'])->name('account-center.preferences.update');
 
     // Unified topbar workspace endpoints retained from the latest project.

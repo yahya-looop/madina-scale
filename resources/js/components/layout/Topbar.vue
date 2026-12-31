@@ -37,7 +37,7 @@ const accountStatus = computed(() => String(authUser.value.status || 'active').t
 
 const profileAvatar = computed(() => {
     const avatar = String(authUser.value.avatar || '');
-    return /^avatar-(0[1-9]|10)$/.test(avatar) ? `/avatars/${avatar}.svg` : '';
+    return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(avatar) ? `/avatars/${avatar}.svg?v=${encodeURIComponent(avatar)}` : '';
 });
 const profileInitial = computed(() => displayName.value.trim().charAt(0).toUpperCase() || 'U');
 

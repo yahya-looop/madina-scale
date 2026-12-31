@@ -3,8 +3,12 @@ import { Head, useForm } from '@inertiajs/vue3';
 import { ref } from 'vue';
 import Icon from '@/components/dashboard/Icon.vue';
 
+const props = defineProps<{ twoFactorChallenge?: boolean }>();
 const form = useForm({ email: '', password: '', remember: false });
+const challengeForm = useForm({ code: '' });
 const showPassword = ref(false);
+
+const verifyCode = () => challengeForm.post('/backend/login/two-factor');
 
 const submit = () => {
     form.post('/backend/login', {
@@ -38,11 +42,23 @@ const submit = () => {
                 <span class="eyebrow"
                     ><span class="eyebrow-line"></span> ERP CONTROL CENTER</span
                 >
-                <h1>Welcome back<span>.</span></h1>
-                <p>Sign in to access your Madina Scale dashboard.</p>
+                <h1>{{ props.twoFactorChallenge ? 'Verify it’s you' : 'Welcome back' }}<span>.</span></h1>
+                <p>{{ props.twoFactorChallenge ? 'Enter the 6-digit code from your authenticator app, or use a recovery code.' : 'Sign in to access your Madina Scale dashboard.' }}</p>
             </div>
 
-            <form class="login-form" @submit.prevent="submit">
+            <form v-if="props.twoFactorChallenge" class="login-form" @submit.prevent="verifyCode">
+                <div class="form-group">
+                    <label for="two-factor-code">Authenticator or recovery code</label>
+                    <div class="input-wrap" :class="{ 'has-error': challengeForm.errors.code }">
+                        <Icon name="shield-check" :size="18" aria-hidden="true" />
+                        <input id="two-factor-code" v-model="challengeForm.code" name="code" autocomplete="one-time-code" inputmode="numeric" maxlength="20" placeholder="6-digit code" required autofocus />
+                    </div>
+                    <p v-if="challengeForm.errors.code" class="form-error">{{ challengeForm.errors.code }}</p>
+                </div>
+                <button class="submit-button" type="submit" :disabled="challengeForm.processing"><span>{{ challengeForm.processing ? 'Verifying…' : 'Verify and continue' }}</span><Icon name="arrow-right" :size="18" aria-hidden="true" /></button>
+                <a href="/backend/login" class="forgot-link">Cancel and sign in again</a>
+            </form>
+            <form v-else class="login-form" @submit.prevent="submit">
                 <div class="form-group">
                     <label for="email">Email address</label>
                     <div
