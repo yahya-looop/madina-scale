@@ -54,6 +54,9 @@ use Laravel\Sanctum\HasApiTokens;
     'failed_login_attempts',
     'locked_until',
     'password_changed_at',
+    'locale',
+    'timezone',
+    'notification_preferences',
 ])]
 #[Hidden([
     'password',
@@ -113,6 +116,7 @@ class User extends Authenticatable
             'failed_login_attempts' => 'integer',
             'locked_until' => 'datetime',
             'password_changed_at' => 'datetime',
+            'notification_preferences' => 'array',
         ];
     }
 }

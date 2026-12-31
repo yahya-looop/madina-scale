@@ -475,14 +475,24 @@ onBeforeUnmount(() => {
                         </div>
 
                         <div class="profile-menu-section-label">ACCOUNT</div>
-                        <button type="button" role="menuitem" class="profile-menu-item" @click="navigateTo('/backend/profile')">
+                        <button type="button" role="menuitem" class="profile-menu-item" @click="navigateTo('/backend/account-center')">
                             <span class="profile-menu-item-icon"><Icon name="user-profile" :size="17" /></span>
-                            <span class="profile-menu-item-copy"><strong>My profile & account</strong><small>Personal details and preferences</small></span>
+                            <span class="profile-menu-item-copy"><strong>Account Center</strong><small>Profile, preferences and activity</small></span>
                             <Icon class="profile-menu-arrow" name="chevron-right" :size="15" />
                         </button>
-                        <button type="button" role="menuitem" class="profile-menu-item" @click="navigateTo('/backend/profile#security')">
+                        <button type="button" role="menuitem" class="profile-menu-item" @click="navigateTo('/backend/account-center/preferences')">
+                            <span class="profile-menu-item-icon"><Icon name="adjustments-horizontal" :size="17" /></span>
+                            <span class="profile-menu-item-copy"><strong>Preferences</strong><small>Language, timezone and notifications</small></span>
+                            <Icon class="profile-menu-arrow" name="chevron-right" :size="15" />
+                        </button>
+                        <button type="button" role="menuitem" class="profile-menu-item" @click="navigateTo('/backend/account-center/activity')">
+                            <span class="profile-menu-item-icon"><Icon name="activity" :size="17" /></span>
+                            <span class="profile-menu-item-copy"><strong>Account activity</strong><small>Recent account events</small></span>
+                            <Icon class="profile-menu-arrow" name="chevron-right" :size="15" />
+                        </button>
+                        <button type="button" role="menuitem" class="profile-menu-item" @click="navigateTo('/backend/account-center/security')">
                             <span class="profile-menu-item-icon"><Icon name="shield-check" :size="17" /></span>
-                            <span class="profile-menu-item-copy"><strong>Account security</strong><small>Password and sign-in protection</small></span>
+                            <span class="profile-menu-item-copy"><strong>Security</strong><small>Password and sign-in protection</small></span>
                             <Icon class="profile-menu-arrow" name="chevron-right" :size="15" />
                         </button>
 

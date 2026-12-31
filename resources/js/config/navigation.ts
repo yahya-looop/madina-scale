@@ -11,6 +11,17 @@ export type NavigationItem = {
 
 export const primaryNavigation: NavigationItem[] = [
     {
+        label: 'Account Center',
+        icon: 'user-cog',
+        expandable: true,
+        children: [
+            { label: 'Profile overview', href: '/backend/account-center', icon: 'user-round' },
+            { label: 'Security', href: '/backend/account-center/security', icon: 'shield-check' },
+            { label: 'Preferences', href: '/backend/account-center/preferences', icon: 'adjustments-horizontal' },
+            { label: 'Account activity', href: '/backend/account-center/activity', icon: 'activity' },
+        ],
+    },
+    {
         label: 'User Guide',
         href: '/backend/user-guide',
         icon: 'clipboard-list',

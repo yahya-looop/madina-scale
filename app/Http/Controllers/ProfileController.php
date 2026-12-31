@@ -22,11 +22,15 @@ class ProfileController extends Controller
 
         return Inertia::render('Profile/Edit', [
             'flashMessage' => session('success'),
+            'section' => (string) $request->route('section', 'profile'),
             'profile' => [
                 'id' => $user->id,
                 'name' => $user->name,
                 'email' => $user->email,
                 'designation' => $user->designation,
+                'locale' => $user->locale ?: 'en',
+                'timezone' => $user->timezone ?: 'Asia/Dhaka',
+                'notification_preferences' => $user->notification_preferences ?: ['email' => true, 'in_app' => true, 'security' => true],
                 'avatar' => $user->avatar ?: 'avatar-01',
                 'status' => $user->status,
                 'last_login_at' => $user->last_login_at?->toISOString(),
@@ -52,6 +56,22 @@ class ProfileController extends Controller
         $user->fill($data)->save();
 
         return back()->with('success', 'Your profile has been updated.');
+    }
+
+    public function updatePreferences(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'locale' => ['required', 'string', Rule::in(['en', 'bn'])],
+            'timezone' => ['required', 'timezone'],
+            'notification_preferences' => ['required', 'array'],
+            'notification_preferences.email' => ['required', 'boolean'],
+            'notification_preferences.in_app' => ['required', 'boolean'],
+            'notification_preferences.security' => ['required', 'boolean'],
+        ]);
+
+        $request->user()->fill($data)->save();
+
+        return back()->with('success', 'Your account preferences have been saved.');
     }
 
     public function updatePassword(Request $request): RedirectResponse

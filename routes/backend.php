@@ -42,9 +42,15 @@ Route::prefix('backend')->middleware('auth')->group(function () {
     // Only active Developer accounts can access the authoring workspace.
     Route::get('/developer/user-guide', [UserGuideController::class, 'manage'])
         ->name('developer.user-guide');
-    Route::get('/profile', [\App\Http\Controllers\ProfileController::class, 'edit'])->name('profile.edit');
+    // Account Center: dedicated destinations share one authenticated profile controller.
+    Route::get('/account-center', [\App\Http\Controllers\ProfileController::class, 'edit'])->defaults('section', 'profile')->name('account-center.profile');
+    Route::get('/account-center/security', [\App\Http\Controllers\ProfileController::class, 'edit'])->defaults('section', 'security')->name('account-center.security');
+    Route::get('/account-center/preferences', [\App\Http\Controllers\ProfileController::class, 'edit'])->defaults('section', 'preferences')->name('account-center.preferences');
+    Route::get('/account-center/activity', [\App\Http\Controllers\ProfileController::class, 'edit'])->defaults('section', 'activity')->name('account-center.activity');
+    Route::get('/profile', fn () => redirect()->route('account-center.profile'))->name('profile.edit');
     Route::patch('/profile', [\App\Http\Controllers\ProfileController::class, 'update'])->name('profile.update');
     Route::patch('/profile/password', [\App\Http\Controllers\ProfileController::class, 'updatePassword'])->name('profile.password');
+    Route::patch('/account-center/preferences', [\App\Http\Controllers\ProfileController::class, 'updatePreferences'])->name('account-center.preferences.update');
 
     // Unified topbar workspace endpoints retained from the latest project.
     Route::get('/workspace/search', [\App\Http\Controllers\GlobalWorkspaceController::class, 'search']);

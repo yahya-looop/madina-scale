@@ -113,6 +113,20 @@ class HandleInertiaRequests extends Middleware
 
             $navigation = app(MenuRegistryService::class)->navigationFor($user, $permissions);
 
+            // Account Center groups personal account destinations for every authenticated user.
+            $navigation[] = [
+                'label' => 'Account Center',
+                'icon' => 'user-cog',
+                'expandable' => true,
+                'permission' => null,
+                'children' => [
+                    ['label' => 'Profile overview', 'href' => '/backend/account-center', 'icon' => 'user-round', 'permission' => null],
+                    ['label' => 'Security', 'href' => '/backend/account-center/security', 'icon' => 'shield-check', 'permission' => null],
+                    ['label' => 'Preferences', 'href' => '/backend/account-center/preferences', 'icon' => 'sliders-horizontal', 'permission' => null],
+                    ['label' => 'Account activity', 'href' => '/backend/account-center/activity', 'icon' => 'activity', 'permission' => null],
+                ],
+            ];
+
             // The learning center is available to every authenticated role.
             $navigation[] = [
                 'label' => 'User Guide',
